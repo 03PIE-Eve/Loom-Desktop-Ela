@@ -68,8 +68,7 @@ public:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override
     {
-        // Drag changes the widget geometry before the width notification reaches this handle.
-        if (watched == navigation_ && event->type() == QEvent::Resize && !drag_) syncAvailable();
+        if (watched == navigation_ && event->type() == QEvent::Resize) syncAvailable();
         return QWidget::eventFilter(watched, event);
     }
 

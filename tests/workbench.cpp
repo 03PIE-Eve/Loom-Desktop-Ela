@@ -1128,11 +1128,15 @@ void dividers()
     Scene scene;
     scene.window->resize(1200, 800);
     CHECK(QTest::qWaitForWindowExposed(scene.window));
-    scene.window->setNavigationBarDisplayMode(ElaNavigationType::Maximal);
-    scene.window->setNavigationBarWidth(240);
-
     auto* navigation = scene.window->findChild<ElaNavigationBar*>();
     CHECK(navigation);
+    scene.window->setNavigationBarDisplayMode(ElaNavigationType::Compact);
+    until([&] { return navigation->width() == 42; });
+
+    // A settings change while expanding must become the active animation's target.
+    scene.window->setNavigationBarWidth(220);
+    scene.window->setNavigationBarDisplayMode(ElaNavigationType::Maximal);
+    scene.window->setNavigationBarWidth(240);
     auto* grip = scene.find<QWidget>("PluginRuntimeNavigationResizeHandle");
     const auto* content = scene.find<QSplitter>("ElaWorkbenchContainer");
     int navigationRight = 0, gripCenter = 0, contentLeft = 0;

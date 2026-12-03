@@ -596,7 +596,8 @@ void ElaNavigationBarPrivate::_resetLayout()
 void ElaNavigationBarPrivate::_doNavigationBarWidthAnimation(ElaNavigationType::NavigationDisplayMode displayMode, bool isAnimation)
 {
     Q_Q(ElaNavigationBar);
-    QPropertyAnimation* navigationBarWidthAnimation = new QPropertyAnimation(q, "maximumWidth");
+    auto* navigationBarWidthAnimation = new QPropertyAnimation(q, "maximumWidth", this);
+    _navigationBarWidthAnimation = navigationBarWidthAnimation;
     navigationBarWidthAnimation->setEasingCurve(QEasingCurve::OutCubic);
     navigationBarWidthAnimation->setStartValue(q->width());
     navigationBarWidthAnimation->setDuration(isAnimation ? 255 : 0);
