@@ -18,6 +18,7 @@
 #include "services_p.hpp"
 #include "status_contributions_p.hpp"
 #include "workbench_p.hpp"
+#include "workbench_dividers_p.hpp"
 #include "workbench_status_p.hpp"
 #include "workbench_dialog_p.hpp"
 #include <ElaActionCommander.h>
@@ -1084,7 +1085,7 @@ ElaShell::ElaShell(std::shared_ptr<qt::QtScheduler> scheduler, std::string prefe
     headerLayout->setSpacing(8);
     headerLayout->addWidget(control_->tabs, 1);
     window->setCentralCustomWidget(header);
-    window->setWorkbenchWidgets(nullptr, panel);
+    detail::installWorkbenchPanes(window.get(), control_->navigation, panel);
     panel->hide();
     auto statusBar = new detail::WorkbenchStatusBar(window.get());
     window->setStatusBar(statusBar);

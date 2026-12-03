@@ -34,11 +34,12 @@ endfunction()
 
 plugin_runtime_desktop_suite(plugin_runtime_workbench_tests p3.workbench
     SOURCES workbench.cpp extension_details.cpp extension_features.cpp extension_online.cpp
-    CASES history tabs search menus compact_menu status isolation suggestion_reentry navigation_reentry layout extensions extension_changelog
+    CASES history tabs search menus compact_menu status isolation suggestion_reentry navigation_reentry layout dividers extensions extension_changelog
         extension_features online_extensions github_account github_account_selection parallel_extension_updates manual_extension_updates
         empty activation cards power power_busy home_refresh_reentry
         tab_fallback search_normalization card_area_lifetime)
 plugin_runtime_desktop_hidpi(plugin_runtime_workbench_tests p3.workbench_layout_hidpi layout)
+plugin_runtime_desktop_hidpi(plugin_runtime_workbench_tests p3.workbench_dividers_hidpi dividers)
 plugin_runtime_desktop_hidpi(plugin_runtime_workbench_tests p3.workbench_compact_menu_hidpi compact_menu)
 plugin_runtime_desktop_hidpi(plugin_runtime_workbench_tests p3.workbench_extension_changelog_hidpi extension_changelog)
 

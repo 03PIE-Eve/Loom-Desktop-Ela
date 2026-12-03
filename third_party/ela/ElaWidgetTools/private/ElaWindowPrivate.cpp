@@ -311,10 +311,10 @@ void ElaWindowPrivate::_resetWindowLayout(bool isAnimation)
 {
     if (isAnimation)
     {
-        while (_centerLayout->count() > 0)
-        {
-            _centerLayout->takeAt(0);
-        }
+        if (_workbenchNavigationDivider)
+            _workbenchNavigationDivider->hide();
+        while (auto* item = _centerLayout->takeAt(0))
+            delete item;
     }
     else
     {
@@ -323,6 +323,11 @@ void ElaWindowPrivate::_resetWindowLayout(bool isAnimation)
             _navigationBar->setIsTransparent(true);
             _navigationBar->setDisplayMode(ElaNavigationType::Minimal, false);
             _centerLayout->addWidget(_navigationBar);
+            if (_workbenchNavigationDivider)
+            {
+                _centerLayout->addWidget(_workbenchNavigationDivider);
+                _workbenchNavigationDivider->setVisible(_isNavigationEnable);
+            }
             auto workbench = q_func()->findChild<QWidget*>("ElaWorkbenchContainer");
             _centerLayout->addWidget(workbench ? workbench : _navigationCenterStackedWidget);
         }

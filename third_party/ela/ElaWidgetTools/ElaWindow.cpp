@@ -251,7 +251,7 @@ QWidget* ElaWindow::getCentralCustomWidget() const
     return d->_navigationCenterStackedWidget->getCustomWidget();
 }
 /** @brief 活动栏位于最左侧，侧栏和页面区可调宽度，底部面板只占用页面区。 */
-void ElaWindow::setWorkbenchWidgets(QWidget* sideBar, QWidget* panel)
+void ElaWindow::setWorkbenchWidgets(QWidget* sideBar, QWidget* panel, QWidget* navigationDivider)
 {
     Q_D(ElaWindow);
     if (!panel || findChild<QWidget*>("ElaWorkbenchContainer")) return;
@@ -271,6 +271,13 @@ void ElaWindow::setWorkbenchWidgets(QWidget* sideBar, QWidget* panel)
     vertical->setStretchFactor(0, 1); vertical->setStretchFactor(1, 0);
     horizontal->setSizes({220, 900}); vertical->setSizes({520, 160});
     d->_centerLayout->addWidget(horizontal, 1);
+    if (navigationDivider)
+    {
+        d->_workbenchNavigationDivider = navigationDivider;
+        d->_centerLayout->setSpacing(0);
+        d->_centerLayout->insertWidget(1, navigationDivider);
+        navigationDivider->setVisible(d->_isNavigationEnable);
+    }
 }
 
 void ElaWindow::showEmptyWorkbench()
@@ -465,6 +472,8 @@ void ElaWindow::setIsNavigationBarEnable(bool isVisible)
     Q_D(ElaWindow);
     d->_isNavigationEnable = isVisible;
     d->_navigationBar->setVisible(isVisible);
+    if (d->_workbenchNavigationDivider && d->_centerLayout->indexOf(d->_workbenchNavigationDivider) >= 0)
+        d->_workbenchNavigationDivider->setVisible(isVisible);
     d->_centerLayout->setContentsMargins(isVisible ? d->_contentsMargins : 0, 0, 0, 0);
     d->_navigationCenterStackedWidget->setIsHasRadius(isVisible);
 }

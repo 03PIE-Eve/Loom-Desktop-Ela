@@ -44,7 +44,6 @@
 #include <QScopedValueRollback>
 #include <QSet>
 #include <QSignalBlocker>
-#include <QSplitter>
 #include <QStatusBar>
 #include <QTabBar>
 #include <QTabWidget>
@@ -611,21 +610,6 @@ std::shared_ptr<WorkbenchControl> createWorkbench(ElaWindow* window, ElaNavigati
         if (auto state = weak.lock(); state && state->open)
             state->withWindowAccess(operation);
     });
-    if (auto splitter = window->findChild<QSplitter*>("ElaWorkbenchPanelSplitter")) {
-        // Share Ela's alpha surface while retaining a distinct hover affordance.
-        auto handle = splitter->handle(1);
-        const auto update = [weak, handle](ElaThemeType::ThemeMode mode) {
-            if (auto state = weak.lock(); state && state->open)
-                state->withWindowAccess([handle, mode] {
-                    handle->setStyleSheet(QStringLiteral("QSplitterHandle{background:%1;}"
-                                                         "QSplitterHandle:hover{background:%2;}")
-                                              .arg(eTheme->getThemeColor(mode, ElaThemeType::BasicBaseAlpha).name(QColor::HexArgb),
-                                                   eTheme->getThemeColor(mode, ElaThemeType::PrimaryNormal).name()));
-                });
-        };
-        QObject::connect(eTheme, &ElaTheme::themeModeChanged, handle, update);
-        update(eTheme->getThemeMode());
-    }
     auto bar = new ElaMenuBar(window);
     self->menuBar = bar;
     bar->setObjectName("PluginRuntimeMenuBar");
