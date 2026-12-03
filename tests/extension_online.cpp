@@ -1,0 +1,958 @@
+/** Exercises desktop-owned GitHub installation and both update progress controls through a fake host. */
+#include "ela_shell_p.hpp"
+#include "platform_update_access_p.hpp"
+#include <plugin_runtime/ui/extensions.hpp>
+#include <ElaInteractiveCard.h>
+#include <ElaProgressRing.h>
+#include <ElaPushButton.h>
+#include <ElaTheme.h>
+#include <ElaWindow.h>
+#include <QAbstractButton>
+#include <QAction>
+#include <QApplication>
+#include <QBuffer>
+#include <QClipboard>
+#include <QComboBox>
+#include <QDialog>
+#include <QElapsedTimer>
+#include <QFontDatabase>
+#include <QImage>
+#include <QLabel>
+#include <QLineEdit>
+#include <QProgressBar>
+#include <QScrollArea>
+#include <QSettings>
+#include <QStyleOption>
+#include <QTabBar>
+#include <QTabWidget>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTextBrowser>
+#include <QToolButton>
+#include <QTimer>
+#include <algorithm>
+#include <array>
+#include <functional>
+#include <stdexcept>
+using namespace plugin_runtime;
+using namespace plugin_runtime::ui;
+namespace {
+void need(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+void until(const char* message, const std::function<bool()>& condition) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!condition() && timer.elapsed() < 4000) QTest::qWait(5);
+    need(condition(), message);
+}
+template<typename T> T* child(QWidget* root, const char* name) {
+    auto result = root->findChild<T*>(name);
+    need(result != nullptr, name);
+    return result;
+}
+QWidget* top(const char* name) {
+    for (auto widget : QApplication::topLevelWidgets())
+        if (widget->objectName() == name && widget->isVisible()) return widget;
+    return nullptr;
+}
+QDialog* dialog(const char* name) {
+    return qobject_cast<QDialog*>(top(name));
+}
+void clickHomeTarget(QWidget* target, const QPoint& position)
+{
+    auto window = target->window();
+    window->activateWindow();
+    if (auto scroll = child<QWidget>(window, "PluginRuntimeWelcomePage")->findChild<QScrollArea*>())
+        scroll->ensureWidgetVisible(target);
+    until("home target is visible for native mouse input", [&] {
+        return window->isActiveWindow() && target->visibleRegion().contains(position);
+    });
+    QTest::mouseClick(window->windowHandle(), Qt::LeftButton, Qt::NoModifier, target->mapTo(window, position));
+    until("native home click opens extension details", [] { return top("PluginRuntimeExtensionDialog") != nullptr; });
+}
+void checkProgressLabel(QProgressBar* progress)
+{
+    need(progress->isTextVisible() && progress->format() == "Updating" && progress->accessibleName() == "Updating",
+         "the busy package action keeps a non-numeric caption");
+    const auto withLabel = progress->grab().toImage();
+    progress->setTextVisible(false);
+    const auto background = progress->grab().toImage();
+    progress->setTextVisible(true);
+    const auto center = withLabel.rect().adjusted(withLabel.width() / 4, withLabel.height() / 4,
+                                                  -withLabel.width() / 4, -withLabel.height() / 4);
+    need(!withLabel.isNull() && withLabel.size() == background.size() &&
+         withLabel.copy(center) != background.copy(center),
+         qPrintable(QStringLiteral("%1 paints its centered label (range %2..%3, text '%4', %5x%6)")
+                        .arg(progress->objectName()).arg(progress->minimum()).arg(progress->maximum())
+                        .arg(progress->text()).arg(withLabel.width()).arg(withLabel.height())));
+}
+void runOnlineFlows()
+{
+    auto scheduler = std::make_shared<qt::QtScheduler>();
+    ElaShell shell(scheduler);
+    auto controls = std::make_shared<ExtensionControls>();
+    ExtensionItem item;
+    item.id = "com.example.plugin";
+    item.pluginId = "example.plugin";
+    item.name = "Test plugin";
+    item.version = "1.0.0";
+    item.packageHash = "installed";
+    item.actions = {ExtensionAction::Install, ExtensionAction::Uninstall};
+    bool available = false;
+    int installed = 0, restarted = 0, platformInstalled = 0, platformDownloads = 0, downloads = 0, checks = 0, platformChecks = 0;
+    std::function<void()> notify;
+    Promise<ExtensionPreview> pluginDownload;
+    Promise<void> pluginInstall;
+    Promise<void> platformDownload;
+    Promise<void> updateCheck;
+    Promise<void> platformCheck;
+    ExtensionCancellation cancelPlugin, cancelPlatform;
+    ExtensionProgress reportPluginProgress;
+    ExtensionProgress reportPlatformProgress;
+    ExtensionRelease release{"https://github.com/example/plugin", "2.0.0", "plugin.pluginpkg", "test-sha", {}, item.id, 17, 100};
+    ExtensionRelease platformRelease{"https://github.com/example/workbench", "3.0.0", "plugin_runtime.exe", QString(64, 'a'), {}, {}, 18, 100};
+    plugin_runtime::workbench::PlatformUpdateStatus platformStatus;
+    platformStatus.currentVersion = "2.4.0";
+    platformStatus.currentMarkdown = "## Loom 2.4.0\n\nCurrent platform changes.";
+    platformStatus.supported = true;
+    ExtensionRelease manual = release;
+    manual.moduleId.clear();
+    controls->list = [&] { return Result<std::vector<ExtensionItem>>::success({item}); };
+    controls->observe = [&](auto observer) {
+        notify = std::move(observer);
+        return std::make_shared<int>(1);
+    };
+    controls->preview = [](QString) -> Task<ExtensionPreview> { throw std::runtime_error("unexpected local preview"); };
+    controls->apply = [&](ExtensionAction action, const QString& id, const QString& path, const QString& digest) {
+        need(action == ExtensionAction::Restart && id == item.id && path.isEmpty() && digest.isEmpty(),
+             "restart uses the pending extension's host action");
+        ++restarted;
+        return completedTask();
+    };
+    controls->checkUpdates = [&] {
+        ++checks;
+        available = true;
+        item.update = ExtensionUpdate{release.version};
+        notify();
+        return updateCheck.task();
+    };
+    controls->availableUpdate = [&](const QString& id) -> std::optional<ExtensionRelease> {
+        if (!available) return {};
+        if (id == item.id && item.update) return release;
+        return {};
+    };
+    controls->findGitHub = [&](const QString& repository) {
+        need(repository == manual.repository, "GitHub chooser preserves repository");
+        auto other = manual;
+        other.name = "alternate.pluginpkg";
+        Promise<std::vector<ExtensionRelease>> found;
+        found.resolve({other, manual});
+        return found.task();
+    };
+    controls->previewGitHub = [&](auto selected, auto cancel, auto progress) {
+        const bool isUpdate = !selected.moduleId.isEmpty();
+        need(selected.name == release.name && (!isUpdate || selected.moduleId == item.id), "GitHub selected package");
+        if (isUpdate) need(selected.sha256 == release.sha256, "retry uses the current release candidate");
+        cancelPlugin = std::move(cancel);
+        reportPluginProgress = progress;
+        ++downloads;
+        if (isUpdate) {
+            item.update = ExtensionUpdate{selected.version, 45, 100, true};
+            notify();
+        }
+        progress(45, 100);
+        return pluginDownload.task();
+    };
+    controls->installReviewed = [&](const ExtensionPreview& selection) {
+        need(selection.sourceRepository == release.repository && selection.sourceRepositoryId == release.repositoryId &&
+             selection.sha256 == release.sha256 && selection.installedHash == item.packageHash && selection.download,
+             "GitHub installation preserves trusted source and preview lease");
+        ++installed;
+        return pluginInstall.task();
+    };
+    controls->preparePlatformUpdate = [&](auto cancel, auto progress) {
+        ++platformDownloads;
+        cancelPlatform = std::move(cancel);
+        reportPlatformProgress = std::move(progress);
+        return platformDownload.task();
+    };
+    controls->installPlatformUpdate = [&] {
+        ++platformInstalled;
+        return Result<void>::success();
+    };
+    shell.bindExtensions(controls, {}, {
+        [&] { return platformStatus; },
+        [&] {
+            ++platformChecks;
+            platformStatus.checking = true;
+            notify();
+            return platformCheck.task();
+        }}).value();
+    shell.show().value();
+    ElaWindow* window = nullptr;
+    until("main window", [&] {
+        for (auto widget : QApplication::topLevelWidgets())
+            if (widget->isVisible() && qobject_cast<ElaWindow*>(widget)) window = qobject_cast<ElaWindow*>(widget);
+        return window != nullptr;
+    });
+    const auto installCard = child<QWidget>(window, "PluginRuntimeHomeInstallCard");
+    const auto fileInstall = child<QToolButton>(installCard, "PluginRuntimeHomeInstallFromFile");
+    const auto githubInstall = child<QToolButton>(installCard, "PluginRuntimeHomeInstallFromGitHub");
+    need(fileInstall->accessibleName() == QStringLiteral("Install Extension from File…") &&
+         githubInstall->accessibleName() == QStringLiteral("Install Extension from GitHub…") &&
+         fileInstall->toolTip() == fileInstall->accessibleName() && githubInstall->toolTip() == githubInstall->accessibleName() &&
+         fileInstall->isEnabled() && githubInstall->isEnabled(), "install controls name their own available sources");
+    auto brand = child<QToolButton>(window, "PluginRuntimePlatformUpdate");
+    auto ring = child<ElaProgressRing>(window, "PluginRuntimePlatformUpdateRing");
+    auto dot = child<QWidget>(brand, "PluginRuntimePlatformUpdateDot");
+    auto platformReview = child<QAction>(window, "PluginRuntimeInstallPlatformUpdate");
+    const auto brandPosition = [&] { return brand->mapTo(window, brand->rect().center()); };
+    const auto initialPosition = brandPosition();
+    const auto initialIcon = brand->icon().cacheKey();
+    need(brand->isVisible() && !brand->isEnabled() && !ring->isVisible() && !dot->isVisible(),
+         "the stable logo is idle before a release");
+    const auto checkAction = child<QAction>(window, "PluginRuntimeCheckUpdates");
+    const auto refresh = child<QToolButton>(window, "PluginRuntimeHomeCheckUpdates");
+    const auto refreshAngle = [refresh] { return refresh->property("ElaIconRotate").toInt(); };
+    need(refresh->isVisible() && refresh->isEnabled() && refresh->accessibleName() == checkAction->text(),
+         "extension toolbar exposes the update check");
+    window->setProperty("PluginRuntimeReducedMotion", false);
+    refresh->click();
+    need(checks == 1 && platformChecks == 0 && !refresh->isEnabled() && !checkAction->isEnabled(), "plugin check locks both plugin entries only");
+    until("refresh icon rotates while the plugin check is pending", [&] { return refreshAngle() != 0; });
+    refresh->click();
+    checkAction->trigger();
+    need(checks == 1, "busy toolbar does not repeat the check");
+    window->setProperty("PluginRuntimeReducedMotion", true);
+    QTest::qWait(50);
+    need(refreshAngle() == 0 && !refresh->isEnabled(), "reduced motion holds the icon steady during checking");
+    window->setProperty("PluginRuntimeReducedMotion", false);
+    until("refresh icon resumes when animations are enabled", [&] { return refreshAngle() != 0; });
+    refresh->hide();
+    need(refreshAngle() == 0 && !refresh->isEnabled(), "a hidden toolbar stops spinning during the same check");
+    refresh->show();
+    until("visible toolbar reflects the pending plugin check", [&] { return refreshAngle() != 0; });
+    updateCheck.resolve();
+    until("both plugin entries recover after checking", [&] { return refresh->isEnabled() && checkAction->isEnabled(); });
+    need(refreshAngle() == 0, "a finished check resets the refresh icon");
+    need(!dialog("PluginRuntimePlatformUpdateDialog") && !ring->isVisible() && !dot->isVisible(),
+         "plugin refresh does not present a platform update");
+
+    child<QAction>(window, "PluginRuntimeOpenAbout")->trigger();
+    until("About opens as a window", [&] { return dialog("PluginRuntimeAboutDialog") != nullptr; });
+    auto about = dialog("PluginRuntimeAboutDialog");
+    auto aboutTabs = child<QTabWidget>(about, "PluginRuntimeAboutTabs");
+    aboutTabs->setCurrentIndex(1);
+    need(child<QTextBrowser>(about, "PluginRuntimeAboutChangelog")->toPlainText().contains("Current platform changes."),
+         "About loads the installed platform's versioned changelog");
+    aboutTabs->setCurrentIndex(0);
+    auto checkPlatform = child<QPushButton>(about, "PluginRuntimeAboutCheckForUpdates");
+    checkPlatform->click();
+    need(platformChecks == 1 && checks == 1 && !checkPlatform->isEnabled() && refreshAngle() == 0,
+         "About checks the platform alone");
+    platformStatus.checking = false;
+    platformStatus.checked = true;
+    platformStatus.candidate = platformRelease;
+    platformStatus.candidateMarkdown = "## Loom 3.0.0\n\nNew **workspace controls**.";
+    notify();
+    platformCheck.resolve();
+    until("the same logo presents the available platform update", [&] { return brand->isEnabled() && dot->isVisible(); });
+    need(!ring->isVisible() && brandPosition() == initialPosition && brand->icon().cacheKey() == initialIcon,
+         "ready state only adds a dot to the same logo geometry and artwork");
+    need(dot->geometry().left() > brand->rect().center().x() && dot->geometry().bottom() < brand->rect().center().y() &&
+         brand->rect().contains(dot->geometry()), "the dot stays in the upper-right of the logo control");
+    const auto previousTheme = eTheme->getThemeMode();
+    for (const auto theme : {ElaThemeType::Light, ElaThemeType::Dark}) {
+        eTheme->setThemeMode(theme);
+        const auto red = eTheme->getThemeColor(theme, ElaThemeType::StatusDanger);
+        const auto appearance = dot->grab().toImage();
+        need(appearance.pixelColor(appearance.rect().center()) == red &&
+             appearance.pixelColor(appearance.rect().topLeft()) != red && brandPosition() == initialPosition,
+             "the stable logo shows a solid round red dot in both themes");
+    }
+    eTheme->setThemeMode(previousTheme);
+    child<QPushButton>(about, "PluginRuntimeAboutReviewUpdate")->click();
+    until("About opens the shared release review", [&] { return dialog("PluginRuntimePlatformUpdateDialog") != nullptr; });
+    auto notes = child<QTextBrowser>(dialog("PluginRuntimePlatformUpdateDialog"), "PluginRuntimePlatformReleaseNotes");
+    need(notes->toPlainText().contains("New workspace controls.") && platformDownloads == 0,
+         "markdown release notes precede any installer download");
+    dialog("PluginRuntimePlatformUpdateDialog")->reject();
+    until("declining keeps the same candidate ready", [&] {
+        return brand->isEnabled() && dot->isVisible() && !ring->isVisible() && platformDownloads == 0;
+    });
+    about->reject();
+
+    updateCheck = Promise<void>();
+    checkAction->trigger();
+    until("a menu check drives the same refresh icon", [&] { return refreshAngle() != 0; });
+    updateCheck.reject(makeError(ErrorCode::ConfigIo, "check failed"));
+    until("a failed check restores both plugin entries", [&] { return refresh->isEnabled() && checkAction->isEnabled(); });
+    need(refreshAngle() == 0, "a failed check resets the refresh icon");
+
+    brand->click();
+    until("logo opens the shared release review", [&] { return dialog("PluginRuntimePlatformUpdateDialog") != nullptr; });
+    platformStatus.candidate->sha256 = QString(64, 'b');
+    notify();
+    dialog("PluginRuntimePlatformUpdateDialog")->accept();
+    need(platformDownloads == 0 && brand->isEnabled() && dot->isVisible() && !ring->isVisible(),
+         "a replaced artifact needs a new review even when the version is the same");
+    if (auto message = dialog("PluginRuntimePlatformUpdateDialog")) message->accept();
+
+    const auto confirmPlatform = [&] {
+        brand->click();
+        until("platform confirmation", [&] { return dialog("PluginRuntimePlatformUpdateDialog") != nullptr; });
+        dialog("PluginRuntimePlatformUpdateDialog")->accept();
+    };
+    confirmPlatform();
+    need(platformDownloads == 1 && ring->isVisible() && ring->getIsBusying() && !dot->isVisible() &&
+         ring->mapTo(window, ring->rect().center()) == initialPosition && brandPosition() == initialPosition,
+         "the centered download ring is immediately visible while waiting for progress");
+    reportPlatformProgress(63, 100);
+    need(ring->getValue() == 63 && !ring->getIsBusying(), "download progress uses the centered ring");
+    const auto activateWhileBusy = [&] {
+        need(!brand->isEnabled() && !platformReview->isEnabled(), "the update review entries are disabled while updating");
+        QTest::mouseClick(brand, Qt::LeftButton);
+        need(QMetaObject::invokeMethod(platformReview, "triggered", Qt::DirectConnection, Q_ARG(bool, true)),
+             "a stale platform update command can reach the controller directly");
+        need(!dialog("PluginRuntimePlatformUpdateDialog") && platformDownloads == 1, "clicks cannot reopen a review while updating");
+    };
+    activateWhileBusy();
+    child<QAction>(window, "PluginRuntimeOpenAbout")->trigger();
+    until("About can show the in-progress status", [&] { return dialog("PluginRuntimeAboutDialog") != nullptr; });
+    auto aboutReview = child<QPushButton>(about, "PluginRuntimeAboutReviewUpdate");
+    need(!aboutReview->isEnabled() && !checkPlatform->isEnabled(), "About cannot check or review again while downloading");
+    aboutReview->click();
+    about->reject();
+    reportPlatformProgress(84, 100);
+    need(cancelPlatform && !cancelPlatform() && ring->getValue() == 84 && !dialog("PluginRuntimePlatformUpdateDialog"),
+         "repeated activation neither cancels the verified download nor interrupts progress");
+    reportPlatformProgress(100, 100);
+    need(ring->isVisible() && ring->getValue() == 99, "the last byte leaves progress at 99 until verification finishes");
+    need(platformInstalled == 0, "platform install waits for verified download");
+    platformDownload.resolve();
+    until("accepted platform update handed off", [&] { return platformInstalled == 1 && !brand->isEnabled(); });
+    activateWhileBusy();
+    need(ring->isVisible() && ring->getValue() == 100 && !dot->isVisible(),
+         "the fully downloaded update remains busy until handoff, without another confirmation");
+    shell.cancelCloseRequest().value();
+    need(brand->isEnabled() && dot->isVisible() && !ring->isVisible(),
+         "recoverable close failure restores the platform update action");
+    platformDownload = Promise<void>();
+    confirmPlatform();
+    need(ring->isVisible() && platformDownloads == 2, "retry can prepare the platform update after close cancellation");
+    platformDownload.resolve();
+    until("retry can hand off the prepared update again", [&] { return platformInstalled == 2; });
+
+    QWidget* card = nullptr;
+    until("extension card", [&] {
+        for (auto candidate : window->findChildren<QWidget*>("PluginRuntimePluginCard"))
+            if (candidate->property("PluginRuntimeExtensionId") == item.id) card = candidate;
+        return card != nullptr && card->isVisible();
+    });
+    auto update = child<ElaPushButton>(card, "PluginRuntimePluginPackage");
+    const auto changelogDot = child<QWidget>(card, "PluginRuntimePluginChangelogDot");
+    need(update->text() == "Update" && update->toolTip() == "Update 2.0.0" &&
+         update->getLightDefaultColor() == eTheme->getThemeColor(ElaThemeType::Light, ElaThemeType::PrimaryNormal),
+         "extension uses its accent version action");
+    const auto openDetails = [card] { clickHomeTarget(card, QPoint(3, 3)); };
+    openDetails();
+    const auto details = top("PluginRuntimeExtensionDialog");
+    need(details != nullptr, "card opens extension details");
+    const auto detailButton = child<QPushButton>(details, "PluginRuntimeExtensionPackage");
+    const auto confirm = child<QPushButton>(details, "PluginRuntimeExtensionConfirm");
+    const auto sections = child<QTabWidget>(details, "PluginRuntimeExtensionTabs");
+    const auto changelog = child<QTextBrowser>(details, "PluginRuntimeExtensionChangelog");
+    detailButton->click();
+    need(downloads == 1 && cancelPlugin && !cancelPlugin(), "plugin update starts in separate details");
+    const auto detailProgress = child<QProgressBar>(details, "PluginRuntimeExtensionPackageProgress");
+    const auto cardProgress = child<QProgressBar>(card, "PluginRuntimePluginPackageProgress");
+    until("details update starts progress on the card", [&] { return cardProgress->isVisible() && cardProgress->value() == 45; });
+    for (const auto progress : {detailProgress, cardProgress}) {
+        QStyleOptionProgressBar option;
+        option.initFrom(progress);
+        option.state |= QStyle::State_Horizontal;
+        const auto track = progress->style()->subElementRect(QStyle::SE_ProgressBarGroove, &option, progress);
+        need(progress->isVisible() && progress->text() == "Updating" &&
+             progress->value() == 45 && track.height() >= progress->height() - 4,
+             "progress fills the button surface in both views");
+        until("accent reaches the upper part of the button", [&] {
+            const auto image = progress->grab().toImage();
+            return !image.isNull() && image.pixelColor(image.width() / 5, image.height() / 5) ==
+                eTheme->getThemeColor(eTheme->getThemeMode(), ElaThemeType::PrimaryNormal);
+        });
+        checkProgressLabel(progress);
+    }
+    need(!update->isEnabled() && !detailButton->isEnabled(), "downloading disables the package action");
+    reportPluginProgress(45, 0);
+    until("both views show progress with an unknown download size", [&] {
+        return cardProgress->maximum() == 0 && detailProgress->maximum() == 0;
+    });
+    checkProgressLabel(cardProgress);
+    checkProgressLabel(detailProgress);
+    dialog("PluginRuntimeExtensionDialog")->reject();
+    need(!top("PluginRuntimeExtensionDialog") && !cancelPlugin(), "closing details leaves download active");
+    reportPluginProgress(72, 100);
+    until("card keeps tracking progress while details are closed", [&] { return cardProgress->value() == 72; });
+    openDetails();
+    need(detailProgress->isVisible() && detailProgress->value() == 72 &&
+         detailProgress->property("ElaProgressSurfaceValue").toReal() == 72 && downloads == 1 && !cancelPlugin(),
+         "reopened details shows current progress without another download");
+    dialog("PluginRuntimeExtensionDialog")->reject();
+    item.update->downloading = false;
+    notify();
+    const auto nextVersion = [&](const QString& notes) {
+        auto candidate = item;
+        candidate.version = release.version;
+        candidate.packageHash = release.sha256;
+        candidate.repository = release.repository;
+        candidate.changelog = notes;
+        candidate.update.reset();
+        return candidate;
+    };
+    const auto finishDownload = [&](const ExtensionItem& candidate) {
+        pluginDownload.resolve({candidate, "extension.pluginpkg", release.sha256, item.version, item.packageHash,
+                                release.repository, release.repositoryId, std::make_shared<int>(1)});
+    };
+    finishDownload(nextVersion({}));
+    until("verified download installs while details are closed", [&] {
+        return installed == 1 && cardProgress->isVisible() && cardProgress->value() == 100;
+    });
+    need(!top("PluginRuntimeExtensionDialog") && !update->isEnabled(), "automatic installation leaves closed details closed");
+    openDetails();
+    need(detailProgress->isVisible() && detailProgress->value() == 100 && !confirm->isVisible() &&
+         !detailButton->isEnabled() && downloads == 1, "reopened details show shared installation without confirmation");
+    checkProgressLabel(cardProgress);
+    checkProgressLabel(detailProgress);
+    pluginInstall.reject(makeError(ErrorCode::ConfigIo, "install failed"));
+    until("failed update restores the actions", [&] {
+        return update->text() == "Update" && update->isEnabled() && detailButton->isEnabled() && !confirm->isVisible();
+    });
+    pluginDownload = Promise<ExtensionPreview>();
+    pluginInstall = Promise<void>();
+    release.version = "2.1.0";
+    release.sha256 = "new-sha";
+    item.update = ExtensionUpdate{release.version};
+    const auto next = nextVersion("# 2.1.0\n\nNotes for the restarted version.");
+    notify();
+    child<QPushButton>(details, "PluginRuntimeExtensionRetry")->click();
+    need(downloads == 2, "the details action can retry a failed update");
+    item.update->downloading = false;
+    notify();
+    finishDownload(next);
+    until("retry starts installation without another click", [&] { return installed == 2; });
+    item.update.reset();
+    item.pending = true;
+    item.actions.push_back(ExtensionAction::Restart);
+    notify();
+    need(!update->isEnabled(), "host inventory changes do not unlock an ongoing install");
+    pluginInstall.resolve();
+    until("update shows restart in both action slots", [&] {
+        return update->text() == "Restart" && update->isEnabled() && detailButton->text() == "Restart" &&
+               detailButton->isEnabled() && !cardProgress->isVisible() && !confirm->isVisible();
+    });
+    need(sections->currentWidget() != changelog && !changelogDot->isVisible(),
+         "pending restart keeps the installed-version tab selected and no changelog dot");
+    need(!child<QPushButton>(details, "PluginRuntimeExtensionContextAction")->isVisible(), "restart has one primary action");
+    update->click();
+    until("card restart dispatched", [&] { return restarted == 1; });
+    item = next;
+    notify();
+    until("active inventory shows the restarted version's unread dot without opening notes", [&] {
+        return update->text() == "Uninstall" && detailButton->text() == "Uninstall" && detailButton->isEnabled() &&
+               sections->currentWidget() != changelog && changelogDot->isVisible();
+    });
+    dialog("PluginRuntimeExtensionDialog")->reject();
+    openDetails();
+    until("opening the updated card selects its active notes and clears its badge", [&] {
+        return !changelogDot->isVisible() && sections->currentWidget() == changelog &&
+            changelog->toPlainText().contains("Notes for the restarted version.");
+    });
+
+    sections->setCurrentIndex(0);
+    pluginDownload = Promise<ExtensionPreview>();
+    pluginInstall = Promise<void>();
+    release.version = "2.2.0";
+    release.sha256 = "immediate-sha";
+    item.update = ExtensionUpdate{release.version};
+    const auto immediate = nextVersion("# 2.2.0\n\nNotes for the immediately active version.");
+    notify();
+    until("card offers the next version", [&] { return update->isEnabled() && update->text() == "Update"; });
+    update->click();
+    until("card starts the new update", [&] { return downloads == 3; });
+    QTest::mouseClick(sections->tabBar(), Qt::LeftButton, Qt::NoModifier,
+                      sections->tabBar()->tabRect(sections->indexOf(changelog)).center());
+    need(sections->currentWidget() == changelog && !changelogDot->isVisible(),
+         "the prior version's read changelog can remain selected during an update");
+    finishDownload(immediate);
+    until("new update installs automatically in the existing details", [&] { return installed == 3; });
+    item = immediate;
+    notify();
+    pluginInstall.resolve();
+    until("refreshing a selected changelog keeps the new version unread", [&] {
+        return !confirm->isVisible() && detailButton->text() == "Uninstall" && sections->currentWidget() == changelog &&
+               changelogDot->isVisible() && changelog->toPlainText().contains("Notes for the immediately active version.");
+    });
+    QTest::mouseClick(sections->tabBar(), Qt::LeftButton, Qt::NoModifier,
+                      sections->tabBar()->tabRect(sections->indexOf(changelog)).center());
+    until("clicking the selected changelog acknowledges the newly active version", [&] {
+        return !changelogDot->isVisible() && sections->currentWidget() == changelog &&
+            changelog->toPlainText().contains("Notes for the immediately active version.");
+    });
+
+    dialog("PluginRuntimeExtensionDialog")->reject();
+    pluginDownload = Promise<ExtensionPreview>();
+    QTimer picker;
+    picker.setInterval(10);
+    QElapsedTimer selectionTimer;
+    QObject::connect(&picker, &QTimer::timeout, window, [&] {
+        if (selectionTimer.elapsed() >= 3000) {
+            for (const auto* id : {"PluginRuntimeGitHubPackagePicker", "PluginRuntimeGitHubAssetPicker"})
+                if (auto prompt = dialog(id)) prompt->reject();
+        } else if (auto repository = top("PluginRuntimeGitHubPackagePicker")) {
+            child<QLineEdit>(repository, "PluginRuntimeGitHubPackageUrl")->setText(manual.repository);
+            child<QPushButton>(repository, "PluginRuntimeGitHubContinue")->click();
+        } else if (auto assets = top("PluginRuntimeGitHubAssetPicker")) {
+            child<QComboBox>(assets, "PluginRuntimeGitHubPackageAssets")->setCurrentIndex(1);
+            child<QPushButton>(assets, "PluginRuntimeGitHubContinue")->click();
+        }
+    });
+    const auto chooseGitHubPackage = [&](int count, const std::function<void()>& openPicker) {
+        selectionTimer.start();
+        picker.start();
+        openPicker();
+        until("GitHub URL and asset choice begins download", [&] { return downloads == count; });
+        picker.stop();
+    };
+    child<QComboBox>(window, "PluginRuntimeHomeExtensionCategory")->setCurrentIndex(1);
+    until("GitHub install control is visible in the Not Installed card", [&] { return githubInstall->isVisible(); });
+    chooseGitHubPackage(4, [githubInstall] { QTest::mouseClick(githubInstall, Qt::LeftButton); });
+    need(!QApplication::activePopupWidget(), "the install card opens the GitHub picker directly");
+    auto manualDetails = top("PluginRuntimeExtensionDialog");
+    need(manualDetails && child<QProgressBar>(manualDetails, "PluginRuntimeExtensionDownloadProgress")->value() == 45,
+         "first install displays cancellable download");
+    child<QPushButton>(manualDetails, "PluginRuntimeExtensionCancel")->click();
+    need(cancelPlugin(), "cancelling first download reaches backend token");
+    pluginDownload.resolve({next, "extension.pluginpkg", release.sha256, item.version, item.packageHash,
+                            release.repository, release.repositoryId, std::make_shared<int>(1)});
+    QTest::qWait(10);
+    need(!top("PluginRuntimeExtensionDialog") && installed == 3, "late download completion leaves cancelled review closed");
+
+    pluginDownload = Promise<ExtensionPreview>();
+    chooseGitHubPackage(5, [window] { child<QAction>(window, "PluginRuntimeInstallExtensionFromGitHub")->trigger(); });
+    auto firstInstall = immediate;
+    firstInstall.id = "com.example.new-plugin";
+    firstInstall.pluginId = "example.new-plugin";
+    firstInstall.version = manual.version;
+    firstInstall.packageHash = manual.sha256;
+    pluginDownload.resolve({firstInstall, "extension.pluginpkg", manual.sha256, {}, {},
+                            manual.repository, manual.repositoryId, std::make_shared<int>(1)});
+    until("manual GitHub installation still requests review", [&] {
+        return confirm->isVisible() && confirm->isEnabled() && confirm->text() == "Confirm Installation";
+    });
+    need(installed == 3, "first installation waits for confirmation");
+    auto close = shell.close();
+    until("clean shell shutdown", [&] { return close.isReady(); });
+}
+}
+
+void onlineExtensions()
+{
+#ifdef Q_OS_WIN
+    if (QApplication::platformName() == "offscreen")
+        need(QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR") + "/Fonts/msyh.ttc") >= 0,
+             "system font for offscreen progress label rendering");
+#endif
+    runOnlineFlows();
+}
+
+void githubAccount()
+{
+    using Status = workbench::GitHubAccountStatus;
+    using State = Status::State;
+    auto scheduler = std::make_shared<qt::QtScheduler>();
+    ElaShell shell(scheduler);
+    auto controls = std::make_shared<ExtensionControls>();
+    controls->list = [] { return Result<std::vector<ExtensionItem>>::success({}); };
+    controls->preview = [](QString) -> Task<ExtensionPreview> { throw std::runtime_error("unexpected package preview"); };
+    controls->apply = [](ExtensionAction, const QString&, const QString&, const QString&) { return completedTask(); };
+    Status status{State::Disconnected};
+    int cancellations = 0;
+    int disconnects = 0;
+    std::weak_ptr<std::function<void()>> observer;
+    const auto notify = [&] { if (auto subscribed = observer.lock()) (*subscribed)(); };
+    plugin_runtime::ui::detail::GitHubAccountAccess account;
+    account.status = [&] { return status; };
+    account.begin = [&] {
+        status = {State::Authorizing};
+        notify();
+        return Result<void>::success();
+    };
+    account.cancel = [&] {
+        ++cancellations;
+        status = {State::Disconnected};
+        notify();
+    };
+    account.disconnect = [&] {
+        ++disconnects;
+        status = {State::Disconnected};
+        notify();
+        return Result<void>::success();
+    };
+    account.observe = [&](std::function<void()> changed) {
+        auto subscription = std::make_shared<std::function<void()>>(std::move(changed));
+        observer = subscription;
+        return subscription;
+    };
+    shell.bindExtensions(controls, {}, {}, std::move(account)).value();
+    shell.show().value();
+    ElaWindow* window = nullptr;
+    until("main window for the account flow", [&] {
+        for (auto widget : QApplication::topLevelWidgets())
+            if (widget->isVisible())
+                if (auto root = qobject_cast<ElaWindow*>(widget)) window = root;
+        return window != nullptr;
+    });
+    const auto settings = child<QPushButton>(window, "PluginRuntimeSettingsGitHubAccount");
+    window->userInfoCardClicked();
+    auto accountDialog = dialog("PluginRuntimeGitHubAccountDialog");
+    need(accountDialog, "account card opens the account dialog");
+    const auto connect = child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountConnect");
+    const auto code = child<QLabel>(accountDialog, "PluginRuntimeGitHubAccountCode");
+    connect->click();
+    need(!connect->isVisible() && !code->isVisible(), "connect waits for an authorization code");
+    status.userCode = "TEST-CODE";
+    notify();
+    until("published device code is shown", [&] { return code->isVisible() && code->text() == "TEST-CODE"; });
+    child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountCopy")->click();
+    need(QApplication::clipboard()->text() == "TEST-CODE", "only the public device code is copied");
+    accountDialog->reject();
+    need(cancellations == 1, "closing the device dialog cancels its login");
+
+    settings->click();
+    need(dialog("PluginRuntimeGitHubAccountDialog") == accountDialog, "settings opens the same account dialog");
+    connect->click();
+    status = {State::Connected, "plugin_runtime-user"};
+    notify();
+    const auto disconnect = child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountDisconnect");
+    until("connected account replaces the authorization code", [&] {
+        return disconnect->isVisible() && !code->isVisible() &&
+               child<QLabel>(accountDialog, "PluginRuntimeGitHubAccountStatus")->text().contains("plugin_runtime-user");
+    });
+    disconnect->click();
+    need(disconnects == 1 && connect->isVisible(), "disconnect restores the sign-in action");
+    connect->click();
+    const auto closed = shell.close();
+    until("sign-in dialog closes with the workbench", [&] { return closed.isReady() && !dialog("PluginRuntimeGitHubAccountDialog"); });
+    closed.tryResult()->value();
+    need(observer.expired() && cancellations == 2, "shutdown cancels login and releases its account subscription");
+}
+
+void githubAccountSelection()
+{
+    using Status = workbench::GitHubAccountStatus;
+    using State = Status::State;
+    auto scheduler = std::make_shared<qt::QtScheduler>();
+    ElaShell shell(scheduler);
+    auto controls = std::make_shared<ExtensionControls>();
+    controls->list = [] { return Result<std::vector<ExtensionItem>>::success({}); };
+    controls->preview = [](QString) -> Task<ExtensionPreview> { throw std::runtime_error("unexpected package preview"); };
+    controls->apply = [](ExtensionAction, const QString&, const QString&, const QString&) { return completedTask(); };
+    Status status{State::Disconnected};
+    workbench::GitHubAccountProfile profile;
+    int confirmations = 0;
+    std::function<void()> notify;
+    plugin_runtime::ui::detail::GitHubAccountAccess account;
+    account.status = [&] { return status; };
+    account.profile = [&] { return profile; };
+    account.begin = [&] {
+        status.state = State::Authorizing;
+        status.userCode = "TEST-CODE";
+        notify();
+        return Result<void>::success();
+    };
+    account.cancel = [&] {
+        status.state = status.login.isEmpty() ? State::Disconnected : State::Connected;
+        status.userCode.clear();
+        profile.pendingLogin.clear();
+        profile.pendingAvatar.clear();
+        notify();
+    };
+    account.disconnect = [&] {
+        status = {State::Disconnected};
+        profile = {};
+        notify();
+        return Result<void>::success();
+    };
+    account.confirm = [&] {
+        need(!profile.pendingLogin.isEmpty(), "confirmation requires a candidate");
+        ++confirmations;
+        status = {State::Connected, std::move(profile.pendingLogin)};
+        profile.avatar = std::move(profile.pendingAvatar);
+        profile.pendingAvatar.clear();
+        notify();
+        return Result<void>::success();
+    };
+    account.observe = [&](std::function<void()> changed) {
+        notify = std::move(changed);
+        return std::make_shared<bool>(true);
+    };
+    shell.bindExtensions(controls, {}, {}, std::move(account)).value();
+    shell.show().value();
+    ElaWindow* window = nullptr;
+    until("main window for account selection", [&] {
+        for (auto widget : QApplication::topLevelWidgets())
+            if (widget->isVisible())
+                if (auto root = qobject_cast<ElaWindow*>(widget)) window = root;
+        return window != nullptr;
+    });
+    const auto card = window->findChild<ElaInteractiveCard*>();
+    need(card, "Ela account card is present");
+    window->userInfoCardClicked();
+    const auto accountDialog = dialog("PluginRuntimeGitHubAccountDialog");
+    need(accountDialog, "account selection uses the shared login dialog");
+    const auto connect = child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountConnect");
+    const auto change = child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountSwitch");
+    const auto confirm = child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountConfirm");
+    const auto accountStatus = child<QLabel>(accountDialog, "PluginRuntimeGitHubAccountStatus");
+    const auto pendingAvatar = child<QLabel>(accountDialog, "PluginRuntimeGitHubPendingAvatar");
+    auto offer = [&](const QString& login, const QColor& color) {
+        QImage avatar(64, 64, QImage::Format_ARGB32);
+        avatar.fill(color);
+        QBuffer encoded;
+        need(encoded.open(QIODevice::WriteOnly) && avatar.save(&encoded, "PNG"), "encode the GitHub avatar fixture");
+        profile.pendingLogin = login;
+        profile.pendingAvatar = encoded.data();
+        status.userCode.clear();
+        notify();
+        until("confirmed GitHub identity is shown for review", [&] {
+            const auto pixmap = pendingAvatar->pixmap(Qt::ReturnByValue);
+            return confirm->isVisible() && pendingAvatar->isVisible() && !pixmap.isNull() &&
+                   accountStatus->text().contains(QStringLiteral("@") + login) && pixmap.toImage().pixelColor(20, 20) == color;
+        });
+    };
+    const auto visibleAvatar = [card] { return card->getCardPixmap().toImage().pixelColor(20, 20); };
+    connect->click();
+    need(accountStatus->text().contains("browser profile"), "device authorization explains account selection in the browser");
+    offer("first-account", Qt::red);
+    need(confirmations == 0 && card->getTitle() != "@first-account", "candidate remains unconnected until confirmed");
+    confirm->click();
+    need(confirmations == 1 && change->isVisible() && !pendingAvatar->isVisible() &&
+         card->getTitle() == "@first-account" && visibleAvatar() == Qt::red, "confirmation publishes the account and its avatar");
+    const auto originalTheme = eTheme->getThemeMode();
+    eTheme->setThemeMode(originalTheme == ElaThemeType::Dark ? ElaThemeType::Light : ElaThemeType::Dark);
+    need(visibleAvatar() == Qt::red, "theme change preserves the current GitHub avatar");
+
+    change->click();
+    offer("second-account", Qt::blue);
+    need(card->getTitle() == "@first-account" && visibleAvatar() == Qt::red, "the existing account stays visible while reviewing a switch");
+    accountDialog->reject();
+    window->userInfoCardClicked();
+    need(change->isVisible() && !confirm->isVisible() && confirmations == 1 && visibleAvatar() == Qt::red,
+         "canceling discards the candidate and preserves the active account");
+
+    change->click();
+    offer("second-account", Qt::blue);
+    confirm->click();
+    need(confirmations == 2 && card->getTitle() == "@second-account" && visibleAvatar() == Qt::blue,
+         "confirming the switch replaces both the active account and avatar");
+    child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountDisconnect")->click();
+    need(connect->isVisible() && card->getTitle() != "@second-account" && visibleAvatar() != Qt::blue,
+         "disconnect restores the generic account card");
+    eTheme->setThemeMode(originalTheme);
+    const auto closed = shell.close();
+    until("account selection shell closes", [&] { return closed.isReady(); });
+    closed.tryResult()->value();
+}
+
+void parallelExtensionUpdates(bool manualRequests)
+{
+    auto scheduler = std::make_shared<qt::QtScheduler>();
+    auto controls = std::make_shared<ExtensionControls>();
+    QTemporaryDir profile;
+    need(profile.isValid(), "private extension update preferences");
+    const auto preferences = profile.filePath("preferences.json").toStdString();
+    struct Package {
+        ExtensionItem installed, next;
+        ExtensionRelease release;
+        Promise<ExtensionPreview> downloaded;
+        Promise<void> applied;
+        ExtensionProgress progress;
+    };
+    std::array<Package, 3> packages;
+    {
+        QSettings settings(profile.filePath("extension-updates.ini"), QSettings::IniFormat);
+        settings.beginGroup("automaticUpdates");
+        int i = 1;
+        for (auto& package : packages) {
+            auto& item = package.installed;
+            item.id = QStringLiteral("com.example.plugin%1").arg(i);
+            item.pluginId = item.id;
+            item.name = QStringLiteral("Plugin %1").arg(i);
+            item.version = "1.0.0";
+            item.repository = QStringLiteral("https://github.com/example/plugin%1").arg(i);
+            item.packageHash = QStringLiteral("installed-") + item.id;
+            item.builtin = true;
+            item.update = ExtensionUpdate{"2.0.0"};
+            package.release = {item.repository, "2.0.0", "plugin.pluginpkg", QStringLiteral("release-") + item.id,
+                               {}, item.id, i + 20, 100};
+            package.next = item;
+            package.next.version = package.release.version;
+            package.next.packageHash = package.release.sha256;
+            package.next.changelog = QStringLiteral("# New release\n\nNotes for %1.").arg(item.name);
+            package.next.update.reset();
+            if (!manualRequests || i == 3) settings.setValue(item.id, true);
+            ++i;
+        }
+        settings.sync();
+    }
+    const auto locate = [&packages](const QString& id) -> Package& {
+        for (auto& package : packages)
+            if (package.installed.id == id) return package;
+        throw std::runtime_error("unexpected package identity");
+    };
+    QStringList downloading, applying;
+    int restarts = 0;
+    std::function<void()> notify;
+    controls->list = [&] {
+        return Result<std::vector<ExtensionItem>>::success({packages[0].installed, packages[1].installed, packages[2].installed});
+    };
+    controls->observe = [&](auto observer) { notify = std::move(observer); return std::make_shared<int>(1); };
+    controls->preview = [](QString) -> Task<ExtensionPreview> { throw std::runtime_error("unexpected local preview"); };
+    controls->availableUpdate = [&](const auto& id) -> std::optional<ExtensionRelease> {
+        auto& package = locate(id);
+        return package.installed.update ? std::optional{package.release} : std::nullopt;
+    };
+    controls->previewGitHub = [&](auto release, auto, auto progress) {
+        auto& package = locate(release.moduleId);
+        need(!downloading.contains(release.moduleId), "one in-flight download per module");
+        downloading.append(release.moduleId);
+        package.progress = std::move(progress);
+        return package.downloaded.task();
+    };
+    controls->installReviewed = [&](const ExtensionPreview& review) {
+        auto& package = locate(review.item.id);
+        need(review.download && review.installedHash == package.installed.packageHash &&
+             review.sha256 == package.release.sha256, "review applies to this package's expected bytes");
+        applying.append(review.item.id);
+        return package.applied.task();
+    };
+    controls->apply = [&](ExtensionAction action, const QString&, const QString&, const QString&) {
+        need(action == ExtensionAction::Restart &&
+             std::all_of(packages.cbegin(), packages.cend(), [](const auto& package) { return package.installed.pending; }),
+             "one restart covers all staged updates");
+        ++restarts;
+        return completedTask();
+    };
+    const auto findWindow = [] {
+        for (auto widget : QApplication::topLevelWidgets())
+            if (widget->isVisible() && qobject_cast<ElaWindow*>(widget)) return widget;
+        throw std::runtime_error("workbench must be visible");
+    };
+    const auto card = [](QWidget* window, const Package& package) {
+        for (auto widget : window->findChildren<QWidget*>("PluginRuntimePluginCard"))
+            if (widget->property("PluginRuntimeExtensionId") == package.installed.id) return widget;
+        throw std::runtime_error("expected package card");
+    };
+    {
+        ElaShell shell(scheduler, preferences);
+        shell.bindExtensions(controls).value();
+        shell.show().value();
+        auto window = findWindow();
+        if (manualRequests) {
+            until("automatic transfer starts before the manual requests", [&] { return downloading.size() == 1; });
+            need(downloading.front() == packages[2].installed.id, "only one package opted into automatic updates");
+            const auto first = child<QPushButton>(card(window, packages[0]), "PluginRuntimePluginPackage");
+            need(first->isEnabled(), "a distinct package offers a manual update while an automatic download runs");
+            first->click();
+            first->click();
+            need(downloading.size() == 2 && downloading.back() == packages[0].installed.id,
+                 "a repeated manual click shares the first package operation");
+            QTest::mouseClick(card(window, packages[1]), Qt::LeftButton, Qt::NoModifier, QPoint(3, 3));
+            const auto details = top("PluginRuntimeExtensionDialog");
+            need(details, "second package details can open while the first manual update runs");
+            const auto second = child<QPushButton>(details, "PluginRuntimeExtensionPackage");
+            need(second->isVisible() && second->text() == "Update" && second->isEnabled(),
+                 "details offer a distinct second manual update while earlier downloads run");
+            second->click();
+        }
+        until("all three downloads start before any of them completes", [&] { return downloading.size() == 3; });
+        need(applying.isEmpty(), "no installs before a download is verified");
+        int progress = 15;
+        for (auto& package : packages) {
+            const auto widget = child<QProgressBar>(card(window, package), "PluginRuntimePluginPackageProgress");
+            package.progress(progress, 100);
+            until("each card reflects its own progress", [&] { return widget->isVisible() && widget->value() == progress; });
+            progress += 20;
+        }
+        const auto complete = [](Package& package) {
+            package.downloaded.resolve({package.next, "extension.pluginpkg", package.release.sha256, package.installed.version,
+                                        package.installed.packageHash, package.release.repository, package.release.repositoryId,
+                                        std::make_shared<int>(1)});
+        };
+        const auto stage = [&notify](Package& package) {
+            package.installed.update.reset();
+            package.installed.pending = true;
+            package.installed.actions = {ExtensionAction::Restart};
+            notify();
+            package.applied.resolve();
+        };
+        complete(packages[1]);
+        until("first verified package begins staging", [&] { return applying.size() == 1; });
+        complete(packages[0]);
+        complete(packages[2]);
+        QTest::qWait(20);
+        need(applying.size() == 1, "one reviewed mutation runs while others wait");
+        stage(packages[1]);
+        const auto restart = child<QPushButton>(card(window, packages[1]), "PluginRuntimePluginPackage");
+        until("already staged card waits for the rest of the batch", [&] {
+            return applying.size() == 2 && restart->text() == "Restart" && !restart->isEnabled();
+        });
+        need(restarts == 0, "staging never triggers restart itself");
+        auto details = card(window, packages[1]);
+        QTest::mouseClick(details, Qt::LeftButton, Qt::NoModifier, QPoint(3, 3));
+        const auto detailsWindow = top("PluginRuntimeExtensionDialog");
+        need(detailsWindow, "staged plugin details open");
+        const auto detailButton = child<QPushButton>(detailsWindow, "PluginRuntimeExtensionPackage");
+        need(detailButton->text() == "Restart" && !detailButton->isEnabled(), "details share the restart gate");
+        stage(packages[0]);
+        until("last verified package starts staging", [&] { return applying.size() == 3; });
+        stage(packages[2]);
+        until("one restart is available from any staged card or its details", [&] {
+            return detailButton->isEnabled() && std::all_of(packages.cbegin(), packages.cend(), [&](const auto& package) {
+                const auto button = child<QPushButton>(card(window, package), "PluginRuntimePluginPackage");
+                return button->isEnabled() && button->text() == "Restart";
+            });
+        });
+        restart->click();
+        until("one host restart dispatched", [&] { return restarts == 1; });
+        const auto close = shell.close();
+        until("workbench closes normally", [&] { return close.isReady() && !top("PluginRuntimeExtensionDialog"); });
+        close.tryResult()->value();
+    }
+    for (auto& package : packages) package.installed = package.next;
+    {
+        ElaShell shell(scheduler, preferences);
+        shell.bindExtensions(controls).value();
+        shell.show().value();
+        QTest::qWait(20);
+        need(!top("PluginRuntimeExtensionDialog"), "a batch restart does not open one dialog per plugin");
+        auto window = findWindow();
+        for (const auto& package : packages) {
+            const auto dot = child<QWidget>(card(window, package), "PluginRuntimePluginChangelogDot");
+            need(dot->isVisible(), "each confirmed package has an independent unread dot");
+            clickHomeTarget(dot, dot->rect().center());
+            auto current = dialog("PluginRuntimeExtensionDialog");
+            need(current, "updated plugin details open");
+            auto sections = child<QTabWidget>(current, "PluginRuntimeExtensionTabs");
+            auto notes = child<QTextBrowser>(current, "PluginRuntimeExtensionChangelog");
+            need(sections->currentWidget() == notes && notes->toPlainText().contains(package.next.name),
+                 "every updated package retains its own release notes after restart");
+            until("opening a package changelog clears its dot", [&] { return !dot->isVisible(); });
+            current->reject();
+        }
+        const auto close = shell.close();
+        until("relaunched workbench closes", [&] { return close.isReady(); });
+        close.tryResult()->value();
+    }
+}

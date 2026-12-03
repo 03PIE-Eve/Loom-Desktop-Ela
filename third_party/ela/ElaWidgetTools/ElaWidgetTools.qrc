@@ -1,0 +1,8 @@
+<RCC>
+    <qresource prefix="/include">
+        <file>Font/WorkbenchSymbols.ttf</file>
+        <file>Image/DefaultAvatar.png</file>
+        <file>Image/noise.png</file>
+        <file>Image/MicaBase.png</file>
+    </qresource>
+</RCC>

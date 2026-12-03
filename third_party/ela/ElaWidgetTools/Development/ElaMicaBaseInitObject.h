@@ -1,0 +1,17 @@
+#ifndef ELAWORKSPACE_ELAWIDGETTOOLS_DEVELOPERCOMPONENTS_ELAMICABASEINITOBJECT_H_
+#define ELAWORKSPACE_ELAWIDGETTOOLS_DEVELOPERCOMPONENTS_ELAMICABASEINITOBJECT_H_
+
+#include <QImage>
+#include <QObject>
+class ElaMicaBaseInitObject : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    void prepare(QImage image);
+Q_SIGNALS:
+    Q_SIGNAL void initFinished(QImage light, QImage dark);
+};
+
+#endif // ELAWORKSPACE_ELAWIDGETTOOLS_DEVELOPERCOMPONENTS_ELAMICABASEINITOBJECT_H_
+

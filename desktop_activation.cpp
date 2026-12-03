@@ -1,0 +1,258 @@
+/** @file desktop_activation.cpp
+ * @brief 在应用线程创建官方桌面，本代清理排空窗口及其贡献。
+ */
+#include "configuration_p.hpp"
+#include "desktop_contract.hpp"
+#include "desktop_text.hpp"
+#include "ela_shell_p.hpp"
+#include "extension_repository.hpp"
+#include "workspace_extension_contract.hpp"
+#include <QWidget>
+#include <optional>
+#include <stdexcept>
+
+namespace plugin_runtime::workbench {
+namespace {
+class ElaDesktop final : public DesktopView, public desktop::LayoutServiceV1, public std::enable_shared_from_this<ElaDesktop> {
+public:
+    ElaDesktop(const std::shared_ptr<qt::QtScheduler>& scheduler, const DesktopBootstrap& host, Context owner)
+        : shell(ui::detail::createDesktopShell(scheduler, host.preferencesFile, host.translations)),
+          scheduler_(scheduler), owner_(std::move(owner)) {}
+    Result<void> show() override { return shell.show(); }
+    bool isVisible() const override { return shell.isVisible(); }
+    Result<void> attach(const Context& owner, desktop::Window window) override
+    {
+        return shell.attachLayout(owner, std::move(window));
+    }
+    Result<void> invoke(const Context& owner, desktop::Action action) override
+    {
+        return shell.invokeLayoutAction(owner, action);
+    }
+    Result<void> cancelCloseRequest() override { return shell.cancelCloseRequest(); }
+    Result<void> onCloseRequested(std::function<void()> callback) override
+    { return shell.onCloseRequested(std::move(callback)); }
+    Result<void> refresh() override { return shell.management()->refresh(); }
+    std::shared_ptr<ui::DiagnosticsService> diagnostics() const override { return shell.diagnostics(); }
+    std::shared_ptr<ui::UiPagesService> pages() const override { return shell.pages(); }
+    std::shared_ptr<ui::OutputService> output() const override { return shell.output(); }
+    Result<void> showOutputEvent(std::uint64_t sequence, QWidget* origin) override
+    { return shell.showOutputEvent(sequence, origin); }
+
+    Result<void> bindWorkspace(const std::shared_ptr<Kernel>& kernel,
+        const std::shared_ptr<loader::ConfigurationSession>& session, std::string initial,
+        std::vector<RuntimeId> protectedRuntimes) override
+    {
+        session_ = session;
+        initial_ = std::move(initial);
+        management_ = ui::createConfigurationManagement(session, scheduler_);
+        auto attached = shell.management()->attach(kernel);
+        if (!attached.hasValue()) return attached;
+        auto configured = shell.management()->attachConfiguration(management_, std::move(protectedRuntimes));
+        if (!configured.hasValue()) return configured;
+        auto modules = shell.onModulesRequested([this] { return shell.showManagement(); });
+        if (!modules.hasValue()) return modules;
+        return shell.onConfigurationRequested([this] { return openConfiguration(); });
+    }
+
+    Result<void> openConfiguration()
+    {
+        if (configuration_) {
+            if (configuration_->ready().isReady()) return configuration_->navigate();
+            return Result<void>::success();
+        }
+        auto page = shell.pages()->add(owner_, {"configuration", plugin_runtime::desktopText("desktop.workspaceConfiguration").toStdString(), {}, [this] {
+            auto widget = ui::createConfigurationPage(session_, initial_);
+            ui::bindConfigurationFeedback(widget.get(),
+                [this](std::string message, ui::OutputLevel level, ui::OutputDiagnostic diagnostic) {
+                    auto event = shell.writeOutput(std::move(message), level, std::move(diagnostic));
+                    return event.hasValue() ? event.value() : std::uint64_t{};
+                }, [this](std::uint64_t event, QWidget* origin) { (void)shell.showOutputEvent(event, origin); });
+            return widget;
+        }, ui::PagePresentation::Dialog});
+        if (!page.hasValue()) return Result<void>::failure(page.error());
+        configuration_ = std::move(page).value();
+        configuration_->ready().thenOn(scheduler_, [weak = weak_from_this()](const Result<void>& result) {
+            if (auto desktop = weak.lock()) {
+                const auto opened = result.hasValue() ? desktop->configuration_->navigate() : result;
+                if (!opened.hasValue()) {
+                    if (!result.hasValue()) desktop->configuration_.reset();
+                    (void)desktop->shell.writeOutput(opened.error().message, ui::OutputLevel::Error);
+                }
+            }
+        });
+        return Result<void>::success();
+    }
+
+    ui::ElaShell shell;
+private:
+    std::shared_ptr<qt::QtScheduler> scheduler_;
+    Context owner_;
+    std::shared_ptr<loader::ConfigurationSession> session_;
+    std::string initial_;
+    std::shared_ptr<ui::IConfigurationManagement> management_;
+    std::optional<ui::PageHandle> configuration_;
+};
+}
+
+Task<void> activateDesktop(Context context)
+{
+    auto schedulerRef = context.consume<std::shared_ptr<qt::QtScheduler>>({schedulerService});
+    if (!schedulerRef.hasValue()) return failedTask(schedulerRef.error());
+    std::shared_ptr<qt::QtScheduler> scheduler;
+    auto read = schedulerRef.value().withService([&](auto& shared) { scheduler = shared; });
+    if (!read.hasValue()) return failedTask(read.error());
+    auto bootstrap = context.consume<DesktopBootstrap>({desktopBootstrapKey});
+    if (!bootstrap.hasValue()) return failedTask(bootstrap.error());
+    auto archiveRef = context.consume<ui::detail::DesktopArchiveHandle>({desktopLogServiceKey});
+    ui::detail::DesktopArchiveHandle archive;
+    if (archiveRef.hasValue()) {
+        auto journal = archiveRef.value().withService([&](const auto& run) { archive = run; });
+        if (!journal.hasValue()) return failedTask(journal.error());
+    } else if (archiveRef.error().code != ErrorCode::DependencyMissing) {
+        return failedTask(archiveRef.error());
+    }
+    auto extensionsRef = context.consume<ExtensionControlsHandle>({extensionsService});
+    if (!extensionsRef.hasValue()) return failedTask(extensionsRef.error());
+    ExtensionControlsHandle extensions;
+    auto controls = extensionsRef.value().withService([&](const auto& handle) { extensions = handle; });
+    if (!controls.hasValue()) return failedTask(controls.error());
+    std::function<Task<qint64>(QString)> repositoryStars;
+    ui::detail::PlatformUpdateAccess platformUpdate;
+    ui::detail::GitHubAccountAccess gitHubAccount;
+    auto session = context.consume<WorkspaceExtensionSession>({workspaceSessionKey});
+    if (session.hasValue()) {
+        auto ref = std::move(session).value();
+        bool supported = false;
+        bool platformSupported = false;
+        bool accountSupported = false;
+        bool accountSelectionSupported = false;
+        (void)ref.withService([&](auto& service) {
+            supported = dynamic_cast<ExtensionRepositoryService*>(&service) != nullptr;
+            platformSupported = dynamic_cast<PlatformUpdateService*>(&service) != nullptr;
+            accountSupported = dynamic_cast<GitHubAccountService*>(&service) != nullptr;
+            accountSelectionSupported = dynamic_cast<GitHubAccountServiceV2*>(&service) != nullptr;
+        });
+        if (accountSupported) {
+            const auto visit = [ref](const auto& operation) {
+                return ref.withService([&](auto& service) {
+                    if (auto* provider = dynamic_cast<GitHubAccountService*>(&service)) operation(*provider);
+                });
+            };
+            const auto perform = [](const auto& visitProvider, auto operation) {
+                std::optional<Result<void>> result;
+                const auto called = visitProvider([&](auto& service) { result.emplace((service.*operation)()); });
+                if (!called.hasValue()) return called;
+                return result ? std::move(*result) : Result<void>::failure(makeError(ErrorCode::DependencyMissing,
+                    plugin_runtime::desktopText("githubAccount.unavailable").toStdString()));
+            };
+            gitHubAccount.status = [visit] {
+                GitHubAccountStatus status;
+                (void)visit([&](GitHubAccountService& service) { status = service.gitHubAccountStatus(); });
+                return status;
+            };
+            gitHubAccount.begin = [visit, perform] { return perform(visit, &GitHubAccountService::beginGitHubLogin); };
+            gitHubAccount.disconnect = [visit, perform] { return perform(visit, &GitHubAccountService::disconnectGitHub); };
+            gitHubAccount.cancel = [visit] {
+                (void)visit([](GitHubAccountService& service) { service.cancelGitHubLogin(); });
+            };
+            gitHubAccount.observe = [visit](std::function<void()> changed) {
+                std::shared_ptr<void> subscription;
+                (void)visit([&](GitHubAccountService& service) { subscription = service.observeGitHubAccount(std::move(changed)); });
+                return subscription;
+            };
+            if (accountSelectionSupported) {
+                const auto visitSelection = [visit](const auto& operation) {
+                    return visit([&](GitHubAccountService& service) {
+                        if (auto* provider = dynamic_cast<GitHubAccountServiceV2*>(&service)) operation(*provider);
+                    });
+                };
+                gitHubAccount.profile = [visitSelection] {
+                    GitHubAccountProfile profile;
+                    (void)visitSelection([&](GitHubAccountServiceV2& service) { profile = service.gitHubAccountProfile(); });
+                    return profile;
+                };
+                gitHubAccount.begin = [visitSelection, perform] {
+                    return perform(visitSelection, &GitHubAccountServiceV2::beginGitHubAccountSelection);
+                };
+                gitHubAccount.confirm = [visitSelection, perform] {
+                    return perform(visitSelection, &GitHubAccountServiceV2::confirmGitHubAccount);
+                };
+            }
+        }
+        if (platformSupported) {
+            platformUpdate.status = [ref] {
+                PlatformUpdateStatus status;
+                (void)ref.withService([&](auto& service) {
+                    if (auto* provider = dynamic_cast<PlatformUpdateService*>(&service)) status = provider->platformUpdateStatus();
+                });
+                return status;
+            };
+            platformUpdate.check = [ref] {
+                return ref.invoke([](auto& service) {
+                    if (auto* provider = dynamic_cast<PlatformUpdateService*>(&service)) return provider->checkPlatformUpdates();
+                    return failedTask(makeError(ErrorCode::DependencyMissing, "Platform release discovery unavailable"));
+                });
+            };
+        }
+        if (supported) repositoryStars = [ref, scheduler](QString id) {
+            Promise<qint64> count;
+            const auto lookup = ref.invoke([id = std::move(id), count, scheduler](auto& service) {
+                auto* repository = dynamic_cast<ExtensionRepositoryService*>(&service);
+                if (!repository) return failedTask(makeError(ErrorCode::DependencyMissing, "GitHub statistics unavailable"));
+                return repository->repositoryStars(id).thenOn(scheduler, [count](const Result<qint64>& reply) {
+                    if (reply.hasValue()) count.resolve(reply.value());
+                    else count.reject(reply.error());
+                });
+            });
+            lookup.thenOn(scheduler, [count](const Result<void>& reply) {
+                if (!reply.hasValue()) count.reject(reply.error());
+            });
+            return count.task();
+        };
+    }
+    Task<void> result = completedTask();
+    auto activated = bootstrap.value().withService([&](DesktopBootstrap& host) {
+        auto desktop = std::make_shared<ElaDesktop>(scheduler, host, context);
+        auto cleanup = context.onCleanup([desktop, scheduler](CleanupContext) {
+            auto closed = desktop->shell.close();
+            // Keep the owner alive through the last deferred QWidget deletion.
+            closed.thenOn(scheduler, [desktop](const Result<void>&) {});
+            return closed;
+        });
+        if (!cleanup.hasValue()) {
+            // Activation failed before ownership transferred to the core's cleanup scope.
+            Promise<void> rejected;
+            desktop->shell.close().thenOn(scheduler, [desktop, rejected, error = cleanup.error()](const Result<void>& closed) {
+                rejected.reject(closed.hasValue() ? error : closed.error());
+            });
+            result = rejected.task();
+            return;
+        }
+        if (archive) {
+            auto attached = ui::detail::attachDesktopArchive(desktop->shell, archive);
+            if (!attached.hasValue())
+                (void)desktop->shell.writeOutput(attached.error().message, ui::OutputLevel::Warning);
+        }
+        // The core commits the declared output set only after successful activation.
+        const auto publish = [&](const char* key, const auto& service) {
+            auto provided = context.provide({key}, service);
+            if (!provided.hasValue()) result = failedTask(provided.error());
+            return provided.hasValue();
+        };
+        if (publish(pagesService, desktop->shell.pages()) &&
+            publish(commandsService, desktop->shell.commands()) &&
+            publish(statusBarService, desktop->shell.statusBar()) &&
+            publish(outputService, desktop->shell.output()) &&
+            publish(notificationsService, desktop->shell.notifications()) &&
+            publish(plugin_runtime::desktop::layoutService, std::static_pointer_cast<plugin_runtime::desktop::LayoutServiceV1>(desktop))) {
+            auto bound = desktop->shell.bindExtensions(extensions, std::move(repositoryStars), std::move(platformUpdate),
+                                                       std::move(gitHubAccount));
+            if (!bound.hasValue())
+                result = failedTask(bound.error());
+            else
+                host.window = desktop;
+        }
+    });
+    return activated.hasValue() ? result : failedTask(activated.error());
+}
+}

@@ -1,0 +1,160 @@
+/** @file extension_dialog_p.hpp
+ * @brief 首页卡片共用的 Ela 详情窗口。目录和实例读取均由宿主提供。
+ */
+#pragma once
+#include <plugin_runtime/qt/scheduler.hpp>
+#include <plugin_runtime/ui/extensions.hpp>
+#include "workbench_p.hpp"
+#include <QMap>
+#include <QObject>
+#include <QSet>
+#include <QSize>
+#include <QStringList>
+#include <atomic>
+#include <optional>
+
+class ElaDialog;
+class ElaMenu;
+class ElaPushButton;
+class ElaProgressBar;
+class ElaText;
+class ElaToolButton;
+class QCheckBox;
+class QTabWidget;
+class QWidget;
+
+namespace plugin_runtime::ui::detail {
+class ExtensionFacts;
+class ExtensionReadmeView;
+class ExtensionIntroduction;
+class ExtensionFeaturesView;
+class ExtensionPackageControl;
+class FixedDiagnosticsTabs;
+class KeyboardToggleSwitch;
+struct ExtensionWorkspace;
+
+class ExtensionDialog final : public QObject {
+public:
+    using Workspace = std::function<ExtensionWorkspace(const QString& plugin)>;
+    using Present = std::function<Result<void>(ExtensionAction, const QString& plugin, const QString& instance)>;
+    using InstancePower = std::function<Result<void>(const QString& plugin, const QString& key, bool enabled, std::uint64_t revision)>;
+    ExtensionDialog(std::shared_ptr<qt::QtScheduler> scheduler, std::shared_ptr<ExtensionControls> controls,
+                    Workspace workspace, Present present, InstancePower power, std::function<void()> changed, QWidget* owner,
+                    QString updateStateFile = {}, std::function<Task<qint64>(QString)> repositoryStars = {});
+    ~ExtensionDialog() override;
+    void openItem(const QString& moduleId, const QString& instanceKey = {});
+    Result<void> requestAction(const QString& moduleId, ExtensionAction action);
+    void choosePackage(const QString& expectedId = {});
+    void chooseGitHub();
+    QMap<QString, QString> projectCardUpdates(std::vector<ExtensionItem>& inventory);
+    bool hasPackageUpdates() const { return !packageOperations_.isEmpty(); }
+    void syncInventory(const std::vector<ExtensionItem>& inventory);
+    std::function<void(const QString&)> categorySelected;
+    QString visibleWorkspacePlugin() const;
+    void refreshWorkspace(const QString& plugin, const ExtensionWorkspace& workspace);
+private:
+    struct PackageOperation {
+        ExtensionUpdate progress;
+        std::shared_ptr<std::atomic_bool> cancelled;
+        std::optional<ExtensionPreview> review;
+    };
+    struct InstancePage {
+        HomePlugin instance;
+        QWidget* page = nullptr;
+        ElaText *identity = nullptr, *state = nullptr;
+        ElaPushButton *power = nullptr, *configure = nullptr, *logs = nullptr;
+    };
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    void updateIcon();
+    void resetPresentation();
+    void placeWindow();
+    void showWindow();
+    void reloadItem(QString id);
+    void applyInventory(const QString& id, const std::vector<ExtensionItem>& inventory);
+    void previewFile(const QString& path, const QString& expectedId, const QString& legacyPlugin);
+    void findGitHub(const QString& url);
+    void previewGitHub(const ExtensionRelease& release);
+    void completePreview(quint64 ticket, const Result<ExtensionPreview>& result, const QString& expectedId,
+                         const QString& legacyPlugin, std::function<void()> retry);
+    bool startReading(const QString& message, bool remote);
+    void cancelReading();
+    bool packageActionsBusy(ExtensionAction action) const;
+    bool canOfferAutomaticUpdates(const ExtensionItem* item) const;
+    std::optional<ExtensionRelease> availablePackageUpdate(const ExtensionItem& installed) const;
+    void setAutomaticUpdates(bool enabled);
+    void queueAutomaticUpdates();
+    void runAutomaticUpdates();
+    const PackageOperation* selectedUpdate() const;
+    PackageOperation* findPackageUpdate(const QString& id, const std::shared_ptr<std::atomic_bool>& cancelled);
+    void startPackageUpdate(const ExtensionItem& installed, const ExtensionRelease& release);
+    void installNextPackage();
+    void finishPackageUpdate(const QString& id, const Result<void>& result);
+    void rememberUpdatedChangelog(const QString& id, const QString& version);
+    void acknowledgeShownChangelog();
+    void discardUpdatedChangelogs(const QMap<QString, QString>& entries);
+    void notifyPackageProgress();
+    void showDownloadProgress(qint64 received, qint64 total);
+    void dispatch(ExtensionAction action);
+    void presentWorkspaceAction(ExtensionAction action, const QString& plugin, const QString& path);
+    void submit(ExtensionAction action, const QString& id, const QString& path, const QString& digest);
+    void showFailure(const ErrorInfo& error, std::function<void()> retry);
+    void clearFeedback();
+    void render();
+    void renderRepositoryStars(const ExtensionItem* item);
+    void renderActions();
+    QString workspacePlugin() const;
+    void renderFeatures(const ExtensionItem* item, const ExtensionWorkspace& workspace);
+    void renderInstances(const ExtensionWorkspace& workspace);
+    void changeInstancePower(const QString& key);
+    void openInstanceAction(ExtensionAction action, const QString& key);
+    bool offers(ExtensionAction action) const;
+    std::shared_ptr<qt::QtScheduler> scheduler_;
+    std::shared_ptr<ExtensionControls> controls_;
+    Workspace workspace_;
+    Present present_;
+    InstancePower instancePower_;
+    std::function<void()> changed_;
+    std::function<Task<qint64>(QString)> repositoryStars_;
+    QString starsKey_;
+    quint64 starsRequest_ = 0;
+    std::optional<ExtensionItem> item_;
+    std::optional<ExtensionPreview> preview_;
+    std::optional<ExtensionRelease> onlineRelease_;
+    QMap<QString, PackageOperation> packageOperations_;
+    QString installingPackage_;
+    std::optional<QString> removalHash_;
+    std::function<void()> retry_;
+    std::shared_ptr<std::atomic_bool> cancelled_;
+    ExtensionAction packageAction_ = ExtensionAction::Uninstall;
+    std::optional<ExtensionAction> contextAction_;
+    QString message_, instanceKey_;
+    QString updateStateFile_;
+    QSet<QString> automaticUpdates_;
+    QMap<QString, QString> attemptedUpdates_;
+    QMap<QString, QString> updatedChangelogs_;
+    QSize ownerSize_;
+    // Manual previews follow the presentation; an installed package update spans presentations.
+    quint64 presentation_ = 0;
+    bool reading_ = false, applying_ = false, pickingPackage_ = false, automaticUpdatesQueued_ = false;
+    ElaDialog* window_;
+    QTabWidget* tabs_;
+    FixedDiagnosticsTabs* instanceTabs_;
+    int featuresTab_, managementTab_;
+    ElaText *icon_, *title_, *metadata_, *summary_, *review_, *status_, *scope_, *noInstances_;
+    QWidget* metadataRow_;
+    ElaText* stars_;
+    ExtensionIntroduction* body_;
+    ExtensionReadmeView* changelog_;
+    ExtensionFeaturesView* features_;
+    ExtensionFacts* facts_;
+    QMap<QString, InstancePage> instancePages_;
+    KeyboardToggleSwitch* primary_;
+    QCheckBox* autoUpdate_;
+    ExtensionPackageControl* packageControl_;
+    ElaPushButton *package_, *packageOptions_, *contextButton_, *confirm_, *cancel_;
+    ElaPushButton *retryButton_, *logButton_, *add_, *logs_;
+    ElaProgressBar* downloadProgress_;
+    ElaToolButton* more_;
+    ElaMenu *packageMenu_, *menu_;
+};
+}

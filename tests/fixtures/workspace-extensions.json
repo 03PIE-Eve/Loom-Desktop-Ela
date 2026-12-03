@@ -1,0 +1,6 @@
+{
+  "extensions.managedByInstallation": "Managed by the installation",
+  "extensions.someInstancesEnabled": "Some instances enabled",
+  "extensions.thisActionIsUnavailableForTheSelected": "This action is unavailable for the selected extension.",
+  "extensions.workspaceClosed": "Workspace closed."
+}

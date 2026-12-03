@@ -1,0 +1,2 @@
+third_party/ela/** -text
+third_party/ela/RESOURCE-PROVENANCE.txt -whitespace

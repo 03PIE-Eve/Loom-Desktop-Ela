@@ -1,0 +1,46 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "msvc-release",
+      "displayName": "Ela Desktop / Qt 5.15.2 / MSVC / Release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL",
+        "CMAKE_PREFIX_PATH": "$env{PLUGIN_RUNTIME_WORKBENCH_SDK};$env{PLUGIN_RUNTIME_QT5152_ROOT}"
+      }
+    },
+    {
+      "name": "msvc-debug",
+      "inherits": "msvc-release",
+      "displayName": "Ela Desktop / Qt 5.15.2 / MSVC / Debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDebugDLL"
+      }
+    },
+    {
+      "name": "msvc-test-release",
+      "inherits": "msvc-release",
+      "displayName": "Ela Desktop tests / Qt 5.15.2 / MSVC / Release",
+      "cacheVariables": { "BUILD_TESTING": "ON" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "msvc-release", "configurePreset": "msvc-release" },
+    { "name": "msvc-debug", "configurePreset": "msvc-debug" },
+    { "name": "msvc-test-release", "configurePreset": "msvc-test-release" }
+  ],
+  "testPresets": [
+    {
+      "name": "msvc-test-release",
+      "configurePreset": "msvc-test-release",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "formatVersion": 1,
+  "kind": "desktop",
+  "name": "Ela Desktop",
+  "publisher": "03pie",
+  "license": "MIT AND OFL-1.1",
+  "description": "Ela-based desktop for the workbench.",
+  "categories": ["Desktop"],
+  "repository": "https://github.com/03PIE-Eve/Loom-Desktop-Ela",
+  "updateSource": {
+    "repository": "https://github.com/03PIE-Eve/Loom-Desktop-Ela",
+    "repositoryId": 1481657472
+  }
+}
