@@ -53,6 +53,7 @@ private:
     ElaCentralStackedWidget* _navigationCenterStackedWidget{nullptr};
     ElaAppBar* _appBar{nullptr};
     QHBoxLayout* _centerLayout{nullptr};
+    QWidget* _workbenchNavigationDivider{nullptr};
     int _contentsMargins{5};
     bool _isNavigationDisplayModeChanged{false};
     bool _isNavigationEnable{true};

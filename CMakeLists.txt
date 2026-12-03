@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(PluginRuntimeElaDesktop VERSION 1.0.0 LANGUAGES CXX)
+project(PluginRuntimeElaDesktop VERSION 1.0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,7 +21,7 @@ if(MSVC)
 endif()
 
 add_library(plugin_runtime_desktop_impl STATIC
-    pages.cpp services.cpp notifications.cpp management.cpp workbench.cpp workbench_titlebar.cpp workbench_updates.cpp workbench_github_account.cpp
+    pages.cpp services.cpp notifications.cpp management.cpp workbench.cpp workbench_titlebar.cpp workbench_dividers.cpp workbench_updates.cpp workbench_github_account.cpp
     home.cpp preferences.cpp desktop_language.cpp brand.cpp output.cpp panel.cpp settings_page.cpp settings_controls.cpp about_dialog.cpp
     extension_dialog.cpp extension_readme.cpp extension_features.cpp extension_facts.cpp
     accessible_toggle.cpp output_view.cpp workbench_status.cpp status_contributions.cpp)

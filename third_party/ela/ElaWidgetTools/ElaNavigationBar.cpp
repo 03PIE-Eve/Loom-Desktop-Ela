@@ -197,11 +197,15 @@ void ElaNavigationBar::setNavigationBarWidth(int navigationBarWidth)
     {
         navigationBarWidth = 180;
     }
+    d->_pNavigationBarWidth = navigationBarWidth;
     if (d->_currentDisplayMode == ElaNavigationType::NavigationDisplayMode::Maximal)
     {
-        setFixedWidth(navigationBarWidth);
+        auto* animation = d->_navigationBarWidthAnimation.data();
+        if (animation && animation->state() == QAbstractAnimation::Running)
+            animation->setEndValue(navigationBarWidth);
+        else
+            setFixedWidth(navigationBarWidth);
     }
-    d->_pNavigationBarWidth = navigationBarWidth;
     Q_EMIT pNavigationBarWidthChanged();
 }
 

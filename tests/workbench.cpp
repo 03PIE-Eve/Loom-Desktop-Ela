@@ -9,6 +9,7 @@
 #include <ElaFlowLayout.h>
 #include <ElaMenu.h>
 #include <ElaMenuBar.h>
+#include <ElaNavigationBar.h>
 #include <ElaPopularCard.h>
 #include <ElaScrollPageArea.h>
 #include <ElaSuggestBox.h>
@@ -34,6 +35,7 @@
 #include <QPointer>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyleOption>
@@ -1120,6 +1122,98 @@ void pageLayout()
     scene.close();
 }
 
+/** @brief 调整两种分隔线，确保导航折叠保留展开宽度。 */
+void dividers()
+{
+    Scene scene;
+    scene.window->resize(1200, 800);
+    CHECK(QTest::qWaitForWindowExposed(scene.window));
+    auto* navigation = scene.window->findChild<ElaNavigationBar*>();
+    CHECK(navigation);
+    scene.window->setNavigationBarDisplayMode(ElaNavigationType::Compact);
+    until([&] { return navigation->width() == 42; });
+
+    // A settings change while expanding must become the active animation's target.
+    scene.window->setNavigationBarWidth(220);
+    scene.window->setNavigationBarDisplayMode(ElaNavigationType::Maximal);
+    scene.window->setNavigationBarWidth(240);
+    auto* grip = scene.find<QWidget>("PluginRuntimeNavigationResizeHandle");
+    const auto* content = scene.find<QSplitter>("ElaWorkbenchContainer");
+    int navigationRight = 0, gripCenter = 0, contentLeft = 0;
+    try {
+        until([&] {
+            navigationRight = navigation->mapToGlobal(QPoint(navigation->width(), 0)).x();
+            gripCenter = grip->mapToGlobal(grip->rect().center()).x();
+            contentLeft = content->mapToGlobal(QPoint()).x();
+            return navigation->width() == 240 && grip->isVisible() && grip->isEnabled() &&
+                   gripCenter >= navigationRight - 1 && gripCenter <= contentLeft + 1;
+        }, "navigation grip did not settle between the sidebar and content");
+    } catch (...) {
+        std::cerr << "navigation right=" << navigationRight << ", grip center=" << gripCenter
+                  << ", content left=" << contentLeft << ", sidebar width=" << navigation->width() << '\n';
+        throw;
+    }
+    CHECK(grip->cursor().shape() == Qt::SplitHCursor);
+
+    const auto drag = [](QWidget* handle, const QPoint& displacement) {
+        const auto origin = handle->mapToGlobal(handle->rect().center());
+        const auto send = [handle](QEvent::Type type, const QPoint& global, Qt::MouseButton button,
+                                   Qt::MouseButtons buttons) {
+            QMouseEvent event(type, handle->mapFromGlobal(global), global, button, buttons, Qt::NoModifier);
+            QCoreApplication::sendEvent(handle, &event);
+        };
+        send(QEvent::MouseButtonPress, origin, Qt::LeftButton, Qt::LeftButton);
+        send(QEvent::MouseMove, origin + displacement / 2, Qt::NoButton, Qt::LeftButton);
+        send(QEvent::MouseMove, origin + displacement, Qt::NoButton, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, origin + displacement, Qt::LeftButton, Qt::NoButton);
+    };
+
+    drag(grip, QPoint(55, 0));
+    until([&] { return navigation->width() == 295; });
+    CHECK(scene.window->getNavigationBarWidth() == 295);
+    drag(grip, QPoint(250, 0));
+    CHECK(scene.window->getNavigationBarWidth() == 360 && navigation->width() == 360);
+    drag(grip, QPoint(-300, 0));
+    CHECK(scene.window->getNavigationBarWidth() == 180 && navigation->width() == 180);
+    drag(grip, QPoint(105, 0));
+    CHECK(scene.window->getNavigationBarWidth() == 285 && navigation->width() == 285);
+
+    scene.action("PluginRuntimeViewNavigation");
+    CHECK(scene.window->getNavigationBarDisplayMode() == ElaNavigationType::Compact);
+    until([&] { return navigation->width() < 180 && (!grip->isVisible() || !grip->isEnabled()); });
+    CHECK(scene.window->getNavigationBarWidth() == 285);
+    scene.action("PluginRuntimeViewNavigation");
+    until([&] { return navigation->width() == 285 && grip->isVisible() && grip->isEnabled(); });
+
+    scene.action("PluginRuntimeViewPanel");
+    auto* splitter = scene.find<QSplitter>("ElaWorkbenchPanelSplitter");
+    auto* bottomGrip = splitter->handle(1);
+    auto* panel = scene.find<QTabWidget>("WorkbenchHostPanel");
+    until([&] { return bottomGrip->isVisible() && panel->height() > 0; });
+    CHECK(bottomGrip->cursor().shape() == Qt::SplitVCursor);
+    const auto height = panel->height();
+    drag(bottomGrip, QPoint(0, -35));
+    until([&] { return panel->height() > height; });
+    CHECK(scene.window->getNavigationBarWidth() == 285);
+    const auto centerColor = [](const QImage& image) { return image.pixelColor(image.width() / 2, image.height() / 2); };
+    const QPoint position = bottomGrip->rect().center();
+    QHoverEvent leave(QEvent::HoverLeave, QPoint(-1, -1), position);
+    QCoreApplication::sendEvent(bottomGrip, &leave);
+    const auto idle = bottomGrip->grab().toImage();
+    QHoverEvent hover(QEvent::HoverEnter, position, QPoint(-1, -1));
+    QCoreApplication::sendEvent(bottomGrip, &hover);
+    const auto active = bottomGrip->grab().toImage();
+    CHECK(centerColor(active) == eTheme->getThemeColor(eTheme->getThemeMode(), ElaThemeType::PrimaryNormal));
+    CHECK(centerColor(idle) != centerColor(active));
+    const QPoint away(active.width() / 4, active.height() / 2);
+    CHECK(idle.pixelColor(away) == active.pixelColor(away));
+    QCoreApplication::sendEvent(bottomGrip, &leave);
+    const auto screenshot = QCoreApplication::applicationDirPath() + "/workbench-dividers-" +
+                            QString::number(qRound(scene.window->devicePixelRatioF() * 100)) + ".png";
+    CHECK(scene.window->grab().save(screenshot));
+    scene.close();
+}
+
 void extensionDetails();
 void extensionChangelog();
 void extensionFeatures();
@@ -1138,7 +1232,7 @@ int main(int argc, char** argv)
         const std::string name = argv[1];
 #ifdef Q_OS_WIN
         // offscreen 不枚举系统字体，布局检查必须加载与演示相同的真实中文字体。
-        if ((name == "layout" || name == "empty" || name == "extension_changelog" || name == "compact_menu") &&
+        if ((name == "layout" || name == "empty" || name == "extension_changelog" || name == "compact_menu" || name == "dividers") &&
             QApplication::platformName() == "offscreen")
             CHECK(QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR") + "/Fonts/msyh.ttc") >= 0);
 #endif
@@ -1178,6 +1272,8 @@ int main(int argc, char** argv)
             suggestionReentry();
         else if (name == "layout")
             pageLayout();
+        else if (name == "dividers")
+            dividers();
         else if (name == "empty")
             emptyWorkspace();
         else if (name == "activation")

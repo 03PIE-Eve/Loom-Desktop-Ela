@@ -14,6 +14,7 @@ class ElaMenu;
 class QVBoxLayout;
 class QHBoxLayout;
 class QLinearGradient;
+class QPropertyAnimation;
 
 class ElaNavigationBar;
 class ElaNavigationNode;
@@ -76,6 +77,7 @@ private:
 
     QStringList _lastExpandedNodeKeys;
 
+    QPointer<QPropertyAnimation> _navigationBarWidthAnimation;
     ElaNavigationType::NavigationDisplayMode _currentDisplayMode{ElaNavigationType::NavigationDisplayMode::Maximal};
     void _initNodeModelIndex(const QModelIndex& parentIndex);
     void _resetNodeSelected();
