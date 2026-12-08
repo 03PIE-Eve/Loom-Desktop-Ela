@@ -3,6 +3,7 @@ packaged as web and desktop font files.
 
 Copyright (c) 2024 Fonticons, Inc. (https://fontawesome.com)
 with Reserved Font Name: "Font Awesome".
+Additional outline glyphs copyright (c) 2026 the Loom contributors.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

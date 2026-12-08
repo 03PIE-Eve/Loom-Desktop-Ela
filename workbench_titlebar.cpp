@@ -215,7 +215,9 @@ private:
         const int height = std::min(controlHeight - 6, menus_->fontMetrics().capHeight() + 2);
         // Ela paints QIcon into iconSize verbatim, so preserve the artwork's aspect ratio.
         update_->setIconSize(art.actualSize(QSize(brandWidth - 4, height)));
-        art.addPixmap(art.pixmap(update_->iconSize()), QIcon::Disabled);
+        auto artworkSizes = art.availableSizes();
+        if (artworkSizes.isEmpty()) artworkSizes.append(update_->iconSize() * update_->devicePixelRatioF());
+        for (const auto& size : artworkSizes) art.addPixmap(art.pixmap(size), QIcon::Disabled);
         update_->setIcon(art);
     }
 

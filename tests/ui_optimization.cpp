@@ -27,6 +27,7 @@
 #include <QSaveFile>
 #include <QFontDatabase>
 #include <QRawFont>
+#include <QPainterPath>
 #include <QIcon>
 #include <QFileDialog>
 #include <QImage>
@@ -262,6 +263,7 @@ void desktopBrand()
         for (auto mode : {ElaThemeType::Light, ElaThemeType::Dark}) {
             eTheme->setThemeMode(mode);
             const QColor expected(mode == ElaThemeType::Light ? Qt::black : Qt::white);
+            CHECK(update->icon().availableSizes(QIcon::Disabled).contains(QSize(192, 96)));
             const auto buttonArt = update->icon().pixmap(16, 16, QIcon::Disabled).toImage();
             CHECK(!buttonArt.isNull() && buttonArt.pixelColor(buttonArt.rect().center()) == expected);
             auto menu = scene.find<ElaMenuBar>("PluginRuntimeMenuBar");
@@ -290,7 +292,8 @@ void desktopBrand()
             }
             update->setEnabled(false);
             const auto artwork = logo->pixmap(Qt::ReturnByValue);
-            CHECK(artwork.size() == QSize(96, 48) * artwork.devicePixelRatio());
+            CHECK(qFuzzyCompare(artwork.devicePixelRatio(), logo->devicePixelRatioF()));
+            CHECK(artwork.size() == QSize(96, 48) * logo->devicePixelRatioF());
             CHECK(artwork.toImage().pixelColor(12, 12) == expected);
             CHECK(scene.window->windowIcon().cacheKey() == system.cacheKey());
         }
@@ -1741,6 +1744,11 @@ int main(int argc, char** argv)
             CHECK(symbols.supportsCharacter(uint(ElaIconType::MagnifyingGlass)));
             CHECK(symbols.supportsCharacter(uint(ElaIconType::GearComplex)));
             CHECK(symbols.supportsCharacter(uint(ElaIconType::MoonStars)));
+            const auto maximizeGlyphs = symbols.glyphIndexesForString(QString(QChar(ElaIconType::Square)));
+            CHECK(maximizeGlyphs.size() == 1 && maximizeGlyphs.front() != 0);
+            const auto maximizeOutline = symbols.pathForGlyph(maximizeGlyphs.front());
+            CHECK(!maximizeOutline.isEmpty());
+            CHECK(!maximizeOutline.contains(maximizeOutline.boundingRect().center()));
             CHECK(!QImage(":/include/Image/DefaultAvatar.png").isNull());
             CHECK(!QImage(":/include/Image/noise.png").isNull());
             CHECK(!QImage(":/include/Image/MicaBase.png").isNull());
