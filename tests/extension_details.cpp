@@ -10,6 +10,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
+#include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -371,6 +372,27 @@ void checkUpdatedChangelogAcrossRestart(const std::shared_ptr<qt::QtScheduler>& 
         require(!visibleDetails(), "a single unread update does not open a window after startup");
         const auto extension = languageCard();
         const auto icon = child<QLabel>(extension, "PluginRuntimePluginIcon");
+        const auto artwork = icon->pixmap(Qt::ReturnByValue);
+        const auto scale = icon->devicePixelRatioF();
+        const auto expectedPixels = icon->size() * scale;
+        require(qFuzzyCompare(artwork.devicePixelRatio(), scale) && artwork.size() == expectedPixels,
+                qPrintable(QStringLiteral("card icon has %1x%2 pixels at DPR %3; expected %4x%5 at DPR %6")
+                    .arg(artwork.width()).arg(artwork.height()).arg(artwork.devicePixelRatio())
+                    .arg(expectedPixels.width()).arg(expectedPixels.height()).arg(scale)));
+        const QColor packageColor("#b5347f");
+        QImage packageArtwork(192, 96, QImage::Format_ARGB32);
+        packageArtwork.fill(packageColor);
+        QBuffer encoded(&item.icon);
+        require(encoded.open(QIODevice::WriteOnly) && packageArtwork.save(&encoded, "PNG"), "encode package artwork");
+        const auto refreshArtwork = observer.lock();
+        require(bool(refreshArtwork), "package artwork inventory observer");
+        (*refreshArtwork)();
+        expect("real PNG retains aspect ratio and color at the device scale", [&] {
+            const auto package = icon->pixmap(Qt::ReturnByValue);
+            return qFuzzyCompare(package.devicePixelRatio(), scale) &&
+                   package.size() == QSize(expectedPixels.width(), expectedPixels.height() / 2) &&
+                   package.toImage().pixelColor(package.rect().center()) == packageColor;
+        });
         const auto badge = changelogDot();
         const auto iconBounds = boundsIn(extension, icon);
         const auto badgeBounds = boundsIn(extension, badge);

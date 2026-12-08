@@ -1,5 +1,11 @@
 # Ela Desktop
 
+## 1.0.2
+
+- Draw title bar and common workbench symbols as fine outlines through Ela's native controls. The maximize button shows an outlined window and switches to the restore symbol when maximized.
+- Use the current theme color for icons in the status bar overflow menu.
+- Render the title bar and About logos, as well as extension card artwork, at the display's pixel density. Keep package artwork colors and proportions.
+
 ## 1.0.1
 
 - Drag the divider beside the expanded navigation to resize it. The workbench remembers the adjusted width when navigation is collapsed and expanded.

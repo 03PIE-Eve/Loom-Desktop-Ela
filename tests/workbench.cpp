@@ -337,7 +337,8 @@ void statusBarLayout()
     std::vector<plugin_runtime::ui::detail::StatusBarEntry> entries;
     for (int index = 0; index < 12; ++index) {
         const auto name = QString("Contribution %1 with a long name").arg(index);
-        entries.push_back({QString::number(index), name, {}, ElaIconType::None, index < 6, true,
+        const auto icon = index == 11 ? ElaIconType::CircleInfo : ElaIconType::None;
+        entries.push_back({QString::number(index), name, {}, icon, index < 6, true,
                            [&, index] { selected = index; }});
     }
     bar->setPluginEntries(std::move(entries));
@@ -347,8 +348,10 @@ void statusBarLayout()
     overflow->click();
     auto menu = overflow->findChild<ElaMenu*>();
     CHECK(menu && !menu->actions().isEmpty());
-    CHECK(menu->actions().back()->text() == "Contribution 11 with a long name");
-    menu->actions().back()->trigger();
+    auto action = menu->actions().back();
+    CHECK(action->text() == "Contribution 11 with a long name");
+    CHECK(action->property("ElaIconType").toChar() == QChar(ElaIconType::CircleInfo));
+    action->trigger();
     CHECK(selected == 11);
     menu->hide();
     bar->setPluginEntries({});

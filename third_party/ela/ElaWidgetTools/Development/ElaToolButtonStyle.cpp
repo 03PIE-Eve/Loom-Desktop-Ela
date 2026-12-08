@@ -1,6 +1,7 @@
 #include "ElaToolButtonStyle.h"
 #include "ElaFocusAppearance.h"
 
+#include <QCoreApplication>
 #include <QDebug>
 #include <QPainter>
 #include <QPainterPath>
@@ -196,11 +197,12 @@ void ElaToolButtonStyle::_drawIcon(QPainter* painter, QRectF iconRect, const QSt
             QIcon icon = bopt->icon;
             if (!icon.isNull())
             {
-                QPixmap iconPix = icon.pixmap(iconSize,
-                                              (bopt->state & State_Enabled) ? QIcon::Normal
-                                                                            : QIcon::Disabled,
-                                              (bopt->state & State_Selected) ? QIcon::On
-                                                                             : QIcon::Off);
+                // Qt 5 only scales QIcon requests automatically when the application opts in.
+                const auto scale = QCoreApplication::testAttribute(Qt::AA_UseHighDpiPixmaps)
+                    ? 1.0 : painter->device()->devicePixelRatioF();
+                const auto mode = bopt->state.testFlag(State_Enabled) ? QIcon::Normal : QIcon::Disabled;
+                const auto state = bopt->state.testFlag(State_Selected) ? QIcon::On : QIcon::Off;
+                const auto iconPix = icon.pixmap(widget->window()->windowHandle(), iconSize * scale, mode, state);
                 switch (bopt->toolButtonStyle)
                 {
                 case Qt::ToolButtonIconOnly:

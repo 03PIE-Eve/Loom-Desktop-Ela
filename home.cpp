@@ -445,21 +445,68 @@ QImage banner()
     return image;
 }
 /** @brief 实例标识决定卡片配色，使用 Ela 图标，不借用插件提供的图像对象。 */
-QPixmap pluginIcon(const QString& id)
+QPixmap pluginIcon(const QString& id, int pixels)
 {
     const QColor colors[]{QColor("#3476cb"), QColor("#7c5cc4"), QColor("#168c96"), QColor("#c17b38")};
-    auto color = colors[qHash(id) % 4];
-    QPixmap pixmap(96, 96);
+    const auto size = std::max(96, pixels);
+    const auto scale = size / 96.0;
+    QPixmap pixmap(size, size);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
-    painter.setBrush(color);
-    painter.drawRoundedRect(pixmap.rect(), 20, 20);
-    painter.drawPixmap(24, 24,
-                       ElaIcon::getInstance()->getElaIcon(ElaIconType::PuzzlePiece, 42, Qt::white).pixmap(48, 48));
+    painter.setBrush(colors[qHash(id) % 4]);
+    painter.drawRoundedRect(pixmap.rect(), 20 * scale, 20 * scale);
+    const auto inset = qRound(24 * scale);
+    const auto glyphSize = qRound(48 * scale);
+    const auto glyph = ElaIcon::getInstance()->getElaIcon(ElaIconType::PuzzlePiece, qRound(42 * scale), Qt::white);
+    painter.drawPixmap(inset, inset, glyph.pixmap(glyphSize, glyphSize));
     return pixmap;
 }
+
+class PluginCardIcon final : public ElaText {
+public:
+    explicit PluginCardIcon(QWidget* parent) : ElaText(parent)
+    {
+        setObjectName("PluginRuntimePluginIcon");
+        setFixedSize(cardIconSize, cardIconSize);
+        setAlignment(Qt::AlignCenter);
+    }
+
+    void setArtwork(const QString& id, const QByteArray& source)
+    {
+        if (renderedScale_ > 0 && id_ == id && source_ == source) return;
+        id_ = id;
+        source_ = source;
+        renderAtScale(devicePixelRatioF());
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        const auto scale = devicePixelRatioF();
+        // A window can move to another screen without a change in the card data.
+        if (renderedScale_ > 0 && renderedScale_ != scale) renderAtScale(scale);
+        ElaText::paintEvent(event);
+    }
+
+private:
+    void renderAtScale(qreal scale)
+    {
+        const auto pixels = size() * scale;
+        QPixmap art;
+        if (!source_.isEmpty()) art.loadFromData(source_, "PNG");
+        if (art.isNull()) art = pluginIcon(id_, pixels.width());
+        auto image = art.scaled(pixels, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        image.setDevicePixelRatio(scale);
+        renderedScale_ = scale;
+        setPixmap(image);
+    }
+
+    QString id_;
+    QByteArray source_;
+    qreal renderedScale_ = 0;
+};
 } // namespace
 
 HomePage::HomePage()
@@ -738,10 +785,7 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
             body->setSizeConstraint(QLayout::SetNoConstraint);
             auto header = new QHBoxLayout;
             header->setSpacing(cardHeaderSpacing);
-            auto icon = new ElaText(item);
-            icon->setObjectName("PluginRuntimePluginIcon");
-            icon->setFixedSize(cardIconSize, cardIconSize);
-            icon->setAlignment(Qt::AlignCenter);
+            auto icon = new PluginCardIcon(item);
             header->addWidget(icon);
             auto changelog = new ChangelogDot(icon);
             changelog->move(cardIconSize - changelog->width(), 0);
@@ -914,14 +958,8 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
         describe(package, package->text(), extensionPackageDescription(card.actions.package, card.actions.update),
                  package->isEnabled());
         button->setVisible(standalone);
-        auto icon = item->findChild<ElaText*>("PluginRuntimePluginIcon");
-        if (!icon->property("PluginRuntimeIconSource").isValid() || icon->property("PluginRuntimeIconSource").toByteArray() != card.icon) {
-            QPixmap artwork;
-            if (!card.icon.isEmpty()) artwork.loadFromData(card.icon, "PNG");
-            if (artwork.isNull()) artwork = pluginIcon(plugin.id);
-            icon->setPixmap(artwork.scaled(cardIconSize, cardIconSize, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-            icon->setProperty("PluginRuntimeIconSource", card.icon);
-        }
+        auto icon = item->findChild<PluginCardIcon*>("PluginRuntimePluginIcon");
+        icon->setArtwork(plugin.id, card.icon);
         button->setProperty("PluginRuntimeConfigurationRevision", QVariant::fromValue<qulonglong>(plugin.revision));
         auto identity = item->findChild<ElaText*>("PluginRuntimePluginIdentity");
         const auto identityText =

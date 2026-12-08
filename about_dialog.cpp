@@ -47,7 +47,12 @@ AboutDialog::AboutDialog(QWidget* owner)
     const auto refreshLogo = [logo] {
         const auto art = themedProductIcon();
         logo->setVisible(!art.isNull());
-        logo->setPixmap(art.pixmap(96, 48));
+        const QSize logicalSize(96, 48);
+        const auto scale = logo->devicePixelRatioF();
+        const auto qtScalesIcons = QApplication::testAttribute(Qt::AA_UseHighDpiPixmaps);
+        auto pixmap = art.pixmap(logo->window()->windowHandle(), qtScalesIcons ? logicalSize : logicalSize * scale);
+        if (!qtScalesIcons && !pixmap.isNull()) pixmap.setDevicePixelRatio(scale);
+        logo->setPixmap(pixmap);
     };
     connect(eTheme, &ElaTheme::themeModeChanged, logo, refreshLogo);
     refreshLogo();

@@ -14,8 +14,9 @@ ElaWidgetTools/Font/WorkbenchSymbols.ttf
   Upstream license: https://github.com/FortAwesome/Font-Awesome/blob/af620534bfc3c2d4cbefcfeec29603bbe7809e64/LICENSE.txt
   Rebuild with fonttools 4.69.1:
     python tools/rebuild-workbench-symbols.py /path/to/fa-solid-900.ttf /path/to/icons.json
-  The script verifies the input digests, remaps the Free Solid glyphs to Ela's
-  icon enum, and renames the font to ElaAwesome for the existing widget API.
+  The script verifies the input digests, maps Free Solid and first-party
+  outlines to Ela's icon enum, and keeps the ElaAwesome family for the widget API.
+  First-party outlines are defined in the build script and licensed under SIL OFL 1.1.
 
 ElaWidgetTools/Image/DefaultAvatar.png
 ElaWidgetTools/Image/MicaBase.png

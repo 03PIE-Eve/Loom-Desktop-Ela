@@ -2,7 +2,6 @@
 #include "appearance_p.hpp"
 #include "desktop_text.hpp"
 #include "output_p.hpp"
-#include <ElaIcon.h>
 #include <ElaMenu.h>
 #include <ElaToolButton.h>
 #include <QAction>
@@ -292,9 +291,7 @@ void WorkbenchStatusBar::showOverflow()
         if (!entry) continue;
         auto text = entry->text;
         text.replace(QLatin1Char('&'), QStringLiteral("&&"));
-        auto action = menu->addAction(text);
-        if (entry->icon != ElaIconType::None)
-            action->setIcon(ElaIcon::getInstance()->getElaIcon(entry->icon, 14));
+        auto action = entry->icon == ElaIconType::None ? menu->addAction(text) : menu->addElaIconAction(entry->icon, text);
         action->setEnabled(entry->enabled && bool(entry->trigger));
         connect(action, &QAction::triggered, menu, [this, key, actionId = entry->actionId] {
             if (const auto* current = findEntry(key); current && current->actionId == actionId)
