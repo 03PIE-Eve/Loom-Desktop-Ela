@@ -70,6 +70,12 @@ bool advertisesOnlineUpdates(const ExtensionItem& item)
                            repository.host() == QStringLiteral("github.com"));
 }
 
+bool isRemovalAction(Action action)
+{
+    return action == Action::Uninstall || action == Action::UninstallAndRemoveWorkspaceConfig ||
+           action == Action::UninstallAndDeleteData;
+}
+
 QString actionTitle(Action action)
 {
     switch (action) {
@@ -78,6 +84,8 @@ QString actionTitle(Action action)
     case Action::Uninstall: return extensionPackageCaption(action);
     case Action::UninstallAndRemoveWorkspaceConfig:
         return plugin_runtime::desktopText("extensions.uninstallAndClearWorkspaceSettings");
+    case Action::UninstallAndDeleteData:
+        return plugin_runtime::desktopText("extensions.uninstallAndDeletePluginData");
     case Action::UseDesktop: return plugin_runtime::desktopText("extensions.useDesktopOnNextLaunch");
     case Action::Enable: return plugin_runtime::desktopText("configuration.enable");
     case Action::Disable: return plugin_runtime::desktopText("configuration.disable");
@@ -418,6 +426,11 @@ ExtensionDialog::ExtensionDialog(std::shared_ptr<qt::QtScheduler> scheduler, std
     clearWorkspaceSettings_ = button(window_, actionTitle(Action::UninstallAndRemoveWorkspaceConfig),
                                      "PluginRuntimeExtensionUninstallAndClearSettings");
     clearWorkspaceSettings_->setAutoDefault(false);
+    deletePluginData_ = button(window_, actionTitle(Action::UninstallAndDeleteData),
+                               "PluginRuntimeExtensionUninstallAndDeleteData");
+    deletePluginData_->setAutoDefault(false);
+    deletePluginData_->hide();
+    layout->addWidget(deletePluginData_, 0, Qt::AlignLeft);
     cancel_ = button(window_, plugin_runtime::desktopText("extensions.cancel"), "PluginRuntimeExtensionCancel");
     retryButton_ = button(window_, plugin_runtime::desktopText("extensions.retry"), "PluginRuntimeExtensionRetry");
     logButton_ = button(window_, plugin_runtime::desktopText("extensions.viewLogs"), "PluginRuntimeExtensionErrorLogs");
@@ -448,6 +461,10 @@ ExtensionDialog::ExtensionDialog(std::shared_ptr<qt::QtScheduler> scheduler, std
     connect(clearWorkspaceSettings_, &QPushButton::clicked, this, [this] {
         if (removal_ && removal_->canClearWorkspaceSettings)
             submit(Action::UninstallAndRemoveWorkspaceConfig, removal_->id, {}, removal_->hash);
+    });
+    connect(deletePluginData_, &QPushButton::clicked, this, [this] {
+        if (removal_ && removal_->canDeletePluginData)
+            submit(Action::UninstallAndDeleteData, removal_->id, {}, removal_->hash);
     });
     connect(cancel_, &QPushButton::clicked, this, [this] {
         if (!item_) { window_->reject(); return; }
@@ -668,8 +685,7 @@ Result<void> ExtensionDialog::requestAction(const QString& moduleId, Action acti
         return Result<void>::failure(makeError(ErrorCode::InvalidArgument,
             plugin_runtime::desktopText("extensions.thisActionIsUnavailableForTheSelected").toStdString()));
     } else {
-        if (action == Action::Uninstall || action == Action::UninstallAndRemoveWorkspaceConfig || action == Action::Update)
-            showWindow();
+        if (isRemovalAction(action) || action == Action::Update) showWindow();
         if (self && ticket == presentation_) dispatch(action);
     }
     return Result<void>::success();
@@ -799,6 +815,8 @@ void ExtensionDialog::render()
     if (removal_ && message.isEmpty() && item_) {
         if (extensionRemovesWorkspaceReference(&*item_))
             message = plugin_runtime::desktopText("extensions.removeWorkspaceReferenceOnly").arg(item_->name);
+        else if (removal_->canDeletePluginData)
+            message = plugin_runtime::desktopText("extensions.reviewUninstallPluginData").arg(item_->name);
         else if (removal_->canClearWorkspaceSettings)
             message = plugin_runtime::desktopText("extensions.reviewUninstallWorkspaceSettings").arg(item_->name);
         else if (item_->kind == ExtensionKind::Language)
@@ -1021,15 +1039,23 @@ void ExtensionDialog::renderActions()
         contextButton_->setAccessibleName(contextButton_->text());
     }
     const bool offerClearSettings = removal_ && removal_->canClearWorkspaceSettings;
-    const auto confirmation = preview ? installCaption(*preview) : plugin_runtime::desktopText(
-        workspaceReference ? "extensions.confirmRemoveWorkspaceReference" : offerClearSettings
-            ? "extensions.uninstallAndKeepWorkspaceSettings" : "extensions.confirmUninstall");
+    const bool offerDeleteData = removal_ && removal_->canDeletePluginData;
+    const auto removalCaption = workspaceReference ? "extensions.confirmRemoveWorkspaceReference"
+        : offerDeleteData ? "extensions.uninstallAndKeepPluginData"
+        : offerClearSettings ? "extensions.uninstallAndKeepWorkspaceSettings" : "extensions.confirmUninstall";
+    const auto confirmation = preview ? installCaption(*preview) : plugin_runtime::desktopText(removalCaption);
     confirm_->setText(confirmation);
     confirm_->setAccessibleName(confirmation);
     confirm_->setVisible(review);
     confirm_->setEnabled(review && ready && !(preview && retry_));
+    clearWorkspaceSettings_->setText(offerDeleteData
+        ? plugin_runtime::desktopText("extensions.uninstallAndClearCurrentWorkspaceSettings")
+        : actionTitle(Action::UninstallAndRemoveWorkspaceConfig));
+    clearWorkspaceSettings_->setAccessibleName(clearWorkspaceSettings_->text());
     clearWorkspaceSettings_->setVisible(offerClearSettings);
     clearWorkspaceSettings_->setEnabled(offerClearSettings && ready);
+    deletePluginData_->setVisible(offerDeleteData);
+    deletePluginData_->setEnabled(offerDeleteData && ready);
     cancel_->setVisible(review || cancelled_ || (operation && installingPackage_ != item->id));
     cancel_->setEnabled(ready || bool(cancelled_));
 }
@@ -1522,11 +1548,13 @@ void ExtensionDialog::dispatch(Action action)
         return;
     }
     case Action::Uninstall:
-    case Action::UninstallAndRemoveWorkspaceConfig: {
+    case Action::UninstallAndRemoveWorkspaceConfig:
+    case Action::UninstallAndDeleteData: {
         if (!offers(Action::Uninstall)) return;
         clearFeedback();
+        const bool installed = !item_->missing && !item_->packageHash.isEmpty();
         removal_ = RemovalReview{item_->id, item_->packageHash,
-            !item_->missing && !item_->packageHash.isEmpty() && offers(Action::UninstallAndRemoveWorkspaceConfig)};
+            installed && offers(Action::UninstallAndRemoveWorkspaceConfig), installed && offers(Action::UninstallAndDeleteData)};
         const QPointer<ExtensionDialog> self(this);
         const auto ticket = presentation_;
         render();
@@ -1556,7 +1584,8 @@ void ExtensionDialog::submit(Action action, const QString& id, const QString& pa
     const auto release = install ? onlineRelease_ : std::nullopt;
     const auto lease = install ? install->download : std::shared_ptr<void>{};
     const bool clearingWorkspaceSettings = action == Action::UninstallAndRemoveWorkspaceConfig;
-    const bool removingPackage = action == Action::Uninstall || clearingWorkspaceSettings;
+    const bool deletingPluginData = action == Action::UninstallAndDeleteData;
+    const bool removingPackage = isRemovalAction(action);
     const bool removingActiveLanguage = action == Action::Uninstall && item_ &&
         item_->kind == ExtensionKind::Language && item_->current;
     const bool removingWorkspaceReference = action == Action::Uninstall &&
@@ -1574,7 +1603,8 @@ void ExtensionDialog::submit(Action action, const QString& id, const QString& pa
                                                         host->apply(action, target, archive, reviewed);
     task.thenOn(scheduler,
         [self, ticket, action, target, archive, reviewed, release, lease,
-         clearingWorkspaceSettings, removingPackage, removingActiveLanguage, removingWorkspaceReference](const Result<void>& result) {
+         clearingWorkspaceSettings, deletingPluginData, removingPackage, removingActiveLanguage,
+         removingWorkspaceReference](const Result<void>& result) {
             (void)lease;
             if (!self) return;
             // Even a failed activation may have installed the package. Always reload the home inventory.
@@ -1606,7 +1636,7 @@ void ExtensionDialog::submit(Action action, const QString& id, const QString& pa
                     });
                     return;
                 }
-                if (self->removal_ && self->removal_->canClearWorkspaceSettings)
+                if (self->removal_ && (self->removal_->canClearWorkspaceSettings || self->removal_->canDeletePluginData))
                     self->showFailure(result.error(), {});
                 else
                     self->showFailure(result.error(), [self, action, target, archive, reviewed] {
@@ -1620,6 +1650,7 @@ void ExtensionDialog::submit(Action action, const QString& id, const QString& pa
             self->removal_.reset();
             self->message_ = removingWorkspaceReference ? plugin_runtime::desktopText("extensions.workspaceReferenceRemoved")
                 : removingActiveLanguage ? productText("extensions.languageRemovedRestart")
+                : deletingPluginData ? plugin_runtime::desktopText("extensions.extensionUninstalledAndPluginDataDeleted")
                 : clearingWorkspaceSettings ? plugin_runtime::desktopText("extensions.extensionUninstalledAndWorkspaceSettingsCleared")
                 : removingPackage ? plugin_runtime::desktopText("extensions.extensionUninstalled")
                                   : plugin_runtime::desktopText("extensions.changesApplied");

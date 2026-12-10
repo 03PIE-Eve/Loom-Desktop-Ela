@@ -1,5 +1,9 @@
 # Ela Desktop
 
+## 1.0.4
+
+- Offer full plugin data removal when the extension manager supports it. The confirmation describes configuration across managed workspaces and registered plugin data.
+
 ## 1.0.3
 
 - Show how many extension updates were found, when none were found, or why the check failed.

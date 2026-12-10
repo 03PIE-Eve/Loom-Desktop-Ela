@@ -1,6 +1,6 @@
 # Ela Desktop
 
-Ela Desktop provides the graphical workbench. It builds as a `.pluginpkg` extension against Workbench SDK 1.0.0 and bundle contract 6. The plugin version comes from `project()` in `CMakeLists.txt`. The release workflow uses the SDK selected by `sdk-tag`.
+Ela Desktop provides the graphical workbench. It builds as a `.pluginpkg` extension against Workbench SDK 1.0.1 and bundle contract 6. The plugin version comes from `project()` in `CMakeLists.txt`. The release workflow uses the SDK selected by `sdk-tag`.
 
 The workbench guide covers desktop preferences, GitHub accounts, extension management, and display language. [Ela 工作台使用指南](docs/workbench.md)
 
