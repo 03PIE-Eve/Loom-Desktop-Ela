@@ -957,13 +957,33 @@ std::vector<QAction*> bindWorkbenchExtensions(const std::shared_ptr<WorkbenchCon
                 action->setEnabled(false);
                 if (state.status) state.status->showFeedback(plugin_runtime::desktopText("workbench.checkingExtensionUpdates"), 4000);
                 const auto weak = state.weak_from_this();
-                extensions->checkUpdates().thenOn(scheduler, [weak, action, refresh](const Result<void>& result) {
+                extensions->checkUpdates().thenOn(scheduler, [weak, action, extensions, refresh](const Result<void>& result) {
                     const auto self = weak.lock();
                     if (!self || !self->open || !action) return;
                     action->setEnabled(true);
                     refresh();
-                    if (self->open && self->status) self->status->showFeedback(result.hasValue()
-                        ? plugin_runtime::desktopText("workbench.updateCheckComplete") : QString::fromStdString(result.error().message), 5000);
+                    if (!self->open || !self->status) return;
+                    const auto failure = [](const ErrorInfo& error) {
+                        return plugin_runtime::desktopText("workbench.extensionUpdateCheckFailed")
+                            .arg(QString::fromStdString(error.message));
+                    };
+                    if (!result.hasValue()) {
+                        self->status->showFeedback(failure(result.error()), 5000);
+                        return;
+                    }
+                    const auto inventory = extensions->list();
+                    if (!self->open || !self->status) return;
+                    if (!inventory.hasValue()) {
+                        self->status->showFeedback(failure(inventory.error()), 5000);
+                        return;
+                    }
+                    const auto& items = inventory.value();
+                    const auto available = std::count_if(items.cbegin(), items.cend(), [](const ExtensionItem& item) {
+                        return !item.missing && !item.pending && item.update && !item.update->downloading;
+                    });
+                    self->status->showFeedback(available
+                        ? plugin_runtime::desktopText("workbench.extensionUpdatesAvailable").arg(qlonglong(available))
+                        : plugin_runtime::desktopText("workbench.noExtensionUpdatesAvailable"), 5000);
                 });
             });
         if (auto button = control->window->findChild<ElaToolButton*>("PluginRuntimeHomeCheckUpdates"))

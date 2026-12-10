@@ -58,6 +58,11 @@ private:
         std::shared_ptr<std::atomic_bool> cancelled;
         std::optional<ExtensionPreview> review;
     };
+    struct RemovalReview {
+        QString id;
+        QString hash;
+        bool canClearWorkspaceSettings = false;
+    };
     struct InstancePage {
         HomePlugin instance;
         QWidget* page = nullptr;
@@ -122,7 +127,7 @@ private:
     std::optional<ExtensionRelease> onlineRelease_;
     QMap<QString, PackageOperation> packageOperations_;
     QString installingPackage_;
-    std::optional<QString> removalHash_;
+    std::optional<RemovalReview> removal_;
     std::function<void()> retry_;
     std::shared_ptr<std::atomic_bool> cancelled_;
     ExtensionAction packageAction_ = ExtensionAction::Uninstall;
@@ -151,7 +156,7 @@ private:
     KeyboardToggleSwitch* primary_;
     QCheckBox* autoUpdate_;
     ExtensionPackageControl* packageControl_;
-    ElaPushButton *package_, *packageOptions_, *contextButton_, *confirm_, *cancel_;
+    ElaPushButton *package_, *packageOptions_, *contextButton_, *confirm_, *clearWorkspaceSettings_, *cancel_;
     ElaPushButton *retryButton_, *logButton_, *add_, *logs_;
     ElaProgressBar* downloadProgress_;
     ElaToolButton* more_;

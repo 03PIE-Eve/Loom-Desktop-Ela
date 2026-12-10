@@ -1,5 +1,11 @@
 # Ela Desktop
 
+## 1.0.3
+
+- Show how many extension updates were found, when none were found, or why the check failed.
+- Let users choose whether to keep or clear the current workspace's instance settings when uninstalling an extension.
+- Let users remove an unavailable external extension reference and its saved instances from the current workspace.
+
 ## 1.0.2
 
 - Draw title bar and common workbench symbols as fine outlines through Ela's native controls. The maximize button shows an outlined window and switches to the restore symbol when maximized.

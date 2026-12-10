@@ -99,7 +99,7 @@ void runOnlineFlows()
     item.version = "1.0.0";
     item.packageHash = "installed";
     item.actions = {ExtensionAction::Install, ExtensionAction::Uninstall};
-    bool available = false;
+    bool available = false, findCandidate = true;
     int installed = 0, restarted = 0, platformInstalled = 0, platformDownloads = 0, downloads = 0, checks = 0, platformChecks = 0;
     std::function<void()> notify;
     Promise<ExtensionPreview> pluginDownload;
@@ -132,8 +132,8 @@ void runOnlineFlows()
     };
     controls->checkUpdates = [&] {
         ++checks;
-        available = true;
-        item.update = ExtensionUpdate{release.version};
+        available = findCandidate;
+        item.update = available ? std::optional{ExtensionUpdate{release.version}} : std::nullopt;
         notify();
         return updateCheck.task();
     };
@@ -236,6 +236,9 @@ void runOnlineFlows()
     updateCheck.resolve();
     until("both plugin entries recover after checking", [&] { return refresh->isEnabled() && checkAction->isEnabled(); });
     need(refreshAngle() == 0, "a finished check resets the refresh icon");
+    auto* feedback = child<QLabel>(window, "PluginRuntimeStatusFeedback");
+    need(feedback->isVisible() && feedback->text() == QStringLiteral("Available extension updates: 1."),
+         "completed check tells the user when an extension update is available");
     need(!dialog("PluginRuntimePlatformUpdateDialog") && !ring->isVisible() && !dot->isVisible(),
          "plugin refresh does not present a platform update");
 
@@ -288,7 +291,20 @@ void runOnlineFlows()
     until("a menu check drives the same refresh icon", [&] { return refreshAngle() != 0; });
     updateCheck.reject(makeError(ErrorCode::ConfigIo, "check failed"));
     until("a failed check restores both plugin entries", [&] { return refresh->isEnabled() && checkAction->isEnabled(); });
-    need(refreshAngle() == 0, "a failed check resets the refresh icon");
+    need(refreshAngle() == 0 && feedback->isVisible() &&
+         feedback->text() == QStringLiteral("Could not check extension updates: check failed"),
+         "failed checks restore controls and show the underlying reason");
+
+    findCandidate = false;
+    updateCheck = Promise<void>();
+    checkAction->trigger();
+    updateCheck.resolve();
+    until("a check without updates reports its outcome", [&] {
+        return feedback->isVisible() && feedback->text() == QStringLiteral("No extension updates found from configured sources.");
+    });
+    available = true;
+    item.update = ExtensionUpdate{release.version};
+    notify();
 
     brand->click();
     until("logo opens the shared release review", [&] { return dialog("PluginRuntimePlatformUpdateDialog") != nullptr; });
