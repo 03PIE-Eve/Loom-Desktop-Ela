@@ -62,6 +62,7 @@ private:
         QString id;
         QString hash;
         bool canClearWorkspaceSettings = false;
+        bool canDeletePluginData = false;
     };
     struct InstancePage {
         HomePlugin instance;
@@ -156,7 +157,7 @@ private:
     KeyboardToggleSwitch* primary_;
     QCheckBox* autoUpdate_;
     ExtensionPackageControl* packageControl_;
-    ElaPushButton *package_, *packageOptions_, *contextButton_, *confirm_, *clearWorkspaceSettings_, *cancel_;
+    ElaPushButton *package_, *packageOptions_, *contextButton_, *confirm_, *clearWorkspaceSettings_, *deletePluginData_, *cancel_;
     ElaPushButton *retryButton_, *logButton_, *add_, *logs_;
     ElaProgressBar* downloadProgress_;
     ElaToolButton* more_;
