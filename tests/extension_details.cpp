@@ -558,7 +558,8 @@ void extensionDetails()
     file.close();
     Promise<ExtensionPreview> abandoned, reviewed;
     Promise<void> disabled;
-    int previews = 0, installations = 0, disables = 0, removals = 0;
+    int previews = 0, installations = 0, disables = 0, removals = 0, clearedSettings = 0;
+    bool failClearSettings = false;
     controls->preview = [&](QString selected) {
         require(selected == path, "chosen path");
         return ++previews == 1 ? abandoned.task() : reviewed.task();
@@ -578,9 +579,16 @@ void extensionDetails()
             installed.actions.erase(installed.actions.begin() + 1);
             return report(disabled.task());
         } else {
-            require(action == ExtensionAction::Uninstall, "reviewed uninstall action");
+            require((action == ExtensionAction::Uninstall || action == ExtensionAction::UninstallAndRemoveWorkspaceConfig) &&
+                    selected.isEmpty(), "reviewed uninstall action");
             if (hash != inventory.back().packageHash)
                 return report(failedTask(makeError(ErrorCode::ConfigConflict, "Installed version has changed.")));
+            if (action == ExtensionAction::UninstallAndRemoveWorkspaceConfig) {
+                require(!hash.isEmpty() && !inventory.back().missing, "only an installed package can clear workspace settings");
+                if (failClearSettings)
+                    return report(failedTask(makeError(ErrorCode::ConfigIo, "Could not write workspace configuration.")));
+                ++clearedSettings;
+            }
             ++removals;
             inventory.pop_back();
         }
@@ -1085,6 +1093,9 @@ void extensionDetails()
     QTest::mouseClick(uninstallOnCard, Qt::LeftButton);
     expect("home opens the existing uninstall confirmation", [&] { return visibleDetails() && confirm->isVisible(); });
     checkConfirmation(dialog, QStringLiteral("Confirm Uninstall"));
+    require(!child<QPushButton>(dialog, "PluginRuntimeExtensionUninstallAndClearSettings")->isVisible() &&
+            child<QLabel>(dialog, "PluginRuntimeExtensionStatus")->text().contains(QStringLiteral("will be kept")),
+            "older providers explain retention and leave the unavailable clear option hidden");
     require(removals == 0, "home uninstall requires confirmation");
     child<QPushButton>(dialog, "PluginRuntimeExtensionCancel")->click();
     require(removals == 0 && card(home, business.id), "cancel keeps installed card");
@@ -1101,6 +1112,91 @@ void extensionDetails()
     confirm->click();
     expect("uninstall refreshes home", [&] { return removals == 1 && !card(home, business.id); });
     if (visibleDetails()) visibleDetails()->close();
+
+    auto reference = business;
+    reference.missing = true;
+    reference.version.clear();
+    reference.packageHash.clear();
+    reference.actions = {ExtensionAction::Install, ExtensionAction::Uninstall};
+    inventory.push_back(reference);
+    if (const auto changed = observer.lock()) (*changed)();
+    expect("missing reference is shown on home", [&] { return card(home, business.id); });
+    QTest::mouseClick(card(home, business.id), Qt::LeftButton);
+    expect("missing reference details open", [] { return visibleDetails() != nullptr; });
+    const auto missingDetails = visibleDetails();
+    const auto removeReference = child<QPushButton>(missingDetails, "PluginRuntimeExtensionContextAction");
+    require(removeReference->isVisible() && removeReference->isEnabled() &&
+            removeReference->text() == QStringLiteral("Remove Workspace Reference") &&
+            child<QPushButton>(missingDetails, "PluginRuntimeExtensionPackage")->text() == QStringLiteral("Install"),
+            "missing references expose distinct removal and package recovery actions");
+    removeReference->click();
+    checkConfirmation(missingDetails, QStringLiteral("Confirm Remove Workspace Reference"));
+    require(!child<QPushButton>(missingDetails, "PluginRuntimeExtensionUninstallAndClearSettings")->isVisible(),
+            "missing-reference removal retains its dedicated confirmation");
+    require(child<QLabel>(missingDetails, "PluginRuntimeExtensionStatus")->text().contains(
+                QStringLiteral("saved instance settings in this workspace will be removed")) && removals == 1,
+            "workspace reference confirmation explains its scope before writing");
+    child<QPushButton>(missingDetails, "PluginRuntimeExtensionConfirm")->click();
+    expect("reference removal refreshes home and reports success", [&] {
+        return removals == 2 && !card(home, business.id) &&
+               child<QLabel>(missingDetails, "PluginRuntimeExtensionStatus")->text() == QStringLiteral("Workspace reference removed.");
+    });
+    missingDetails->close();
+
+    const auto reviewUninstallChoices = [&](bool reload) {
+        if (reload) {
+            inventory.push_back(business);
+            inventory.back().actions.push_back(ExtensionAction::UninstallAndRemoveWorkspaceConfig);
+            if (const auto changed = observer.lock()) (*changed)();
+            expect("installed extension reappears on home", [&] { return card(home, business.id); });
+            QTest::mouseClick(card(home, business.id), Qt::LeftButton);
+            expect("installed extension details open", [] { return visibleDetails() != nullptr; });
+        }
+        auto* details = visibleDetails();
+        child<QPushButton>(details, "PluginRuntimeExtensionPackage")->click();
+        checkConfirmation(details, QStringLiteral("Uninstall and Keep Settings"));
+        auto* clear = child<QPushButton>(details, "PluginRuntimeExtensionUninstallAndClearSettings");
+        require(clear->isVisible() && clear->isEnabled() && !clear->isDefault() && !clear->autoDefault() &&
+                clear->text() == QStringLiteral("Uninstall and Clear Settings"),
+                "capable providers offer a distinct, non-default clear action");
+        const auto message = child<QLabel>(details, "PluginRuntimeExtensionStatus")->text();
+        require(message.contains(QStringLiteral("instance configuration and enabled states")) &&
+                message.contains(QStringLiteral("Your documents and history will be kept.")),
+                "the uninstall review describes settings and preserved user data");
+        return clear;
+    };
+    reviewUninstallChoices(true);
+    require(removals == 2 && clearedSettings == 0, "opening the choice does not uninstall anything");
+    child<QPushButton>(visibleDetails(), "PluginRuntimeExtensionConfirm")->click();
+    expect("explicit keep choice uninstalls without clearing settings", [&] {
+        return removals == 3 && clearedSettings == 0 && !card(home, business.id);
+    });
+    visibleDetails()->close();
+
+    auto* clear = reviewUninstallChoices(true);
+    inventory.back().packageHash = "changed-after-uninstall-review";
+    clear->click();
+    expect("stale clear choice exits review without making changes", [&] {
+        return removals == 3 && clearedSettings == 0 && !clear->isVisible() &&
+            child<QLabel>(visibleDetails(), "PluginRuntimeExtensionStatus")->text() == QStringLiteral("Installed version has changed.");
+    });
+    clear = reviewUninstallChoices(false);
+    failClearSettings = true;
+    clear->click();
+    expect("failed clear is reported and can only be retried with an explicit choice", [&] {
+        auto* details = visibleDetails();
+        return removals == 3 && clearedSettings == 0 && clear->isVisible() && clear->isEnabled() &&
+            !child<QPushButton>(details, "PluginRuntimeExtensionRetry")->isVisible() &&
+            child<QLabel>(details, "PluginRuntimeExtensionStatus")->text() == QStringLiteral("Could not write workspace configuration.");
+    });
+    failClearSettings = false;
+    clear->click();
+    expect("explicit clear choice uninstalls and reports that settings were cleared", [&] {
+        return removals == 4 && clearedSettings == 1 && !card(home, business.id) &&
+            child<QLabel>(visibleDetails(), "PluginRuntimeExtensionStatus")->text() ==
+                QStringLiteral("Extension uninstalled and workspace settings cleared.");
+    });
+    visibleDetails()->close();
     require(tabs->count() == homeTabs && home->isVisible(), "details do not leave navigation tabs");
 
     child<QAction>(window, "PluginRuntimeMenuBack")->trigger();

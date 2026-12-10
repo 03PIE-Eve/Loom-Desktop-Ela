@@ -15,6 +15,12 @@ inline bool extensionOffers(const ExtensionItem* item, ExtensionAction action)
     return std::find(item->actions.begin(), item->actions.end(), action) != item->actions.end();
 }
 
+inline bool extensionRemovesWorkspaceReference(const ExtensionItem* item)
+{
+    return item && item->missing && !item->builtin && item->version.isEmpty() && item->packageHash.isEmpty() &&
+           extensionOffers(item, ExtensionAction::Uninstall);
+}
+
 inline bool extensionEnabled(const ExtensionItem* item)
 {
     if (!item) return false;
