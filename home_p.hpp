@@ -3,7 +3,7 @@
  */
 #pragma once
 #include "workbench_p.hpp"
-#include <ElaScrollPage.h>
+#include <QWidget>
 #include <QMap>
 #include <QPointer>
 #include <functional>
@@ -15,12 +15,18 @@ class ElaScrollPageArea;
 class ElaText;
 class QBoxLayout;
 class ElaPushButton;
+class QScrollArea;
+class QToolButton;
 namespace plugin_runtime::ui::detail {
+class StartBackdrop;
 /** @brief 首页只保存插件值快照及宿主操作，不持有插件工厂或上下文。 */
-class HomePage final : public ElaScrollPage {
+class HomePage final : public QWidget {
 public:
     /** @brief 复用 Ela 背景卡、流布局和区域组件创建首页。 */
     HomePage();
+    void attach(QWidget* view, std::function<bool()> available);
+    void detach(QWidget* view);
+    bool reveal(QWidget* view);
     void focusInstance(const QString& key);
     void focusExtensions(const QString& category = {});
     void setExtensions(std::vector<ExtensionItem> inventory, bool canRestart, QMap<QString, QString> unreadChangelogs,
@@ -34,6 +40,16 @@ public:
 
 private:
     void resizeEvent(QResizeEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void showPlugins(bool focus);
+    void positionSurfaces();
+    StartBackdrop* backdrop_ = nullptr;
+    QToolButton* drawer_ = nullptr;
+    QWidget* controls_ = nullptr;
+    QScrollArea* plugins_ = nullptr;
+    QPointer<QWidget> view_;
+    std::function<bool()> available_;
+    bool browsing_ = true;
     void applyExtensionFilter(bool layoutChanged);
     void openCard(const QString& extension, const QString& instance, bool configure = false);
     void requestCardAction(const QString& id, ExtensionAction action);

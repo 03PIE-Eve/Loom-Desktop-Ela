@@ -11,6 +11,7 @@
 #include <plugin_runtime/ui/notifications.hpp>
 #include <plugin_runtime/ui/output.hpp>
 #include <plugin_runtime/ui/pages.hpp>
+#include <plugin_runtime/ui/start_page.hpp>
 #include <plugin_runtime/ui/status_bar.hpp>
 #include <functional>
 #include <memory>
@@ -40,6 +41,7 @@ public:
     ElaShell& operator=(const ElaShell&) = delete;
     /** @brief 获取可注册为 ui.pages/v1 的服务；服务本身不拥有窗口。 */
     std::shared_ptr<UiPagesService> pages() const;
+    std::shared_ptr<StartPageServiceV1> startPage() const;
     /** @brief 获取可注册为 ui.commands/v1 的命令贡献服务。 */
     std::shared_ptr<CommandService> commands() const;
     std::shared_ptr<StatusBarServiceV1> statusBar() const;
@@ -89,6 +91,7 @@ private:
     ElaShell(std::shared_ptr<qt::QtScheduler>, std::string, const QJsonObject&);
     std::shared_ptr<detail::ShellControl> control_;
     std::shared_ptr<UiPagesService> pages_;
+    std::shared_ptr<StartPageServiceV1> startPage_;
     std::shared_ptr<CommandService> commands_;
     std::shared_ptr<StatusBarServiceV1> statusBar_;
     std::shared_ptr<NotificationService> notifications_;

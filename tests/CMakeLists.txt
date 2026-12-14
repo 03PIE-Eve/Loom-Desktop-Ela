@@ -70,11 +70,14 @@ set_tests_properties(ui.optimization_showcase ui.optimization_showcase_hidpi PRO
 plugin_runtime_desktop_suite(plugin_runtime_ui_publication_tests p5.ui_publication
     SOURCES ui_publication.cpp page_presentation.cpp command_presentation.cpp ela_presentation.cpp
         value_publication.cpp value_publication_faults.cpp status_contributions.cpp
-    CASES pages_held pages_aborted pages_factory_failure pages_input pages_stopped pages_registration_close
+    CASES pages_held pages_aborted pages_factory_failure pages_input pages_stopped pages_registration_close start_page start_page_failure
         pages_scope_commit pages_scope_recover pages_home pages_dialog observer_discarded commands_held
         commands_aborted suggestion_gate ela_held ela_indices ela_stack ela_compact ela_animation ela_animation_cancel
         values_held values_order values_stopped values_close values_clear values_reentry values_count values_bytes
         values_targets values_abort_failure values_discarded values_scope_commit values_scope_recover status_contributions)
+plugin_runtime_desktop_hidpi(plugin_runtime_ui_publication_tests p5.ui_publication_start_page_hidpi start_page)
+plugin_runtime_desktop_case(plugin_runtime_ui_publication_tests p5.ui_publication_start_page_125 start_page)
+set_property(TEST p5.ui_publication_start_page_125 APPEND PROPERTY ENVIRONMENT "QT_SCALE_FACTOR=1.25")
 
 plugin_runtime_desktop_suite(plugin_runtime_p3_acceptance_tests p3.acceptance SOURCES p3_acceptance.cpp
     LINKS plugin_runtime_config_ui WorkbenchHost::ConfigKernel WorkbenchHost::ConfigIoQt CASES invalid identity)

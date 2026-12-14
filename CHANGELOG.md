@@ -1,5 +1,11 @@
 # Ela Desktop
 
+## 1.1.0
+
+- Start hosts a managed view inside the plugin drawer. The toggle appears only when the view is available.
+- The animated brand surface follows the system motion preference and pauses when hidden.
+- Requires Workbench SDK 1.1.0 and contract 7.
+
 ## 1.0.4
 
 - Offer full plugin data removal when the extension manager supports it. The confirmation describes configuration across managed workspaces and registered plugin data.

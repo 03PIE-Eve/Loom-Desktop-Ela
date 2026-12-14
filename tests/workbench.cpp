@@ -956,7 +956,7 @@ void tabFallback()
     auto stopping = scene.instance->stop();
     scene.action("PluginRuntimeCloseView");
     auto tabs = scene.find<QTabBar>("PluginRuntimePageTabs");
-    CHECK(tabs->count() == 0 || tabs->tabText(tabs->currentIndex()) != QStringLiteral("Overview"));
+    CHECK(tabs->count() == 0 || tabs->tabText(tabs->currentIndex()) != QStringLiteral("Start"));
     CHECK(scene.find<QWidget>("ElaEmptyWorkbench")->isVisible());
     wait(stopping);
     scene.close();

@@ -833,7 +833,7 @@ std::shared_ptr<WorkbenchControl> createWorkbench(ElaWindow* window, ElaNavigati
         });
     self->modulesAction->setEnabled(false);
     self->modulesAction->setToolTip(plugin_runtime::desktopText("workbench.openTheModuleManagerProvidedByThe"));
-    self->action(go, plugin_runtime::desktopText("workbench.welcome"), "PluginRuntimeOpenHome", {},
+    self->action(go, plugin_runtime::desktopText("workbench.start"), "PluginRuntimeOpenHome", {},
                  [](WorkbenchControl& state) { state.navigate(state.homeKey); });
     auto notifications =
         self->action(go, plugin_runtime::desktopText("workbench.notificationHistory"), "PluginRuntimeOpenNotifications", {}, [](WorkbenchControl& state) {
