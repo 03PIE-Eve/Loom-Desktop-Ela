@@ -20,6 +20,7 @@ class ElaProgressBar;
 class ElaText;
 class ElaToolButton;
 class QCheckBox;
+class QScrollArea;
 class QTabWidget;
 class QWidget;
 
@@ -80,6 +81,7 @@ private:
     void previewFile(const QString& path, const QString& expectedId, const QString& legacyPlugin);
     void findGitHub(const QString& url);
     void previewGitHub(const ExtensionRelease& release);
+    void showCompanions();
     void completePreview(quint64 ticket, const Result<ExtensionPreview>& result, const QString& expectedId,
                          const QString& legacyPlugin, std::function<void()> retry);
     bool startReading(const QString& message, bool remote);
@@ -148,6 +150,7 @@ private:
     int featuresTab_, managementTab_;
     ElaText *icon_, *title_, *metadata_, *summary_, *review_, *status_, *scope_, *noInstances_;
     QWidget* metadataRow_;
+    QScrollArea* companions_;
     ElaText* stars_;
     ExtensionIntroduction* body_;
     ExtensionReadmeView* changelog_;

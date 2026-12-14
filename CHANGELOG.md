@@ -2,6 +2,8 @@
 
 ## 1.1.0
 
+- Show companion versions and repositories before installation. Required packages are fixed and optional packages can be deselected.
+
 - Start hosts a managed view inside the plugin drawer. The toggle appears only when the view is available.
 - The animated brand surface follows the system motion preference and pauses when hidden.
 - Requires Workbench SDK 1.1.0 and contract 7.

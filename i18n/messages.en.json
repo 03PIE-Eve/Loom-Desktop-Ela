@@ -1,4 +1,9 @@
 {
+  "extensions.installTogether": "Install together",
+  "extensions.companionRequired": "Required",
+  "extensions.companionOptional": "Optional",
+  "extensions.companionReuse": "Installed",
+  "extensions.companionUnavailable": "Unavailable",
   "accessibility.enterKey": "Enter",
   "accessibility.spaceKey": "Space",
   "commands.commandFailed": "Command failed",
