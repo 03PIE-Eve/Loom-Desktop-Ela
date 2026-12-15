@@ -240,6 +240,7 @@ Task<void> activateDesktop(Context context)
             return provided.hasValue();
         };
         if (publish(pagesService, desktop->shell.pages()) &&
+            publish(startPageService, desktop->shell.startPage()) &&
             publish(commandsService, desktop->shell.commands()) &&
             publish(statusBarService, desktop->shell.statusBar()) &&
             publish(outputService, desktop->shell.output()) &&

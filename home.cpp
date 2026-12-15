@@ -6,11 +6,11 @@
 #include "brand_p.hpp"
 #include "extension_actions_p.hpp"
 #include "home_p.hpp"
+#include "start_backdrop_p.hpp"
 #include "theme_palette_p.hpp"
 #include <ElaComboBox.h>
 #include <ElaFlowLayout.h>
 #include <ElaIcon.h>
-#include <ElaImageCard.h>
 #include <ElaLineEdit.h>
 #include <ElaPushButton.h>
 #include <ElaScrollArea.h>
@@ -22,7 +22,9 @@
 #include <QHBoxLayout>
 #include <QImage>
 #include <QLayout>
-#include <QLinearGradient>
+#include <QApplication>
+#include <QKeyEvent>
+#include <QToolButton>
 #include <QMouseEvent>
 #include <QMetaObject>
 #include <QPainter>
@@ -422,28 +424,47 @@ std::vector<HomeCard> homeCards(const std::vector<HomePlugin>& instances, const 
     return cards;
 }
 
-/** @brief 品牌背景使用原生绘制，缩放时保持清晰，不依赖演示仓库的大体积图片。 */
-QImage banner()
-{
-    QImage image(1600, 380, QImage::Format_ARGB32_Premultiplied);
-    QPainter painter(&image);
-    painter.setRenderHint(QPainter::Antialiasing);
-    QLinearGradient gradient(0, 0, 1600, 380);
-    gradient.setColorAt(0, QColor("#102644"));
-    gradient.setColorAt(.48, QColor("#234c82"));
-    gradient.setColorAt(1, QColor("#6652a3"));
-    painter.fillRect(image.rect(), gradient);
-    for (int i = 0; i < 7; ++i) {
-        painter.setPen(QPen(QColor(190, 221, 255, 35), 2));
-        painter.drawEllipse(QPointF(1330, 130), 100 + i * 60, 100 + i * 60);
+class DrawerToggle final : public QToolButton {
+public:
+    explicit DrawerToggle(QWidget* parent) : QToolButton(parent)
+    {
+        setObjectName("PluginRuntimeStartPageDrawer");
+        setAutoRaise(true);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::StrongFocus);
+        hide();
     }
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(99, 223, 246, 70));
-    painter.drawEllipse(QPointF(1150, 190), 100, 100);
-    painter.setBrush(QColor(211, 190, 255, 65));
-    painter.drawRoundedRect(QRectF(1330, 195, 160, 160), 32, 32);
-    return image;
-}
+    void setBrowsing(bool browsing)
+    {
+        setArrowType(browsing ? Qt::DownArrow : Qt::UpArrow);
+        setAccessibleName(desktopText(browsing ? "home.collapseExtensions" : "home.expandExtensions"));
+        setToolTip(accessibleName());
+    }
+protected:
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton) origin_ = event->globalY();
+        QToolButton::mousePressEvent(event);
+    }
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton && isDown() && std::abs(event->globalY() - origin_) >= 18) {
+            const bool collapse = event->globalY() > origin_;
+            setDown(false);
+            if (collapse == (arrowType() == Qt::DownArrow)) click();
+            event->accept();
+            return;
+        }
+        QToolButton::mouseReleaseEvent(event);
+    }
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (event->buttons() & Qt::LeftButton) event->accept();
+        else QToolButton::mouseMoveEvent(event);
+    }
+private:
+    int origin_ = 0;
+};
 /** @brief 实例标识决定卡片配色，使用 Ela 图标，不借用插件提供的图像对象。 */
 QPixmap pluginIcon(const QString& id, int pixels)
 {
@@ -512,52 +533,47 @@ private:
 HomePage::HomePage()
 {
     setObjectName("PluginRuntimeWelcomePage");
-    setWindowTitle(productText("home.pluginWorkbench"));
-    setTitleVisible(false);
-    setContentsMargins(16, 12, 16, 12);
+    setAccessibleName(desktopText("workbench.start"));
+    setWindowTitle(QApplication::applicationDisplayName() + QStringLiteral(" · ") + accessibleName());
+    bindWorkbenchPalette(this);
+    backdrop_ = new StartBackdrop(this);
+    bindWorkbenchPalette(backdrop_);
+    drawer_ = new DrawerToggle(this);
+    bindWorkbenchPalette(drawer_);
+    connect(drawer_, &QToolButton::clicked, this, [this] {
+        if (browsing_) reveal(view_);
+        else showPlugins(true);
+    });
+    count_ = new ElaText(this);
+    count_->setTextPixelSize(13);
+    count_->setObjectName("PluginRuntimeInstanceSummary");
+    controls_ = new QWidget(this);
+    bannerRow_ = new QHBoxLayout(controls_);
+    bannerRow_->setContentsMargins(0, 0, 0, 0);
+    bannerRow_->setSpacing(6);
+    plugins_ = new ElaScrollArea(this);
+    plugins_->setObjectName("PluginRuntimeStartPagePlugins");
+    plugins_->setAccessibleName(desktopText("home.plugins"));
+    plugins_->setWidgetResizable(true);
+    plugins_->setFrameShape(QFrame::NoFrame);
+    plugins_->setAutoFillBackground(false);
+    plugins_->viewport()->setAutoFillBackground(false);
     auto content = new QWidget;
     content->setWindowTitle(windowTitle());
     auto layout = new QVBoxLayout(content);
-    layout->setContentsMargins(8, 8, 8, 20);
-    layout->setSpacing(16);
+    layout->setContentsMargins(12, 6, 12, 20);
+    layout->setSpacing(10);
     layout->setSizeConstraint(QLayout::SetMinimumSize);
-    auto hero = new ElaImageCard(content);
-    hero->setObjectName("PluginRuntimeHomeBanner");
-    hero->setCardImage(banner());
-    hero->setBorderRadius(14);
-    hero->setMinimumHeight(116);
-    hero->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
-    bannerRow_ = new QBoxLayout(QBoxLayout::LeftToRight, hero);
-    bannerRow_->setContentsMargins(24, 16, 24, 16);
-    bannerRow_->setSpacing(12);
-    auto summary = new QVBoxLayout;
-    summary->setSpacing(4);
-    auto title = new ElaText(windowTitle(), 24, hero);
-    title->setIsBold(true);
-    count_ = new ElaText(hero);
-    count_->setTextPixelSize(14);
-    count_->setObjectName("PluginRuntimeInstanceSummary");
-    for (auto text : {title, count_.data()}) {
-        text->setStyleSheet("color:white;background:transparent;");
-        summary->addWidget(text);
-    }
-    bannerRow_->addLayout(summary, 1);
-    add_ = new ActionButton(plugin_runtime::desktopText("home.addPluginInstance"), hero);
+    add_ = new ActionButton(plugin_runtime::desktopText("home.addPluginInstance"), controls_);
     add_->setObjectName("PluginRuntimeWelcomePlugins");
     primaryButton(add_);
     bannerRow_->addWidget(add_, 0, Qt::AlignLeft | Qt::AlignVCenter);
-    install_ = new ActionButton(plugin_runtime::desktopText("home.installExtension"), hero);
+    install_ = new ActionButton(plugin_runtime::desktopText("home.installExtension"), controls_);
     install_->setObjectName("PluginRuntimeHomeInstallExtension");
     primaryButton(install_);
     bannerRow_->addWidget(install_, 0, Qt::AlignLeft | Qt::AlignVCenter);
     install_->hide();
-    layout->addWidget(hero);
-    auto label = new ElaText(plugin_runtime::desktopText("home.plugins"), 20, content);
-    label->setIsBold(true);
-    auto heading = new QHBoxLayout;
-    heading->addWidget(label);
-    heading->addStretch();
-    category_ = new ElaComboBox(content);
+    category_ = new ElaComboBox(controls_);
     category_->setObjectName("PluginRuntimeHomeExtensionCategory");
     category_->setProperty("ElaTranslucentFill", true);
     category_->setBorderRadius(6);
@@ -567,8 +583,8 @@ HomePage::HomePage()
     category_->setMinimumWidth(110);
     category_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     category_->hide();
-    heading->addWidget(category_);
-    auto checkUpdates = new ElaToolButton(content);
+    bannerRow_->addWidget(category_);
+    auto checkUpdates = new ElaToolButton(controls_);
     checkUpdates->setObjectName("PluginRuntimeHomeCheckUpdates");
     checkUpdates->setElaIcon(ElaIconType::ArrowsRotate);
     checkUpdates->setIconSize(QSize(16, 16));
@@ -576,8 +592,8 @@ HomePage::HomePage()
     checkUpdates->setIsTransparent(true);
     checkUpdates->setFocusPolicy(Qt::StrongFocus);
     checkUpdates->hide();
-    heading->addWidget(checkUpdates);
-    search_ = new ElaLineEdit(content);
+    bannerRow_->addWidget(checkUpdates);
+    search_ = new ElaLineEdit(controls_);
     search_->setProperty("ElaTranslucentFill", true);
     search_->setObjectName("PluginRuntimeHomeExtensionSearch");
     search_->setAccessibleName(plugin_runtime::desktopText("home.searchPlugins"));
@@ -587,8 +603,7 @@ HomePage::HomePage()
     search_->hide();
     category_->setFixedHeight(search_->height());
     checkUpdates->setFixedSize(search_->height(), search_->height());
-    heading->addWidget(search_, 1);
-    layout->addLayout(heading);
+    bannerRow_->addWidget(search_, 1);
     error_ = new ElaText(content);
     error_->setObjectName("PluginRuntimeHomeError");
     error_->setTextFormat(Qt::PlainText);
@@ -621,7 +636,88 @@ HomePage::HomePage()
     layout->addStretch();
     connect(search_, &QLineEdit::textChanged, this, [this] { applyExtensionFilter(false); });
     connect(category_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { applyExtensionFilter(false); });
-    addCentralWidget(content);
+    plugins_->setWidget(content);
+    content->setAutoFillBackground(false);
+    positionSurfaces();
+}
+
+void HomePage::attach(QWidget* view, std::function<bool()> available)
+{
+    if (view_ == view) return;
+    available_ = std::move(available);
+    view_ = view;
+    view_->setParent(this);
+    bindWorkbenchPalette(view_);
+    showPlugins(false);
+}
+
+void HomePage::detach(QWidget* view)
+{
+    if (view_ != view) return;
+    available_ = {};
+    drawer_->setDown(false);
+    if (QWidget::mouseGrabber() == drawer_) drawer_->releaseMouse();
+    showPlugins(false);
+    view_.clear();
+}
+
+bool HomePage::reveal(QWidget* view)
+{
+    if (!view || view_ != view || !available_ || !available_()) return false;
+    browsing_ = false;
+    controls_->hide();
+    plugins_->hide();
+    count_->hide();
+    positionSurfaces();
+    if (!view_ || browsing_) return false;
+    view_->show();
+    if (!view_ || browsing_) return false;
+    view_->setFocus(Qt::ShortcutFocusReason);
+    return view_ && !browsing_;
+}
+
+void HomePage::showPlugins(bool focus)
+{
+    browsing_ = true;
+    if (view_) view_->hide();
+    controls_->show();
+    count_->show();
+    plugins_->show();
+    positionSurfaces();
+    if (focus && drawer_->isVisible()) drawer_->setFocus(Qt::ShortcutFocusReason);
+}
+
+void HomePage::positionSurfaces()
+{
+    constexpr int handleHeight = 28;
+    const int top = browsing_ ? std::min(154, height() / 3) : std::max(0, height() - handleHeight);
+    backdrop_->setGeometry(rect());
+    backdrop_->place(top, browsing_);
+    const bool ready = view_ && bool(available_);
+    if (ready) {
+        view_->setGeometry(0, 0, width(), std::max(0, height() - handleHeight));
+        static_cast<DrawerToggle*>(drawer_)->setBrowsing(browsing_);
+        drawer_->setGeometry((width() - 48) / 2, top + (browsing_ ? 7 : 0), 48, handleHeight);
+    }
+    drawer_->setVisible(ready);
+    if (!browsing_) return;
+    const int side = std::max(0, width() / 2 - 44);
+    const bool compact = side < 405;
+    const int toolsWidth = compact ? std::max(0, width() - 24) : std::min(520, side);
+    const int summaryWidth = ready ? side : (compact ? width() - 24 : width() - toolsWidth - 32);
+    count_->setGeometry(12, top, std::max(0, summaryWidth), 42);
+    controls_->setGeometry(width() - toolsWidth - 12, top + (compact ? 41 : 4), toolsWidth, 34);
+    const int listTop = top + (compact ? 80 : 42);
+    plugins_->setGeometry(0, listTop, width(), std::max(0, height() - listTop));
+}
+
+void HomePage::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Escape && browsing_ && !event->isAutoRepeat() && reveal(view_)) {
+        event->accept();
+        return;
+    }
+    QWidget::keyPressEvent(event);
 }
 
 void HomePage::setExtensions(std::vector<ExtensionItem> inventory, bool canRestart, QMap<QString, QString> unreadChangelogs,
@@ -640,13 +736,13 @@ void HomePage::setExtensions(std::vector<ExtensionItem> inventory, bool canResta
 
 void HomePage::focusExtensions(const QString& category)
 {
+    showPlugins(false);
     if (!category.isEmpty()) {
         category_->setCurrentIndex(InstalledExtensions);
         search_->setText(QStringLiteral("category:") + category);
     }
     if (search_->isVisible()) {
         QWidget* target = search_->isEnabled() ? static_cast<QWidget*>(search_) : category_;
-        if (auto scroll = findChild<QScrollArea*>()) scroll->ensureWidgetVisible(target);
         target->setFocus(Qt::ShortcutFocusReason);
         if (target == search_) search_->selectAll();
         return;
@@ -656,6 +752,7 @@ void HomePage::focusExtensions(const QString& category)
 
 void HomePage::focusInstance(const QString& key)
 {
+    showPlugins(false);
     category_->setCurrentIndex(InstalledExtensions);
     QPointer<QWidget> target = items_.value(key).data();
     if (!target) {
@@ -673,7 +770,7 @@ void HomePage::focusInstance(const QString& key)
     }
     if (!target) return;
     if (target->isHidden()) search_->clear();
-    if (auto scroll = findChild<QScrollArea*>()) scroll->ensureWidgetVisible(target);
+    plugins_->ensureWidgetVisible(target);
     target->setFocus(Qt::OtherFocusReason);
 }
 
@@ -712,9 +809,9 @@ void HomePage::requestCardAction(const QString& id, ExtensionAction action)
 
 void HomePage::resizeEvent(QResizeEvent* event)
 {
-    ElaScrollPage::resizeEvent(event);
+    QWidget::resizeEvent(event);
+    positionSurfaces();
     const auto direction = width() < 560 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
-    bannerRow_->setDirection(direction);
     emptyRow_->setDirection(direction);
 }
 

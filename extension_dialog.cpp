@@ -369,6 +369,10 @@ ExtensionDialog::ExtensionDialog(std::shared_ptr<qt::QtScheduler> scheduler, std
     intro->setSpacing(8);
     review_ = label(introduction, 14, "PluginRuntimeExtensionPackageReview");
     intro->addWidget(review_);
+    companions_ = scrollArea(introduction);
+    companions_->setObjectName("PluginRuntimeExtensionCompanions");
+    companions_->hide();
+    intro->addWidget(companions_);
     body_ = new ExtensionIntroduction(introduction);
     intro->addWidget(body_, 1);
     facts_ = new ExtensionFacts(tabs_, [self = QPointer<ExtensionDialog>(this)](const QString& category) {
@@ -778,6 +782,8 @@ void ExtensionDialog::render()
     changelog_->setContent(hasChangelog ? row->changelog : QString{}, {});
     facts_->setItem(row, preview != nullptr, actionable && !removal_ && bool(categorySelected));
     review_->setVisible(preview != nullptr);
+    companions_->setVisible(preview && !preview->companions.empty());
+    companions_->setEnabled(!applying_ && !retry_);
     if (preview) {
         const auto versions = preview->installedVersion.isEmpty() ? QString{} :
             plugin_runtime::desktopText("extensions.installedVersionSelectedVersion").arg(preview->installedVersion, preview->item.version);
@@ -1368,6 +1374,17 @@ void ExtensionDialog::startPackageUpdate(const ExtensionItem& installed, const E
                     plugin_runtime::desktopText("extensions.updateUnavailable").toStdString())));
                 return;
             }
+            if (!selection.companions.empty()) {
+                // Never allow a single-package update preference to authorize other native packages.
+                self->packageOperations_.remove(target);
+                self->notifyPackageProgress();
+                if (self->window_->isVisible() && self->item_ && self->item_->id == target &&
+                    !self->reading_ && !self->applying_ && !self->preview_ && !self->removal_) {
+                    self->onlineRelease_ = release;
+                    self->completePreview(self->presentation_, result, target, {}, {});
+                } else if (self->window_->isVisible()) self->renderActions();
+                return;
+            }
             update->review = selection;
             update->progress.total = std::max(qint64{1}, update->progress.total);
             update->progress.received = update->progress.total;
@@ -1460,6 +1477,53 @@ void ExtensionDialog::discardUpdatedChangelogs(const QMap<QString, QString>& ent
     if (saved.size() != count) writeUpdatedChangelogs(state, saved);
 }
 
+void ExtensionDialog::showCompanions()
+{
+    delete companions_->takeWidget();
+    if (!preview_ || preview_->companions.empty()) return;
+    auto page = new QWidget(companions_);
+    auto layout = new QVBoxLayout(page);
+    layout->setContentsMargins(2, 2, 18, 4);
+    layout->setSpacing(4);
+    auto heading = label(page, 14, "PluginRuntimeExtensionCompanionTitle");
+    heading->setIsBold(true);
+    heading->setText(plugin_runtime::desktopText("extensions.installTogether"));
+    layout->addWidget(heading);
+    for (std::size_t i = 0; i < preview_->companions.size(); ++i) {
+        const auto& row = preview_->companions[i];
+        const bool available = !row.sha256.isEmpty();
+        const auto status = plugin_runtime::desktopText(!available ? "extensions.companionUnavailable" :
+            row.reuse ? "extensions.companionReuse" : row.optional ? "extensions.companionOptional" : "extensions.companionRequired");
+        auto option = new ActionCheckBox(status, page);
+        option->setObjectName("PluginRuntimeExtensionCompanion");
+        option->setProperty("PluginRuntimeExtensionId", row.item.id);
+        option->setChecked(row.selected);
+        option->setEnabled(row.optional && available);
+        const auto name = (row.item.name + ' ' + row.item.version).trimmed();
+        option->setAccessibleName(name + " · " + status);
+        option->setToolTip(row.item.id + '\n' + row.sourceRepository + '\n' + row.sha256);
+        connect(option, &QCheckBox::toggled, this, [this, i](bool checked) {
+            if (preview_ && i < preview_->companions.size()) {
+                auto& entry = preview_->companions[i];
+                if (entry.optional && !entry.sha256.isEmpty()) entry.selected = checked;
+            }
+        });
+        auto details = label(page, 13, "PluginRuntimeExtensionCompanionSource");
+        details->setTextFormat(Qt::PlainText);
+        details->setText(name + " · " + row.sourceRepository);
+        details->setToolTip(option->toolTip());
+        auto line = new QHBoxLayout;
+        line->addWidget(option);
+        line->addWidget(details, 1);
+        layout->addLayout(line);
+    }
+    layout->addStretch();
+    setScrollPage(companions_, page);
+    companions_->setFixedHeight(std::clamp(page->sizeHint().height() + 4, 84, 166));
+    companions_->verticalScrollBar()->setValue(0);
+    tabs_->setCurrentIndex(0);
+}
+
 void ExtensionDialog::completePreview(quint64 ticket, const Result<ExtensionPreview>& result,
                                       const QString& expectedId, const QString& legacyPlugin, std::function<void()> retry)
 {
@@ -1480,6 +1544,7 @@ void ExtensionDialog::completePreview(quint64 ticket, const Result<ExtensionPrev
         return;
     }
     preview_ = preview;
+    showCompanions();
     message_.clear();
     QPointer<ExtensionDialog> self(this);
     render();

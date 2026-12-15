@@ -2,6 +2,7 @@
  * @brief 真实页面完整准备后等待原发布组，清理和恢复仍走原作用域。
  */
 #include "ui_publication_p.hpp"
+#include <ElaTheme.h>
 #include <QAbstractItemModel>
 #include <QLineEdit>
 #include <QListView>
@@ -76,6 +77,92 @@ void hidden(Scene& scene, const Trace& trace)
         CHECK(!widget->isVisible());
     }
 }
+void startPage()
+{
+    Scene scene;
+    const auto start = scene.shell.startPage();
+    auto* home = scene.find<QWidget>("PluginRuntimeWelcomePage");
+    auto* list = scene.find<QWidget>("PluginRuntimeStartPagePlugins");
+    auto* toggle = scene.find<QToolButton>("PluginRuntimeStartPageDrawer");
+    auto* tabs = scene.find<QTabBar>("PluginRuntimePageTabs");
+    const int tabCount = tabs->count();
+    CHECK(home->isVisible() && list->isVisible() && !toggle->isVisible());
+    QTest::keyClick(home, Qt::Key_Escape);
+    CHECK(list->isVisible() && !toggle->isVisible());
+    std::shared_ptr<StartPageHandleV1> handle;
+    QPointer<QLineEdit> input;
+    int factories = 0;
+    auto runtime = take(scene.kernel->registerPlugin("start", [&](Context owner) {
+        handle = take(start->add(owner, {"conversation", [&] {
+            ++factories;
+            auto line = std::make_unique<QLineEdit>();
+            input = line.get();
+            return line;
+        }}));
+        auto conflict = start->add(owner, {"second", [&] { ++factories; return std::make_unique<QWidget>(); }});
+        CHECK(!conflict.hasValue() && conflict.error().code == ErrorCode::ServiceConflict);
+        return handle->ready();
+    }));
+    auto group = take(scene.kernel->holdPublication());
+    auto instance = take(scene.kernel->mountHeld(group, runtime));
+    CHECK(wait(instance.ready(), scene.scheduler)->hasValue());
+    CHECK(factories == 1 && input && !input->isVisible() && !toggle->isVisible());
+    CHECK(!handle->reveal().hasValue() && !take(handle->snapshot()).visible);
+    take(group.commit());
+    until([&] { return toggle->isVisible(); });
+    CHECK(list->isVisible() && !input->isVisible() && toggle->arrowType() == Qt::DownArrow);
+    CHECK(take(scene.pages->snapshot()).empty() && tabs->count() == tabCount);
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    CHECK(input->isVisible() && !list->isVisible() && toggle->arrowType() == Qt::UpArrow);
+    CHECK(take(handle->snapshot()).visible);
+    auto* banner = scene.find<QWidget>("PluginRuntimeHomeBanner");
+    for (const auto mode : {ElaThemeType::Dark, ElaThemeType::Light}) {
+        eTheme->setThemeMode(mode);
+        barrier(scene.scheduler);
+        for (auto* widget : {home, banner, static_cast<QWidget*>(input.data()), static_cast<QWidget*>(toggle)}) {
+            const auto palette = widget->palette();
+            CHECK((palette.color(QPalette::Window).lightness() < 128) == (mode == ElaThemeType::Dark));
+            CHECK((palette.color(QPalette::WindowText).lightness() > 128) == (mode == ElaThemeType::Dark));
+        }
+    }
+    input->setText(QStringLiteral("draft"));
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    CHECK(!input->isVisible() && list->isVisible());
+    QTest::keyClick(home, Qt::Key_Escape);
+    CHECK(input->isVisible() && input->text() == QStringLiteral("draft"));
+    take(handle->reveal());
+    CHECK(factories == 1 && tabs->count() == tabCount);
+    auto old = handle;
+    auto closed = old->close();
+    CHECK(!old->reveal().hasValue() && list->isVisible() && !toggle->isVisible());
+    CHECK(wait(closed, scene.scheduler)->value().quiescent && !input);
+    CHECK(wait(instance.stop(), scene.scheduler)->value().quiescent);
+    auto replacement = take(scene.kernel->mount(runtime));
+    CHECK(wait(replacement.ready(), scene.scheduler)->hasValue());
+    until([&] { return toggle->isVisible(); });
+    CHECK(!old->reveal().hasValue() && list->isVisible() && !input->isVisible());
+    take(handle->reveal());
+    CHECK(wait(replacement.stop(), scene.scheduler)->value().quiescent);
+    CHECK(!input && list->isVisible() && !toggle->isVisible());
+    scene.close();
+}
+
+void startPageFailure()
+{
+    Scene scene;
+    auto start = scene.shell.startPage();
+    auto* toggle = scene.find<QToolButton>("PluginRuntimeStartPageDrawer");
+    auto* list = scene.find<QWidget>("PluginRuntimeStartPagePlugins");
+    const auto definition = take(scene.kernel->registerPlugin("failed-start", [&](Context owner) {
+        auto result = start->add(owner, {"failing", [] { return std::unique_ptr<QWidget>{}; }});
+        return take(std::move(result))->ready();
+    }));
+    auto instance = take(scene.kernel->mount(definition));
+    CHECK(!wait(instance.ready(), scene.scheduler)->hasValue());
+    CHECK(list->isVisible() && !toggle->isVisible());
+    scene.close();
+}
+
 void held()
 {
     Scene scene;
@@ -360,6 +447,10 @@ bool pagePresentationCase(const QString& name)
 {
     if (name == "pages_held")
         held();
+    else if (name == "start_page")
+        startPage();
+    else if (name == "start_page_failure")
+        startPageFailure();
     else if (name == "pages_aborted")
         aborted();
     else if (name == "pages_factory_failure")

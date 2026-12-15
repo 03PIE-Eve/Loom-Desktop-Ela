@@ -11,6 +11,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QBuffer>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
@@ -561,12 +562,65 @@ void runOnlineFlows()
     firstInstall.pluginId = "example.new-plugin";
     firstInstall.version = manual.version;
     firstInstall.packageHash = manual.sha256;
-    pluginDownload.resolve({firstInstall, "extension.pluginpkg", manual.sha256, {}, {},
-                            manual.repository, manual.repositoryId, std::make_shared<int>(1)});
+    ExtensionPreview linked{firstInstall, "extension.pluginpkg", manual.sha256, {}, {},
+                            manual.repository, manual.repositoryId, std::make_shared<int>(1)};
+    for (const auto id : {"ui", "session", "compression"}) {
+        ExtensionPreview companion;
+        companion.item.name = companion.item.id = id;
+        companion.item.version = "1.2.3";
+        companion.sourceRepository = "https://github.com/example/" + companion.item.id;
+        companion.sha256 = companion.item.id + "-digest";
+        companion.optional = companion.item.id == "compression";
+        companion.reuse = companion.item.id == "session";
+        linked.companions.push_back(std::move(companion));
+    }
+    pluginDownload.resolve(linked);
     until("manual GitHub installation still requests review", [&] {
         return confirm->isVisible() && confirm->isEnabled() && confirm->text() == "Confirm Installation";
     });
     need(installed == 3, "first installation waits for confirmation");
+    const auto companions = details->findChildren<QCheckBox*>("PluginRuntimeExtensionCompanion");
+    need(companions.size() == 3 && companions.front()->isVisible() &&
+            !companions.front()->isEnabled() && !companions.at(1)->isEnabled() &&
+            companions.back()->isEnabled() && companions.back()->isChecked(),
+         "required and reused rows are fixed and optional package is selected by default");
+    companions.back()->click();
+    controls->installReviewed = [&](const ExtensionPreview& selected) {
+        need(selected.companions.size() == 3 && selected.companions.front().selected &&
+            selected.companions[1].reuse && !selected.companions.back().selected, "review preserves selection");
+        ++installed;
+        return completedTask();
+    };
+    confirm->click();
+    until("user confirms linked installation", [&] { return installed == 4 && !confirm->isVisible(); });
+
+    if (auto visible = dialog("PluginRuntimeExtensionDialog")) visible->reject();
+    child<QComboBox>(window, "PluginRuntimeHomeExtensionCategory")->setCurrentIndex(0);
+    pluginDownload = Promise<ExtensionPreview>();
+    release.version = "2.3.0";
+    release.sha256 = "linked-sha";
+    item.update = ExtensionUpdate{release.version};
+    notify();
+    until("update with linked packages is available", [&] {
+        for (auto widget : window->findChildren<QWidget*>("PluginRuntimePluginCard"))
+            if (widget->isVisible() && widget->property("PluginRuntimeExtensionId") == item.id)
+                return child<QPushButton>(widget, "PluginRuntimePluginPackage")->text() == "Update";
+        return false;
+    });
+    for (auto widget : window->findChildren<QWidget*>("PluginRuntimePluginCard"))
+        if (widget->isVisible() && widget->property("PluginRuntimeExtensionId") == item.id)
+            child<QPushButton>(widget, "PluginRuntimePluginPackage")->click();
+    until("linked update downloads", [&] { return downloads == 6; });
+    item.update->downloading = false;
+    notify();
+    ExtensionPreview linkedUpdate{nextVersion({}), "extension.pluginpkg", release.sha256, item.version, item.packageHash,
+        release.repository, release.repositoryId, std::make_shared<int>(2)};
+    linkedUpdate.companions = linked.companions;
+    pluginDownload.resolve(linkedUpdate);
+    until("linked update requires explicit review", [&] {
+        return confirm->isVisible() && confirm->isEnabled() && confirm->text() == "Confirm Update";
+    });
+    need(installed == 4, "single-package update cannot authorize additional packages");
     auto close = shell.close();
     until("clean shell shutdown", [&] { return close.isReady(); });
 }

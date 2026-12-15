@@ -170,6 +170,7 @@ struct PageControl : PageEndpoint, std::enable_shared_from_this<PageControl> {
     std::optional<EffectToken> effect;
     QString navigationKey;
     bool navigation = false;
+    bool embedded = false;
     bool revoked = false;
     bool retiring = false;
     bool watched = false;
@@ -212,6 +213,7 @@ private:
 /** @brief 全部 UI 账目只由应用线程修改，关闭失败不能强制删除窗口。 */
 struct ShellControl : PagesEndpoint, std::enable_shared_from_this<ShellControl> {
     Result<PageHandle> addPage(const Context& owner, PageSpec spec) override;
+    Result<PageHandle> preparePage(const Context& owner, PageSpec spec, bool embedded);
     Result<std::vector<PageSnapshot>> pageSnapshots() override;
     Result<void> attachLayout(const Context& owner, desktop::Window selected);
     void presentLayout();
@@ -234,7 +236,7 @@ struct ShellControl : PagesEndpoint, std::enable_shared_from_this<ShellControl> 
     QPointer<QTreeView> navigationView;
     QPointer<HostPageTabs> tabs;
     QPointer<QStackedWidget> stack;
-    QPointer<QWidget> safePage;
+    QPointer<HomePage> safePage;
     QPointer<QWidget> managementPage;
     std::shared_ptr<WorkbenchControl> workbench;
     QString safeKey;
@@ -359,11 +361,19 @@ struct ShellControl : PagesEndpoint, std::enable_shared_from_this<ShellControl> 
     /** @brief 鼠标导航与 PageHandle 使用同一业务门禁，禁止旧代通过界面重新进入。 */
     Result<void> navigate(std::shared_ptr<PageControl> page)
     {
-        if (!page->presentable() || (!page->navigation && !page->dialog) || !page->widget)
+        if (!page->presentable() || (!page->navigation && !page->dialog && !page->embedded) || !page->widget)
             return Result<void>::failure(makeError(ErrorCode::ContextClosing, "page retiring"));
         auto allowed = page->guard();
         if (!allowed.hasValue()) return allowed;
         NavigationAccess access(*this);
+        if (page->embedded) {
+            const auto selected = selectKey(safeKey);
+            if (!selected.hasValue()) return selected;
+            page->refreshPresentation();
+            if (safePage && page->presentable() && safePage->reveal(page->widget))
+                return Result<void>::success();
+            return Result<void>::failure(makeError(ErrorCode::ContextClosing, "start view no longer available"));
+        }
         if (page->dialog) {
             page->dialog->show();
             if (open && page->dialog) {
@@ -547,7 +557,8 @@ protected:
         for (const auto& item : state->pages) {
             const auto& page = item.second;
             if (page->widget && (page->widget == widget || page->widget->isAncestorOf(widget)))
-                return !page->presentable() || !page->guard || !page->guard().hasValue();
+                return !page->presentable() || !page->guard || !page->guard().hasValue() ||
+                       (page->embedded && !page->widget->isVisible());
         }
         return false;
     }
@@ -580,6 +591,7 @@ PageSnapshot PageControl::snapshot() const
     const bool presented = presentable();
     const bool current =
         !presented ? false
+        : embedded ? widget && widget->isVisible()
         : dialog   ? dialog->isVisible()
                    : state && state->window && state->stack && navigation && state->stack->currentWidget() == widget;
     return {owner, spec.id, navigation && presented, !widget.isNull(), current, revoked || retiring};
@@ -596,6 +608,18 @@ void PageControl::refreshPresentation()
     if (!state || !state->open || !state->window || !widget || retiring)
         return;
     ShellControl::NavigationAccess access(*state);
+    if (embedded) {
+        if (state->safePage && presentable()) {
+            detached.release(); // The home widget takes Qt parent ownership until retirement.
+            const std::weak_ptr<PageControl> weak = shared_from_this();
+            state->safePage->attach(widget, [weak] {
+                const auto page = weak.lock();
+                return page && page->presentable() && page->guard && page->guard().hasValue();
+            });
+            observation.reset();
+        }
+        return;
+    }
     state->window->refreshNavigationPresentation();
     if (state->open && state->window)
         refreshWorkbenchPresentation(state->workbench);
@@ -632,6 +656,8 @@ Task<void> PageControl::retire()
         closed.reject(makeError(ErrorCode::CleanupFailed, "Ela window disappeared before page cleanup"));
         return closed.task();
     }
+    if (embedded && state->safePage)
+        state->safePage->detach(widget);
     if (navigation && !widget) {
         closed.reject(makeError(ErrorCode::CleanupFailed, "page destroyed outside contribution cleanup"));
         return closed.task();
@@ -858,6 +884,11 @@ namespace plugin_runtime::ui {
 /** @brief owner 和 Context 门禁验证在预留 id 之前完成，工厂由 effect setup 捕获调用。 */
 Result<PageHandle> detail::ShellControl::addPage(const Context& owner, PageSpec spec)
 {
+    return preparePage(owner, std::move(spec), false);
+}
+
+Result<PageHandle> detail::ShellControl::preparePage(const Context& owner, PageSpec spec, bool embedded)
+{
     auto state = shared_from_this();
     if (!state->scheduler->isCurrentThread()) return Result<PageHandle>::failure(makeError(ErrorCode::WrongThread, "UI add requires owner thread"));
     auto identity = owner.identity();
@@ -867,7 +898,12 @@ Result<PageHandle> detail::ShellControl::addPage(const Context& owner, PageSpec 
     if (!state->open || !state->window) return Result<PageHandle>::failure(makeError(ErrorCode::ContextClosing, "UI shell closing"));
     if (spec.id.empty() || spec.title.empty() || !spec.factory)
         return Result<PageHandle>::failure(makeError(ErrorCode::InvalidArgument, "page id, title and factory required"));
+    if (embedded && std::any_of(pages.begin(), pages.end(), [](const auto& row) {
+            return row.second->embedded;
+        }))
+        return Result<PageHandle>::failure(makeError(ErrorCode::ServiceConflict, "start page already occupied"));
     auto page = std::make_shared<detail::PageControl>();
+    page->embedded = embedded;
     page->shell = state;
     page->owner = identity.value();
     page->spec = std::move(spec);
@@ -905,6 +941,15 @@ Result<PageHandle> detail::ShellControl::addPage(const Context& owner, PageSpec 
         auto allowed = page->guard();
         if (!allowed.hasValue()) return failedTask(allowed.error());
         if (!state->open) return failedTask(makeError(ErrorCode::ContextClosing, "shell closed during page creation"));
+        if (page->embedded) {
+            // Keep held candidates invisible, out of navigation, and outside the focus chain.
+            page->widget->hide();
+            page->refreshPresentation();
+            if (!state->open)
+                return failedTask(makeError(ErrorCode::ContextClosing, "shell closed during start page preparation"));
+            const auto current = page->guard();
+            return current.hasValue() ? completedTask() : failedTask(current.error());
+        }
         if (page->spec.presentation == PagePresentation::Dialog) {
             auto dialog = detail::createWorkbenchDialog(state->window);
             page->dialog = dialog;
@@ -979,7 +1024,8 @@ Result<std::vector<PageSnapshot>> detail::ShellControl::pageSnapshots()
     auto state = shared_from_this();
     if (!state->scheduler->isCurrentThread()) return Result<std::vector<PageSnapshot>>::failure(makeError(ErrorCode::WrongThread, "UI snapshot requires owner thread"));
     std::vector<PageSnapshot> result;
-    for (const auto& item : state->pages) result.push_back(item.second->snapshot());
+    for (const auto& item : state->pages)
+        if (!item.second->embedded) result.push_back(item.second->snapshot());
     return Result<std::vector<PageSnapshot>>::success(std::move(result));
 }
 /** @brief effect 的历史 ready 结果不授予当前业务能力。 */
@@ -1008,6 +1054,8 @@ Task<CleanupReport> detail::PageControl::closePage()
         }
         // 清理仍异步排队；业务入口在返回关闭任务之前就应失效。
         page->revoked = true;
+        if (page->embedded && state->safePage)
+            state->safePage->detach(page->widget);
     }
     return page->effect->close();
 }
@@ -1018,6 +1066,41 @@ Result<PageSnapshot> detail::PageControl::inspectPage()
     if (state && !state->scheduler->isCurrentThread()) return Result<PageSnapshot>::failure(makeError(ErrorCode::WrongThread, "page snapshot requires owner thread"));
     return Result<PageSnapshot>::success(snapshot());
 }
+namespace {
+class StartHandle final : public StartPageHandleV1 {
+public:
+    explicit StartHandle(PageHandle page) : page_(std::move(page)) {}
+    Task<void> ready() const override { return page_.ready(); }
+    Result<void> reveal() const override { return page_.navigate(); }
+    Task<CleanupReport> close() const override { return page_.close(); }
+    Result<StartPageSnapshot> snapshot() const override
+    {
+        const auto result = page_.snapshot();
+        if (!result.hasValue()) return Result<StartPageSnapshot>::failure(result.error());
+        const auto& view = result.value();
+        return Result<StartPageSnapshot>::success({view.owner, view.id, view.widgetAlive, view.current, view.retiring});
+    }
+private:
+    PageHandle page_;
+};
+
+class StartService final : public StartPageServiceV1 {
+public:
+    explicit StartService(std::weak_ptr<detail::ShellControl> shell) : shell_(std::move(shell)) {}
+    Result<std::shared_ptr<StartPageHandleV1>> add(const Context& owner, StartPageSpec spec) const override
+    {
+        using Response = Result<std::shared_ptr<StartPageHandleV1>>;
+        auto shell = shell_.lock();
+        if (!shell) return Response::failure(makeError(ErrorCode::ContextClosing, "start page expired"));
+        auto page = shell->preparePage(owner, {spec.id, spec.id, {}, std::move(spec.factory)}, true);
+        if (!page.hasValue()) return Response::failure(page.error());
+        return Response::success(std::make_shared<StartHandle>(std::move(page.value())));
+    }
+private:
+    std::weak_ptr<detail::ShellControl> shell_;
+};
+}
+
 /** @brief 外壳资源在构造时即登记 QObject 屏障；第三方全局资源由固定进程生命周期持有。 */
 ElaShell::ElaShell(std::shared_ptr<qt::QtScheduler> scheduler, std::string preferencesFile)
     : ElaShell(std::move(scheduler), std::move(preferencesFile), {})
@@ -1061,7 +1144,7 @@ ElaShell::ElaShell(std::shared_ptr<qt::QtScheduler> scheduler, std::string prefe
     if (!control_->navigation || !control_->navigationView) throw std::runtime_error("pinned Ela navigation unavailable");
     control_->navigation->setIsRouteHistoryEnabled(false);
     auto safe = new detail::HomePage;
-    window->addPageNode(plugin_runtime::desktopText("workbench.overview"), safe, ElaIconType::House);
+    window->addPageNode(plugin_runtime::desktopText("workbench.start"), safe, ElaIconType::House);
     control_->safePage = safe;
     control_->safeKey = safe->property("ElaPageKey").toString();
     control_->stack = qobject_cast<QStackedWidget*>(safe->parentWidget());
@@ -1103,6 +1186,7 @@ ElaShell::ElaShell(std::shared_ptr<qt::QtScheduler> scheduler, std::string prefe
     statusBar_ = detail::statusBarService(control_->statusContributions);
     output_ = detail::ContributionServices::create<OutputService>(detail::outputEndpoint(control_->output));
     pages_ = detail::ContributionServices::create<UiPagesService>(control_);
+    startPage_ = std::make_shared<StartService>(control_);
     commands_ = detail::ContributionServices::create<CommandService>(detail::commandsEndpoint(control_->services));
     notifications_ = detail::ContributionServices::create<NotificationService>(detail::notificationsEndpoint(control_->services));
     control_->management =
@@ -1252,7 +1336,7 @@ ElaShell::ElaShell(std::shared_ptr<qt::QtScheduler> scheduler, std::string prefe
         settingsFile, control_->output);
     window->addFooterNode(plugin_runtime::desktopText("settings.title"), detail::workbenchSettings(control_->workbench), control_->settingsKey, 0, ElaIconType::GearComplex);
     window->addFooterNode(detail::productText("workbench.about"), control_->aboutActionKey, 0, ElaIconType::CircleInfo);
-    for (const auto& entry : {std::make_pair(control_->safeKey, plugin_runtime::desktopText("workbench.overview")),
+    for (const auto& entry : {std::make_pair(control_->safeKey, plugin_runtime::desktopText("workbench.start")),
                              std::make_pair(control_->settingsKey, plugin_runtime::desktopText("settings.title"))})
         detail::registerWorkbenchPage(control_->workbench, entry.first, entry.second);
     detail::selectWorkbenchPage(control_->workbench, control_->safeKey);
@@ -1431,6 +1515,7 @@ Result<void> ElaShell::bindExtensions(std::shared_ptr<ExtensionControls> control
 }
 /** @brief 共享服务 facade 不暴露 Ela 对象，也不形成服务/窗口所有权环。 */
 std::shared_ptr<UiPagesService> ElaShell::pages() const { return pages_; }
+std::shared_ptr<StartPageServiceV1> ElaShell::startPage() const { return startPage_; }
 /** @brief 命令服务只借用宿主后端，不把第三方控件传给插件。 */
 std::shared_ptr<CommandService> ElaShell::commands() const { return commands_; }
 std::shared_ptr<StatusBarServiceV1> ElaShell::statusBar() const { return statusBar_; }

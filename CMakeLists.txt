@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(PluginRuntimeElaDesktop VERSION 1.0.4 LANGUAGES CXX)
+project(PluginRuntimeElaDesktop VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,7 +7,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 if(MSVC AND PLUGIN_RUNTIME_MSVC_SHOWINCLUDES_PREFIX)
     set(CMAKE_CL_SHOWINCLUDES_PREFIX "${PLUGIN_RUNTIME_MSVC_SHOWINCLUDES_PREFIX}")
 endif()
-find_package(WorkbenchHost 1.0.1 EXACT CONFIG REQUIRED)
+find_package(WorkbenchHost 1.1.0 EXACT CONFIG REQUIRED)
+if(NOT WorkbenchHost_BUNDLE_CONTRACT STREQUAL "7")
+    message(FATAL_ERROR "Start page contributions require Workbench contract 7")
+endif()
 set(PLUGIN_RUNTIME_SDK_VERSION "${PluginRuntime_VERSION}")
 
 find_package(Qt5 5.15.2 EXACT CONFIG REQUIRED COMPONENTS Widgets)
@@ -22,7 +25,7 @@ endif()
 
 add_library(plugin_runtime_desktop_impl STATIC
     pages.cpp services.cpp notifications.cpp management.cpp workbench.cpp workbench_titlebar.cpp workbench_dividers.cpp workbench_updates.cpp workbench_github_account.cpp
-    home.cpp preferences.cpp desktop_language.cpp brand.cpp output.cpp panel.cpp settings_page.cpp settings_controls.cpp about_dialog.cpp
+    home.cpp start_backdrop.cpp preferences.cpp desktop_language.cpp brand.cpp output.cpp panel.cpp settings_page.cpp settings_controls.cpp about_dialog.cpp
     extension_dialog.cpp extension_readme.cpp extension_features.cpp extension_facts.cpp
     accessible_toggle.cpp output_view.cpp workbench_status.cpp status_contributions.cpp)
 target_include_directories(plugin_runtime_desktop_impl PRIVATE "${WorkbenchHost_PRIVATE_INCLUDE_DIR}")
