@@ -1,3 +1,6 @@
+/** @file extension_dialog.cpp
+ * @brief 扩展目录、在线更新及受影响实例的安装确认。
+ */
 #include "desktop_text.hpp"
 #include "brand_p.hpp"
 #include "extension_dialog_p.hpp"

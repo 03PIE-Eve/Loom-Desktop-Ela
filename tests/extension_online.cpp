@@ -1,4 +1,6 @@
-/** Exercises desktop-owned GitHub installation and both update progress controls through a fake host. */
+/** @file extension_online.cpp
+ * @brief 模拟宿主回执，验证在线安装、换版确认和进度展示。
+ */
 #include "ela_shell_p.hpp"
 #include "platform_update_access_p.hpp"
 #include <plugin_runtime/ui/extensions.hpp>

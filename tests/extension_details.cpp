@@ -1,4 +1,6 @@
-/** Exercise the real Ela home cards, details window, package review, and desktop picker. */
+/** @file extension_details.cpp
+ * @brief 验证扩展卡片、详情、换版审阅与桌面选择。
+ */
 #include "ela_shell_p.hpp"
 #include <plugin_runtime/ui/extensions.hpp>
 #include <ElaFocusAppearance.h>
