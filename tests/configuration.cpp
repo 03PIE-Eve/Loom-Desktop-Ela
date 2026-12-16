@@ -68,9 +68,14 @@ template <class T> void wait(const Task<T>& task)
     CHECK(task.tryResult()->hasValue());
 }
 /** @brief 只在真实驱动的同步预检窗口注入 owner 编辑重入，实际执行仍由 Kernel 完成。 */
-struct ReentrantDriver final : IReconcileDriver {
-    std::shared_ptr<IReconcileDriver> delegate;
+struct ReentrantDriver final : IConfiguredReconcileDriver {
+    std::shared_ptr<IConfiguredReconcileDriver> delegate;
     std::function<void()> onPreflight;
+    /** @brief 会话与真实驱动使用同一目录，测试只在预检时引入编辑。 */
+    std::shared_ptr<const ConfigurationDefinitions> configurationDefinitions() const override
+    {
+        return delegate->configurationDefinitions();
+    }
     /** @brief 先完成一次性重入，再执行真实能力检查。 */
     Result<void> preflight(const ValidatedCandidate& target) override
     {
@@ -118,8 +123,9 @@ struct Scene {
                                                 return completedTask();
                                             })
                            .value();
-        driver->delegate =
-            std::make_shared<KernelReconcileDriver>(scheduler, kernel, std::vector<KernelPlugin>{{"demo", runtime}});
+        auto definitions = ConfigurationDefinitions::create(
+            {{{"demo", {}, [](const std::string&) { return Result<void>::success(); }}, runtime}}).value();
+        driver->delegate = KernelReconcileDriver::configured(scheduler, kernel, definitions);
         std::shared_ptr<IConfigurationWriter> writer = std::make_shared<QtConfigurationWriter>(path());
         if (watchDisk) {
             io = std::make_shared<QtConfigurationIo>(scheduler, path());
@@ -128,10 +134,7 @@ struct Scene {
             watcher = std::make_shared<QtConfigurationWatcher>(scheduler, io, initialDisk.tryResult()->value());
             writer = io;
         }
-        session = std::make_shared<ConfigurationSession>(
-            scheduler, driver,
-            std::vector<PluginDefinition>{{"demo", {}, [](const std::string&) { return Result<void>::success(); }}},
-            writer, readConfigurationFile(path()).value());
+        session = std::make_shared<ConfigurationSession>(scheduler, driver, writer, readConfigurationFile(path()).value());
         auto widget = createConfigurationPage(
             session, "formatVersion: 1\nplugins: [{id: r, plugin: demo, children: [{id: c, plugin: demo}]}]", watcher);
         page = widget.release();

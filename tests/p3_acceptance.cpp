@@ -126,12 +126,13 @@ struct Scene {
             ++blockedActivations;
             return completedTask();
         }, {ServiceRequirement::of<int>({"missing.store"})}).value();
-        auto driver = std::make_shared<KernelReconcileDriver>(scheduler, kernel,
-            std::vector<KernelPlugin>{{"note", note}, {"blocked", blocked}});
-        session = std::make_shared<ConfigurationSession>(scheduler, driver,
-            std::vector<PluginDefinition>{{"note", {}, titleSchema},
-                {"blocked", {{"missing.store", 1, 0, {}}}, [](const std::string&) { return Result<void>::success(); }}},
-            io, initial.disk);
+        auto definitions = ConfigurationDefinitions::create({
+            {{"note", {}, titleSchema}, note},
+            {{"blocked", {{"missing.store", 1, 0, {}}}, [](const std::string&) { return Result<void>::success(); }},
+             blocked}
+        }).value();
+        auto driver = KernelReconcileDriver::configured(scheduler, kernel, definitions);
+        session = std::make_shared<ConfigurationSession>(scheduler, driver, io, initial.disk);
         management = createConfigurationManagement(session, scheduler);
         shell.management()->attach(kernel).value();
         shell.management()->attachConfiguration(management, {note.id(), blocked.id()}).value();

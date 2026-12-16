@@ -117,6 +117,17 @@ struct Scene {
     QPointer<ElaWindow> window;
     bool fail = false;
     int activations = 0;
+    /** @brief 初次打开和从磁盘重开时均绑定同一工厂与配置校验。 */
+    void openSession()
+    {
+        auto definitions = ConfigurationDefinitions::create(
+            {{{"demo", {}, [](const std::string&) { return Result<void>::success(); }}, *pluginDefinition}}).value();
+        auto driver = KernelReconcileDriver::configured(scheduler, kernel, definitions);
+        const auto path = directory.filePath("plugin_runtime.yaml");
+        session = std::make_shared<ConfigurationSession>(scheduler, driver, std::make_shared<QtConfigurationWriter>(path),
+                                                         readConfigurationFile(path).value());
+        route = createConfigurationManagement(session, scheduler);
+    }
     /** @brief 贡献页用于检测停用撤销和 Home 去重。 */
     explicit Scene(bool bind = true)
     {
@@ -142,14 +153,7 @@ struct Scene {
                 .value();
         runtime = definition.id();
         pluginDefinition.emplace(definition);
-        auto driver =
-            std::make_shared<KernelReconcileDriver>(scheduler, kernel, std::vector<KernelPlugin>{{"demo", definition}});
-        auto path = directory.filePath("plugin_runtime.yaml");
-        session = std::make_shared<ConfigurationSession>(
-            scheduler, driver,
-            std::vector<PluginDefinition>{{"demo", {}, [](const std::string&) { return Result<void>::success(); }}},
-            std::make_shared<QtConfigurationWriter>(path), readConfigurationFile(path).value());
-        route = createConfigurationManagement(session, scheduler);
+        openSession();
         shell.management()->attach(kernel).value();
         if (bind)
             shell.management()->attachConfiguration(route, {runtime}).value();
@@ -726,13 +730,7 @@ void addInstance()
     CHECK(file.open(QIODevice::WriteOnly));
     CHECK(file.write("formatVersion: 1\nplugins: [{id: existing, plugin: demo}]\n") > 0);
     file.close();
-    auto driver = std::make_shared<KernelReconcileDriver>(
-        baseline.scheduler, baseline.kernel, std::vector<KernelPlugin>{{"demo", *baseline.pluginDefinition}});
-    baseline.session = std::make_shared<ConfigurationSession>(
-        baseline.scheduler, driver,
-        std::vector<PluginDefinition>{{"demo", {}, [](const std::string&) { return Result<void>::success(); }}},
-        std::make_shared<QtConfigurationWriter>(path), readConfigurationFile(path).value());
-    baseline.route = createConfigurationManagement(baseline.session, baseline.scheduler);
+    baseline.openSession();
     CHECK(!baseline.route->addInstance("new", "demo", "{}", 0).hasValue());
     CHECK(baseline.route->snapshot().value().revision == 0 && baseline.activations == 0);
     CHECK(readConfigurationFile(path).value().text.find("existing") != std::string::npos);
