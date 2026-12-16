@@ -471,8 +471,10 @@ void editorReentry()
     auto enabled = scene.child<QWidget>("PluginRuntimeConfigEnabled");
     CHECK(!enabled->isEnabled());
     CHECK(editor->toPlainText() == "edited during apply");
+    CHECK(!canDetachConfiguration(scene.page));
     scene.child<QPushButton>("PluginRuntimeConfigReset")->click();
     CHECK(enabled->isEnabled());
+    CHECK(canDetachConfiguration(scene.page));
     scene.driver->onPreflight = [&] { editor->setPlainText("edited during toggle"); };
     QTest::mouseClick(enabled, Qt::LeftButton);
     until([&] { return scene.session->snapshot().value().coordinator.desiredRevision == 2; });

@@ -19,6 +19,8 @@ std::weak_ptr<OutputEndpoint> outputEndpoint(const std::shared_ptr<OutputControl
 class WorkbenchReturnPoint;
 class DesktopArchive;
 QPlainTextEdit* createOutputEditor(QWidget* parent);
+/** @brief 停止归档订阅并保留后续本地输出的序号下限。 */
+Result<void> detachOutputArchive(const std::shared_ptr<OutputControl>& control);
 Result<void> setOutputArchive(const std::shared_ptr<OutputControl>& control, std::shared_ptr<DesktopArchive> archive);
 void setOutputSourceResolver(const std::shared_ptr<OutputControl>& control, std::function<QString(InstanceId)> resolve);
 void setOutputConfigurationResolver(const std::shared_ptr<OutputControl>& control,

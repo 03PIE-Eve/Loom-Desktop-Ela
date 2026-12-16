@@ -322,6 +322,7 @@ public:
             Frame frame(*this);
             draft_.reset();
             matches_ = false;
+            edited_ = true;
             refresh();
         });
         QObject::connect(preview_, &QPushButton::clicked, this, [this] {
@@ -359,6 +360,7 @@ public:
                 editorRevision_ = result.value().revision;
                 record(plugin_runtime::desktopText("configuration.configurationTargetApplied"), editorRevision_, "CONFIG_APPLY_ACCEPTED");
                 matches_ = editor_->toPlainText() == text;
+                edited_ = !matches_;
                 draft_.reset();
                 message_ = matches_ ? plugin_runtime::desktopText("configuration.targetAcceptedCheckTheRuntimeAndDisk")
                                     : plugin_runtime::desktopText("configuration.targetAcceptedNewerEditsAreStillIn");
@@ -444,6 +446,9 @@ public:
         });
         refresh();
     }
+
+    /** @brief 宿主保存只覆盖已接受目标，撤下窗口前须保留未应用的编辑。 */
+    bool canDetach() const { return !edited_ && !togglePending_ && frames_ == 0; }
 
     void bindFeedback(std::function<std::uint64_t(std::string, OutputLevel, OutputDiagnostic)> publish,
                       std::function<void(std::uint64_t, QWidget*)> locate)
@@ -595,6 +600,7 @@ private:
         editor_->setPlainText(QString::fromStdString(state.coordinator.desired->source().normalizedYaml()));
         editorRevision_ = state.coordinator.desiredRevision;
         matches_ = true;
+        edited_ = false;
         draft_.reset();
     }
     /** @brief 控件重用且程序同步屏蔽业务信号，期望值和实际状态分别显示。 */
@@ -858,9 +864,16 @@ private:
     QString message_, fingerprint_;
     std::uint64_t displayedRevision_ = 0, editorRevision_ = 0;
     unsigned frames_ = 0;
+    bool edited_ = false;
     bool deferred_ = false, refreshing_ = false, matches_ = false, togglePending_ = false;
 };
 } // namespace
+bool canDetachConfiguration(const QWidget* page)
+{
+    const auto panel = dynamic_cast<const ConfigurationPanel*>(page);
+    return !panel || panel->canDetach();
+}
+
 void bindConfigurationFeedback(QWidget* page, std::function<std::uint64_t(std::string, OutputLevel)> publish,
                                std::function<void(std::uint64_t, QWidget*)> locate)
 {

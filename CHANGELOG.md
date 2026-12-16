@@ -1,5 +1,11 @@
 # Ela Desktop
 
+## 2.0.0
+
+- Restore desktop views with the existing workspace. Keep document edits safe when the user closes the window.
+- Reconnect the extension manager and log viewer independently. Review affected instances before an idle update.
+- Build against Workbench SDK 2.0.0 and contract 8.
+
 ## 1.1.0
 
 - Show companion versions and repositories before installation. Required packages are fixed and optional packages can be deselected.

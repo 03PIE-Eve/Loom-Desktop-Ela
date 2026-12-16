@@ -7,12 +7,31 @@
 #include "ela_shell_p.hpp"
 #include "extension_repository.hpp"
 #include "workspace_extension_contract.hpp"
+#include <QPointer>
 #include <QWidget>
 #include <optional>
 #include <stdexcept>
 
 namespace plugin_runtime::workbench {
 namespace {
+/** @brief 每次操作单独选择当前管理器，在途异步调用由 Core 的调用租约保护。 */
+struct ExtensionSessionAccess {
+    std::function<Result<ServiceRef<WorkspaceExtensionSession>>()> find;
+    /** @brief 只在当前调用期间借用会话对象。 */
+    template<class F> Result<void> withService(F&& callback) const
+    {
+        const auto ref = find();
+        return ref.hasValue() ? ref.value().withService(std::forward<F>(callback)) : Result<void>::failure(ref.error());
+    }
+    /** @brief 保留异步调用至真实完成，提供者离线时返回失败回执。 */
+    template<class F> Task<void> invoke(F&& callback) const
+    {
+        const auto ref = find();
+        return ref.hasValue() ? ref.value().invoke(std::forward<F>(callback)) : failedTask(ref.error());
+    }
+};
+
+/** @brief 每次激活单独建立窗口及页面，宿主继续持有工作区。 */
 class ElaDesktop final : public DesktopView, public desktop::LayoutServiceV1, public std::enable_shared_from_this<ElaDesktop> {
 public:
     ElaDesktop(const std::shared_ptr<qt::QtScheduler>& scheduler, const DesktopBootstrap& host, Context owner)
@@ -38,6 +57,21 @@ public:
     Result<void> showOutputEvent(std::uint64_t sequence, QWidget* origin) override
     { return shell.showOutputEvent(sequence, origin); }
 
+    /** @brief 避免将宿主已接受的配置误当作编辑器中的未应用草稿。 */
+    Result<void> checkDetach() const override
+    {
+        if (!ui::canDetachConfiguration(configurationWidget_))
+            return Result<void>::failure(makeError(ErrorCode::ConfigConflict,
+                plugin_runtime::desktopText("configuration.detachBlocked").toStdString()));
+        return Result<void>::success();
+    }
+
+    /** @brief 写入器停止时撤销归档观察，输出服务继续接受内存记录。 */
+    Result<void> setArchive(const ui::detail::DesktopArchiveHandle& archive) override
+    {
+        return archive ? ui::detail::attachDesktopArchive(shell, archive) : shell.detachArchive();
+    }
+
     Result<void> bindWorkspace(const std::shared_ptr<Kernel>& kernel,
         const std::shared_ptr<loader::ConfigurationSession>& session, std::string initial,
         std::vector<RuntimeId> protectedRuntimes) override
@@ -62,6 +96,7 @@ public:
         }
         auto page = shell.pages()->add(owner_, {"configuration", plugin_runtime::desktopText("desktop.workspaceConfiguration").toStdString(), {}, [this] {
             auto widget = ui::createConfigurationPage(session_, initial_);
+            configurationWidget_ = widget.get();
             ui::bindConfigurationFeedback(widget.get(),
                 [this](std::string message, ui::OutputLevel level, ui::OutputDiagnostic diagnostic) {
                     auto event = shell.writeOutput(std::move(message), level, std::move(diagnostic));
@@ -90,6 +125,7 @@ private:
     std::shared_ptr<loader::ConfigurationSession> session_;
     std::string initial_;
     std::shared_ptr<ui::IConfigurationManagement> management_;
+    QPointer<QWidget> configurationWidget_;
     std::optional<ui::PageHandle> configuration_;
 };
 }
@@ -103,36 +139,20 @@ Task<void> activateDesktop(Context context)
     if (!read.hasValue()) return failedTask(read.error());
     auto bootstrap = context.consume<DesktopBootstrap>({desktopBootstrapKey});
     if (!bootstrap.hasValue()) return failedTask(bootstrap.error());
-    auto archiveRef = context.consume<ui::detail::DesktopArchiveHandle>({desktopLogServiceKey});
-    ui::detail::DesktopArchiveHandle archive;
-    if (archiveRef.hasValue()) {
-        auto journal = archiveRef.value().withService([&](const auto& run) { archive = run; });
-        if (!journal.hasValue()) return failedTask(journal.error());
-    } else if (archiveRef.error().code != ErrorCode::DependencyMissing) {
-        return failedTask(archiveRef.error());
-    }
-    auto extensionsRef = context.consume<ExtensionControlsHandle>({extensionsService});
-    if (!extensionsRef.hasValue()) return failedTask(extensionsRef.error());
     ExtensionControlsHandle extensions;
-    auto controls = extensionsRef.value().withService([&](const auto& handle) { extensions = handle; });
-    if (!controls.hasValue()) return failedTask(controls.error());
+    ExtensionSessionAccess ref;
+    ui::detail::DesktopArchiveHandle archive;
+    auto access = bootstrap.value().withService([&](const DesktopBootstrap& host) {
+        extensions = host.extensions;
+        ref.find = host.extensionSession;
+        archive = host.archive.lock();
+    });
+    if (!access.hasValue()) return failedTask(access.error());
     std::function<Task<qint64>(QString)> repositoryStars;
     ui::detail::PlatformUpdateAccess platformUpdate;
     ui::detail::GitHubAccountAccess gitHubAccount;
-    auto session = context.consume<WorkspaceExtensionSession>({workspaceSessionKey});
-    if (session.hasValue()) {
-        auto ref = std::move(session).value();
-        bool supported = false;
-        bool platformSupported = false;
-        bool accountSupported = false;
-        bool accountSelectionSupported = false;
-        (void)ref.withService([&](auto& service) {
-            supported = dynamic_cast<ExtensionRepositoryService*>(&service) != nullptr;
-            platformSupported = dynamic_cast<PlatformUpdateService*>(&service) != nullptr;
-            accountSupported = dynamic_cast<GitHubAccountService*>(&service) != nullptr;
-            accountSelectionSupported = dynamic_cast<GitHubAccountServiceV2*>(&service) != nullptr;
-        });
-        if (accountSupported) {
+    if (ref.find) {
+        {
             const auto visit = [ref](const auto& operation) {
                 return ref.withService([&](auto& service) {
                     if (auto* provider = dynamic_cast<GitHubAccountService*>(&service)) operation(*provider);
@@ -150,17 +170,12 @@ Task<void> activateDesktop(Context context)
                 (void)visit([&](GitHubAccountService& service) { status = service.gitHubAccountStatus(); });
                 return status;
             };
-            gitHubAccount.begin = [visit, perform] { return perform(visit, &GitHubAccountService::beginGitHubLogin); };
             gitHubAccount.disconnect = [visit, perform] { return perform(visit, &GitHubAccountService::disconnectGitHub); };
             gitHubAccount.cancel = [visit] {
                 (void)visit([](GitHubAccountService& service) { service.cancelGitHubLogin(); });
             };
-            gitHubAccount.observe = [visit](std::function<void()> changed) {
-                std::shared_ptr<void> subscription;
-                (void)visit([&](GitHubAccountService& service) { subscription = service.observeGitHubAccount(std::move(changed)); });
-                return subscription;
-            };
-            if (accountSelectionSupported) {
+            if (extensions) gitHubAccount.observe = extensions->observe;
+            {
                 const auto visitSelection = [visit](const auto& operation) {
                     return visit([&](GitHubAccountService& service) {
                         if (auto* provider = dynamic_cast<GitHubAccountServiceV2*>(&service)) operation(*provider);
@@ -179,7 +194,7 @@ Task<void> activateDesktop(Context context)
                 };
             }
         }
-        if (platformSupported) {
+        {
             platformUpdate.status = [ref] {
                 PlatformUpdateStatus status;
                 (void)ref.withService([&](auto& service) {
@@ -194,7 +209,7 @@ Task<void> activateDesktop(Context context)
                 });
             };
         }
-        if (supported) repositoryStars = [ref, scheduler](QString id) {
+        repositoryStars = [ref, scheduler](QString id) {
             Promise<qint64> count;
             const auto lookup = ref.invoke([id = std::move(id), count, scheduler](auto& service) {
                 auto* repository = dynamic_cast<ExtensionRepositoryService*>(&service);
@@ -246,8 +261,8 @@ Task<void> activateDesktop(Context context)
             publish(outputService, desktop->shell.output()) &&
             publish(notificationsService, desktop->shell.notifications()) &&
             publish(plugin_runtime::desktop::layoutService, std::static_pointer_cast<plugin_runtime::desktop::LayoutServiceV1>(desktop))) {
-            auto bound = desktop->shell.bindExtensions(extensions, std::move(repositoryStars), std::move(platformUpdate),
-                                                       std::move(gitHubAccount));
+            auto bound = extensions ? desktop->shell.bindExtensions(extensions, std::move(repositoryStars),
+                std::move(platformUpdate), std::move(gitHubAccount)) : Result<void>::success();
             if (!bound.hasValue())
                 result = failedTask(bound.error());
             else

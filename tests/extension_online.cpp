@@ -20,6 +20,7 @@
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QScrollArea>
 #include <QSettings>
@@ -621,6 +622,53 @@ void runOnlineFlows()
         return confirm->isVisible() && confirm->isEnabled() && confirm->text() == "Confirm Update";
     });
     need(installed == 4, "single-package update cannot authorize additional packages");
+    child<QPushButton>(details, "PluginRuntimeExtensionCancel")->click();
+    pluginDownload = Promise<ExtensionPreview>();
+    release.version = "2.4.0";
+    release.sha256 = "live-sha";
+    item.update = ExtensionUpdate{release.version};
+    notify();
+    until("a new live update can be reviewed", [&] { return detailButton->isEnabled() && !confirm->isVisible(); });
+    detailButton->click();
+    until("live update downloads", [&] { return downloads == 7; });
+    item.update->downloading = false;
+    notify();
+    auto live = linkedUpdate;
+    live.item = nextVersion({});
+    live.sha256 = release.sha256;
+    live.download = std::make_shared<int>(3);
+    live.companions.clear();
+    live.impactFingerprint = "live-scope";
+    live.waitingForIdle = true;
+    live.affectedInstances = QStringList{"plugin · #17", "consumer · #22"};
+    pluginInstall = Promise<void>();
+    controls->installReviewed = [&](const ExtensionPreview& selected) {
+        need(selected.impactFingerprint == live.impactFingerprint &&
+             selected.affectedInstances == live.affectedInstances && selected.waitingForIdle && selected.download,
+             "live update keeps the host's reviewed scope and download lease");
+        ++installed;
+        return pluginInstall.task();
+    };
+    pluginDownload.resolve(live);
+    const auto impact = child<QPlainTextEdit>(details, "PluginRuntimeExtensionUpdateImpact");
+    const auto status = child<QLabel>(details, "PluginRuntimeExtensionStatus");
+    until("live update opens the scope for confirmation", [&] {
+        return confirm->isVisible() && confirm->isEnabled() && impact->isVisible();
+    });
+    const auto scope = impact->toPlainText();
+    need(installed == 4 && scope.contains(item.id) && scope.contains("busy") && scope.contains("once idle") &&
+         scope.contains("Affected instances (2)\nplugin · #17\nconsumer · #22") &&
+         status->text().contains("Host diagnostics") && status->text().contains("Cancel pending update"),
+         "an online update shows affected instances and cancellation instructions before mutation");
+    confirm->click();
+    need(installed == 5 && !confirm->isEnabled() && status->text().contains("Host diagnostics"),
+         "a pending replacement retains the cancellation instructions");
+    item = live.item;
+    notify();
+    pluginInstall.resolve();
+    until("completed replacement clears its scope", [&] {
+        return !confirm->isVisible() && !impact->isVisible() && !status->text().contains("Host diagnostics");
+    });
     auto close = shell.close();
     until("clean shell shutdown", [&] { return close.isReady(); });
 }
