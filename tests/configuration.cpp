@@ -384,7 +384,13 @@ void layout()
     QCoreApplication::processEvents();
     const auto surfacePoint = scene.page->mapTo(&owner, QPoint(8, 8)) * owner.devicePixelRatioF();
     CHECK(owner.grab().toImage().pixelColor(surfacePoint) == backdrop);
+    // 销毁带焦点的子页面，让 Qt 真实投递焦点退出事件。
+    QPointer<QPlainTextEdit> focused = scene.child<QPlainTextEdit>("PluginRuntimeConfigEditor");
+    owner.activateWindow();
+    focused->setFocus();
+    until([&] { return focused && focused->hasFocus(); });
     scene.close();
+    CHECK(!focused);
 }
 /** @brief 保存冲突保留窗口后，宿主能恢复关闭按钮并再次收到关闭请求。 */
 void closeRetry()

@@ -27,7 +27,7 @@
 #include <ElaIcon.h>
 #include <ElaListView.h>
 #include <ElaNavigationBar.h>
-#include <ElaPlainTextEdit.h>
+#include <QPlainTextEdit>
 #include <ElaTabBar.h>
 #include <ElaText.h>
 #include <ElaTheme.h>

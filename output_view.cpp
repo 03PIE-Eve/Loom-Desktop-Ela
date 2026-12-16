@@ -5,10 +5,10 @@
 #include "output_state_p.hpp"
 #include "panel_p.hpp"
 #include "theme_palette_p.hpp"
+#include "workbench_editor_p.hpp"
 #include <ElaLineEdit.h>
 #include <ElaMenu.h>
 #include <ElaText.h>
-#include <ElaPlainTextEdit.h>
 #include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -44,14 +44,14 @@ namespace
 {
 constexpr int maxVisibleOutputBlocks = 5000;
 
-// 编辑器本身作为页签页面，以保留面板导航和分隔条的位置。
-class OutputEditor final : public ElaPlainTextEdit
+/** @brief 编辑器本身作为页签页面，以保留面板导航和分隔条的位置。 */
+class OutputEditor final : public WorkbenchEditor
 {
   public:
-    explicit OutputEditor(QWidget* parent) : ElaPlainTextEdit(parent)
+    /** @brief 限制可见日志行数，原始日志由提供者保管。 */
+    explicit OutputEditor(QWidget* parent) : WorkbenchEditor(parent)
     {
         setMaximumBlockCount(maxVisibleOutputBlocks);
-        bindWorkbenchContentPalette(this);
     }
     QWidget* toolbar = nullptr;
     ElaToolButton* filters = nullptr;
@@ -72,12 +72,12 @@ class OutputEditor final : public ElaPlainTextEdit
   protected:
     void showEvent(QShowEvent* event) override
     {
-        ElaPlainTextEdit::showEvent(event);
+        WorkbenchEditor::showEvent(event);
         fitTools();
     }
     void resizeEvent(QResizeEvent* event) override
     {
-        ElaPlainTextEdit::resizeEvent(event);
+        WorkbenchEditor::resizeEvent(event);
         fitTools();
     }
 };
