@@ -48,8 +48,8 @@ using namespace plugin_runtime::ui;
 #ifdef Q_OS_WIN
 #include "windows_ime.hpp"
 #endif
-/** @brief 完成来自可观察的真实状态，超时只报告失败。 */
-void until(const std::function<bool()>& condition)
+/** @brief 等待真实状态，超时报告未完成的阶段。 */
+void until(const std::function<bool()>& condition, const char* expected = "condition")
 {
     if (condition())
         return;
@@ -64,7 +64,8 @@ void until(const std::function<bool()>& condition)
     poll.start(0);
     deadline.start(5000);
     loop.exec();
-    CHECK(condition());
+    if (!condition())
+        throw std::runtime_error(std::string("timed out waiting for ") + expected);
 }
 /** @brief 任务和 owner 回执均成功才继续。 */
 template <class T> void wait(const Task<T>& task)
@@ -117,6 +118,17 @@ struct Scene {
     QPointer<ElaWindow> window;
     bool fail = false;
     int activations = 0;
+    /** @brief 初次打开和从磁盘重开时均绑定同一工厂与配置校验。 */
+    void openSession()
+    {
+        auto definitions = ConfigurationDefinitions::create(
+            {{{"demo", {}, [](const std::string&) { return Result<void>::success(); }}, *pluginDefinition}}).value();
+        auto driver = KernelReconcileDriver::configured(scheduler, kernel, definitions);
+        const auto path = directory.filePath("plugin_runtime.yaml");
+        session = std::make_shared<ConfigurationSession>(scheduler, driver, std::make_shared<QtConfigurationWriter>(path),
+                                                         readConfigurationFile(path).value());
+        route = createConfigurationManagement(session, scheduler);
+    }
     /** @brief 贡献页用于检测停用撤销和 Home 去重。 */
     explicit Scene(bool bind = true)
     {
@@ -142,14 +154,7 @@ struct Scene {
                 .value();
         runtime = definition.id();
         pluginDefinition.emplace(definition);
-        auto driver =
-            std::make_shared<KernelReconcileDriver>(scheduler, kernel, std::vector<KernelPlugin>{{"demo", definition}});
-        auto path = directory.filePath("plugin_runtime.yaml");
-        session = std::make_shared<ConfigurationSession>(
-            scheduler, driver,
-            std::vector<PluginDefinition>{{"demo", {}, [](const std::string&) { return Result<void>::success(); }}},
-            std::make_shared<QtConfigurationWriter>(path), readConfigurationFile(path).value());
-        route = createConfigurationManagement(session, scheduler);
+        openSession();
         shell.management()->attach(kernel).value();
         if (bind)
             shell.management()->attachConfiguration(route, {runtime}).value();
@@ -346,21 +351,25 @@ void home()
     QPointer<QWidget> card = scene.card();
     const auto original = scene.route->snapshot().value().entries.front().instance;
     CHECK(original.valid());
-    until([&] { return power->isEnabled() && power->getIsToggled(); });
+    // 开关先切换外观再投递操作。仅在卡片拿到本次修订后才允许下一次点击。
+    const auto synced = [power](qulonglong revision, bool enabled) {
+        return power->property("PluginRuntimeConfigurationRevision").toULongLong() == revision &&
+               power->isEnabled() && power->getIsToggled() == enabled;
+    };
+    until([&] { return synced(1, true); }, "initial enabled card");
     QTest::mouseClick(power, Qt::LeftButton);
     until([&] {
         auto state = scene.session->snapshot().value();
-        return state.coordinator.desiredRevision == 2 && state.coordinator.running.empty();
-    });
-    until([&] { return power->isEnabled() && !power->getIsToggled(); });
+        return state.coordinator.desiredRevision == 2 && state.coordinator.running.empty() && synced(2, false);
+    }, "disabled card and empty running set at revision 2");
     CHECK(scene.card() == card && scene.shell.pages()->snapshot().value().empty());
     CHECK(scene.shell.diagnostics()->snapshot().value().instances.empty());
     QTest::mouseClick(power, Qt::LeftButton);
     until([&] {
         auto state = scene.route->snapshot().value();
-        return state.revision == 3 && !state.entries.empty() && state.entries.front().state == InstanceState::Active;
-    });
-    until([&] { return power->isEnabled() && power->getIsToggled(); });
+        return state.revision == 3 && !state.entries.empty() && state.entries.front().state == InstanceState::Active &&
+               synced(3, true);
+    }, "enabled card and active instance at revision 3");
     CHECK(scene.card() == card);
     CHECK(scene.route->snapshot().value().entries.front().instance != original);
     CHECK(scene.find<QWidget>("PluginRuntimeWelcomePage")->findChildren<QWidget*>("PluginRuntimePluginCard").size() == 1);
@@ -726,13 +735,7 @@ void addInstance()
     CHECK(file.open(QIODevice::WriteOnly));
     CHECK(file.write("formatVersion: 1\nplugins: [{id: existing, plugin: demo}]\n") > 0);
     file.close();
-    auto driver = std::make_shared<KernelReconcileDriver>(
-        baseline.scheduler, baseline.kernel, std::vector<KernelPlugin>{{"demo", *baseline.pluginDefinition}});
-    baseline.session = std::make_shared<ConfigurationSession>(
-        baseline.scheduler, driver,
-        std::vector<PluginDefinition>{{"demo", {}, [](const std::string&) { return Result<void>::success(); }}},
-        std::make_shared<QtConfigurationWriter>(path), readConfigurationFile(path).value());
-    baseline.route = createConfigurationManagement(baseline.session, baseline.scheduler);
+    baseline.openSession();
     CHECK(!baseline.route->addInstance("new", "demo", "{}", 0).hasValue());
     CHECK(baseline.route->snapshot().value().revision == 0 && baseline.activations == 0);
     CHECK(readConfigurationFile(path).value().text.find("existing") != std::string::npos);
