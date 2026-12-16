@@ -11,13 +11,13 @@
 #include "extension_readme_p.hpp"
 #include "fixed_tabs_p.hpp"
 #include "workbench_dialog_p.hpp"
+#include "workbench_editor_p.hpp"
 #include <ElaDialog.h>
 #include <ElaComboBox.h>
 #include <ElaFlowLayout.h>
 #include <ElaIcon.h>
 #include <ElaMenu.h>
 #include <ElaLineEdit.h>
-#include <ElaPlainTextEdit.h>
 #include <ElaProgressBar.h>
 #include <ElaScrollArea.h>
 #include <ElaToolButton.h>
@@ -400,7 +400,7 @@ ExtensionDialog::ExtensionDialog(std::shared_ptr<qt::QtScheduler> scheduler, std
     intro->setSpacing(8);
     review_ = label(introduction, 14, "PluginRuntimeExtensionPackageReview");
     intro->addWidget(review_);
-    impact_ = new ElaPlainTextEdit(introduction);
+    impact_ = new WorkbenchEditor(introduction);
     impact_->setObjectName("PluginRuntimeExtensionUpdateImpact");
     impact_->setReadOnly(true);
     impact_->hide();

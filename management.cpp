@@ -11,10 +11,10 @@
 #include "status_p.hpp"
 #include "theme_palette_p.hpp"
 #include "workbench_dialog_p.hpp"
+#include "workbench_editor_p.hpp"
 #include <ElaComboBox.h>
 #include <ElaDialog.h>
 #include <ElaLineEdit.h>
-#include <ElaPlainTextEdit.h>
 #include <ElaPushButton.h>
 #include <ElaTableView.h>
 #include <ElaText.h>
@@ -221,7 +221,7 @@ struct ManagementControl : DiagnosticsEndpoint, std::enable_shared_from_this<Man
     std::string configurationSelected;
     QString focusedCard;
     InstanceId focusedInstance;
-    QPointer<ElaPlainTextEdit> configurationEditor;
+    QPointer<QPlainTextEdit> configurationEditor;
     QPointer<QPushButton> configurationApply, configurationSave, configurationReload;
     std::string editorPath;
     std::uint64_t editorRevision = 0;
@@ -230,7 +230,7 @@ struct ManagementControl : DiagnosticsEndpoint, std::enable_shared_from_this<Man
     QPointer<ElaDialog> addDialog;
     QPointer<ElaLineEdit> addId;
     QPointer<ElaComboBox> addType;
-    QPointer<ElaPlainTextEdit> addConfiguration;
+    QPointer<QPlainTextEdit> addConfiguration;
     QPointer<QPushButton> addSubmit;
     QPointer<ElaText> addStatus;
     QPointer<ElaText> addIdError, addPayloadError;
@@ -289,10 +289,9 @@ struct ManagementControl : DiagnosticsEndpoint, std::enable_shared_from_this<Man
         }
         actions->addStretch();
         layout->addLayout(actions);
-        auto editor = new ElaPlainTextEdit(panel);
+        auto editor = new WorkbenchEditor(panel);
         configurationEditor = editor;
         editor->setObjectName("PluginRuntimePluginConfigurationEditor");
-        bindWorkbenchContentPalette(editor);
         editor->setPlaceholderText(plugin_runtime::desktopText("management.editThePluginSYAMLOrJSON"));
         editor->setMinimumHeight(120);
         editor->setLineWrapMode(QPlainTextEdit::NoWrap);
@@ -1548,10 +1547,16 @@ std::shared_ptr<ManagementControl> createManagement(QWidget* parent, std::shared
     state->tabs = tabs;
     tabs->setObjectName("PluginRuntimeManagementTabs");
     layout->addWidget(tabs, 3);
-    auto details = new ElaPlainTextEdit(tabs); details->setObjectName("PluginRuntimeManagementDetails"); details->setReadOnly(true); tabs->addTab(details, plugin_runtime::desktopText("management.instanceDetails")); state->details = details;
-    auto services = new ElaPlainTextEdit(tabs); services->setObjectName("PluginRuntimeManagementServices"); services->setReadOnly(true); tabs->addTab(services, plugin_runtime::desktopText("management.servicesAndUI")); state->services = services;
-    auto operations = new ElaPlainTextEdit(tabs); operations->setObjectName("PluginRuntimeManagementOperations"); operations->setReadOnly(true); tabs->addTab(operations, plugin_runtime::desktopText("management.operationHistory")); state->operationsView = operations;
-    for (auto editor : {details, services, operations}) bindWorkbenchContentPalette(editor);
+    const auto addDiagnostics = [tabs](const char* name, const char* title) {
+        auto editor = new WorkbenchEditor(tabs);
+        editor->setObjectName(QString::fromLatin1(name));
+        editor->setReadOnly(true);
+        tabs->addTab(editor, plugin_runtime::desktopText(title));
+        return editor;
+    };
+    state->details = addDiagnostics("PluginRuntimeManagementDetails", "management.instanceDetails");
+    state->services = addDiagnostics("PluginRuntimeManagementServices", "management.servicesAndUI");
+    state->operationsView = addDiagnostics("PluginRuntimeManagementOperations", "management.operationHistory");
     auto status = new ElaText(root); status->setTextPixelSize(14); status->setObjectName("PluginRuntimeManagementStatus"); status->setTextFormat(Qt::PlainText); status->setWordWrap(true); layout->addWidget(status); state->status = status;
     auto timer = new QTimer(root); timer->setInterval(250); state->timer = timer;
     std::weak_ptr<ManagementControl> weak = state;
@@ -1761,9 +1766,8 @@ Result<void> showAddPluginDialog(const std::shared_ptr<ManagementControl>& contr
         };
         control->addIdError = fieldError("PluginRuntimeAddPluginIdError");
         layout->addWidget(new ElaText(plugin_runtime::desktopText("management.pluginConfigurationYAMLJSON"), 14, dialog));
-        control->addConfiguration = new ElaPlainTextEdit(dialog);
+        control->addConfiguration = new WorkbenchEditor(dialog);
         control->addConfiguration->setObjectName("PluginRuntimeAddPluginConfiguration");
-        bindWorkbenchContentPalette(control->addConfiguration);
         control->addConfiguration->setAccessibleName(plugin_runtime::desktopText("management.pluginConfigurationInYAMLOrJSON"));
         control->addConfiguration->setPlainText("{}");
         layout->addWidget(control->addConfiguration, 1);

@@ -5,9 +5,9 @@
 #include "appearance_p.hpp"
 #include "status_p.hpp"
 #include "theme_palette_p.hpp"
+#include "workbench_editor_p.hpp"
 #include <ElaComboBox.h>
 #include <ElaFlowLayout.h>
-#include <ElaPlainTextEdit.h>
 #include <ElaPushButton.h>
 #include <ElaTableView.h>
 #include <ElaText.h>
@@ -241,9 +241,8 @@ public:
         filePath_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         detail::secondaryText(filePath_);
         sourceLayout->addWidget(filePath_);
-        editor_ = new ElaPlainTextEdit(source);
+        editor_ = new detail::WorkbenchEditor(source);
         editor_->setObjectName("PluginRuntimeConfigEditor");
-        detail::bindWorkbenchContentPalette(editor_);
         auto textFont = QApplication::font();
         textFont.setPixelSize(14);
         editor_->setFont(textFont);
@@ -299,9 +298,8 @@ public:
         resultTitle_ = resultTitle;
         resultTitle->setIsBold(true);
         layout->addWidget(resultTitle);
-        details_ = new ElaPlainTextEdit(this);
+        details_ = new detail::WorkbenchEditor(this);
         details_->setObjectName("PluginRuntimeConfigDetails");
-        detail::bindWorkbenchContentPalette(details_);
         details_->setFont(textFont);
         details_->setReadOnly(true);
         details_->setPlaceholderText(
@@ -844,7 +842,7 @@ private:
     std::uint64_t eventId_ = 0;
     std::function<std::uint64_t(std::string, OutputLevel, OutputDiagnostic)> publish_;
     std::function<void(std::uint64_t, QWidget*)> locate_;
-    ElaPlainTextEdit *editor_, *details_ = nullptr;
+    QPlainTextEdit *editor_, *details_ = nullptr;
     ElaTableView* table_;
     QStandardItemModel* model_;
     ElaToggleSwitch* enabled_;

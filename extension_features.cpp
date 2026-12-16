@@ -1,9 +1,12 @@
+/** @file extension_features.cpp
+ * @brief 展示扩展的功能声明和默认配置。
+ */
 #include "desktop_text.hpp"
 #include "brand_p.hpp"
 #include "extension_features_p.hpp"
 #include "appearance_p.hpp"
 #include "theme_palette_p.hpp"
-#include <ElaPlainTextEdit.h>
+#include "workbench_editor_p.hpp"
 #include <QFontDatabase>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -83,7 +86,7 @@ ExtensionFeaturesView::ExtensionFeaturesView(QWidget* parent) : ElaScrollArea(pa
 
     auto config = group(body, plugin_runtime::desktopText("extensions.defaultInstanceConfiguration"));
     configuration_ = config->parentWidget();
-    defaults_ = new ElaPlainTextEdit(configuration_);
+    defaults_ = new WorkbenchEditor(configuration_);
     defaults_->setObjectName("PluginRuntimeExtensionDefaultConfig");
     defaults_->setAccessibleName(plugin_runtime::desktopText("extensions.defaultInstanceConfiguration"));
     defaults_->setReadOnly(true);
@@ -107,7 +110,6 @@ ExtensionFeaturesView::ExtensionFeaturesView(QWidget* parent) : ElaScrollArea(pa
     setWidget(content);
     content->setAutoFillBackground(false);
     bindWorkbenchContentPalette(this);
-    bindWorkbenchContentPalette(defaults_);
 }
 
 bool ExtensionFeaturesView::setContent(const ExtensionItem* item, const ExtensionWorkspace& workspace)
