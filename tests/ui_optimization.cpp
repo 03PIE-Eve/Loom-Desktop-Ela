@@ -53,6 +53,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
@@ -105,10 +106,24 @@ void write(const QString& path, const QByteArray& bytes)
     CHECK(file.write(bytes) == bytes.size());
 }
 
+/** @brief 模拟外部编辑器原子存盘。Windows 读取者可能短暂占用旧文件，只重试提交时的重命名失败。 */
 void replaceSettings(const QString& path, const QByteArray& bytes)
 {
-    QSaveFile file(path);
-    CHECK(file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit());
+    for (int attempt = 0; ; ++attempt) {
+        QSaveFile file(path);
+        file.setDirectWriteFallback(false);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size())
+            throw std::runtime_error("Cannot write temporary settings: " + file.errorString().toStdString());
+        if (file.commit())
+            return;
+#ifdef Q_OS_WIN
+        if (file.error() == QFileDevice::RenameError && attempt < 2) {
+            QThread::msleep(25);
+            continue;
+        }
+#endif
+        throw std::runtime_error("Cannot replace settings: " + file.errorString().toStdString());
+    }
 }
 /** @brief 获取实际 JSON，不把文件存在当作偏好内容正确。 */
 QJsonObject read(const QString& path)
@@ -165,6 +180,7 @@ struct Scene {
     }
 };
 
+/** @brief 清除壁纸后核对选择器、菜单和窗口的实际显示状态。 */
 void checkNoWallpaper(const Scene& scene)
 {
     const auto picker = scene.find<QToolButton>("PluginRuntimeBackgroundPicker");
@@ -180,6 +196,7 @@ void checkNoWallpaper(const Scene& scene)
     CHECK(scene.window->getWindowPixmap(ElaThemeType::Dark).isNull());
 }
 
+/** @brief 验证外部编辑刷新、错误文件保护以及恢复写入后第三方字段的保留。 */
 void userSettingsFile()
 {
     QTemporaryDir directory;
