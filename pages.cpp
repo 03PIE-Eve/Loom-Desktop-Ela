@@ -287,6 +287,10 @@ struct ShellControl : PagesEndpoint, std::enable_shared_from_this<ShellControl> 
         const auto items = extensions->list();
         if (!open || !extensionDialog) return;
         if (!items.hasValue()) {
+            if (items.error().code == ErrorCode::DependencyMissing) {
+                setWorkbenchHomeExtensions(workbench, {}, false, {}, {}, {});
+                if (open && extensionDialog) extensionDialog->managerOffline();
+            }
             (void)appendOutput(output, {}, "platform", items.error().message, OutputLevel::Error);
             return;
         }
@@ -1555,6 +1559,21 @@ Result<void> detail::attachDesktopArchive(ElaShell& shell, const std::shared_ptr
     detail::setNotificationArchive(state->services, archive);
     return Result<void>::success();
 }
+Result<void> ElaShell::detachArchive() const
+{
+    const auto state = control_;
+    if (!state->scheduler->isCurrentThread())
+        return Result<void>::failure(makeError(ErrorCode::WrongThread, "archive requires shell owner"));
+    if (!state->open)
+        return Result<void>::failure(makeError(ErrorCode::ContextClosing, "shell closing"));
+    if (!state->archive) return Result<void>::success();
+    const auto detached = detail::detachOutputArchive(state->output);
+    if (!detached.hasValue()) return detached;
+    detail::setNotificationArchive(state->services, {});
+    state->archive.reset();
+    return Result<void>::success();
+}
+
 Result<void> ElaShell::showOutputEvent(std::uint64_t sequence,QWidget* origin) const
 {
     if (!control_->scheduler->isCurrentThread()) return Result<void>::failure(makeError(ErrorCode::WrongThread,"output navigation requires shell owner"));
@@ -1579,8 +1598,12 @@ Result<void> ElaShell::show() const
 {
     if (!control_->scheduler->isCurrentThread()) return Result<void>::failure(makeError(ErrorCode::WrongThread, "shell show requires owner thread"));
     if (!control_->open || !control_->window) return Result<void>::failure(makeError(ErrorCode::ContextClosing, "shell closing"));
-    if (hasExternalLayout()) control_->layoutWindow->show();
-    else control_->window->show();
+    auto* target = hasExternalLayout() ? static_cast<QWidget*>(control_->layoutWindow.data()) :
+                                         static_cast<QWidget*>(control_->window.data());
+    if (target->isMinimized()) target->showNormal();
+    else target->show();
+    target->raise();
+    target->activateWindow();
     return Result<void>::success();
 }
 

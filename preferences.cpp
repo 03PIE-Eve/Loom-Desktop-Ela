@@ -27,6 +27,7 @@
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #include <QAbstractNativeEventFilter>
+#include <QThread>
 #endif
 #include <QSaveFile>
 #include <QSplitter>
@@ -37,6 +38,26 @@
 #include <utility>
 
 namespace plugin_runtime::ui::detail {
+/** @brief 不嵌套处理界面事件。一次提交失败后创建新的暂存文件，旧的检查结果不能跨越等待。 */
+bool commitSettingsFile(const QString& path, const QByteArray& bytes, const std::function<bool()>& unchanged)
+{
+    for (int attempt = 0;; ++attempt) {
+        QSaveFile file(path);
+        file.setDirectWriteFallback(false);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !unchanged())
+            return false;
+        if (file.commit())
+            return true;
+#ifdef Q_OS_WIN
+        if (file.error() == QFileDevice::RenameError && attempt < 2) {
+            QThread::msleep(25);
+            continue;
+        }
+#endif
+        return false;
+    }
+}
+
 namespace {
 constexpr int minimumMainPaneHeight = 240;
 constexpr int maximumSettingsBytes = 16384;
@@ -100,19 +121,17 @@ SettingsDocument readSettings(const QString& path)
     return result;
 }
 
+/** @brief 在同一写锁内核对原文件的存在性和完整字节，外部编辑优先于本次未提交的偏好。 */
 bool writeSettings(const QString& path, const QJsonObject& value, const SettingsDocument& expected)
 {
     const auto bytes = QJsonDocument(value).toJson(QJsonDocument::Indented);
     if (bytes.size() > maximumSettingsBytes || !QDir().mkpath(QFileInfo(path).absolutePath())) return false;
     QLockFile lock(path + QStringLiteral(".lock"));
     if (!lock.tryLock(0)) return false;
-    QSaveFile file(path);
-    file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()) return false;
-    const auto current = readSettings(path);
-    if (!current.problem.isEmpty() || current.exists != expected.exists || current.bytes != expected.bytes)
-        return false;
-    return file.commit();
+    return commitSettingsFile(path, bytes, [&] {
+        const auto current = readSettings(path);
+        return current.problem.isEmpty() && current.exists == expected.exists && current.bytes == expected.bytes;
+    });
 }
 
 QString settingsReady()

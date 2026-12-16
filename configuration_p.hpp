@@ -17,6 +17,8 @@ namespace plugin_runtime::ui {
 std::unique_ptr<QWidget> createConfigurationPage(const std::shared_ptr<loader::ConfigurationSession>& session,
                                                  std::string initialText = {},
                                                  std::shared_ptr<loader::QtConfigurationWatcher> watcher = {});
+/** @brief 撤下桌面前检查未应用的页面编辑，不修改编辑器或工作区。 */
+bool canDetachConfiguration(const QWidget* page);
 /** @brief 宿主接入本页操作结果与定位入口，记录仅含动作、目标修订及结果码。 */
 void bindConfigurationFeedback(QWidget* page, std::function<std::uint64_t(std::string, OutputLevel)> publish,
                                std::function<void(std::uint64_t, QWidget*)> locate);

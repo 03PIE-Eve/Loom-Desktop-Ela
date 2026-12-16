@@ -20,6 +20,7 @@ class ElaProgressBar;
 class ElaText;
 class ElaToolButton;
 class QCheckBox;
+class QPlainTextEdit;
 class QScrollArea;
 class QTabWidget;
 class QWidget;
@@ -49,6 +50,8 @@ public:
     void chooseGitHub();
     QMap<QString, QString> projectCardUpdates(std::vector<ExtensionItem>& inventory);
     bool hasPackageUpdates() const { return !packageOperations_.isEmpty(); }
+    /** @brief 管理器下线时撤销本代审阅、下载及详情入口。 */
+    void managerOffline();
     void syncInventory(const std::vector<ExtensionItem>& inventory);
     std::function<void(const QString&)> categorySelected;
     QString visibleWorkspacePlugin() const;
@@ -150,6 +153,7 @@ private:
     int featuresTab_, managementTab_;
     ElaText *icon_, *title_, *metadata_, *summary_, *review_, *status_, *scope_, *noInstances_;
     QWidget* metadataRow_;
+    QPlainTextEdit* impact_;
     QScrollArea* companions_;
     ElaText* stars_;
     ExtensionIntroduction* body_;

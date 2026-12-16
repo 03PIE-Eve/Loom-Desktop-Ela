@@ -1,3 +1,6 @@
+/** @file extension_dialog.cpp
+ * @brief 扩展目录、在线更新及受影响实例的安装确认。
+ */
 #include "desktop_text.hpp"
 #include "brand_p.hpp"
 #include "extension_dialog_p.hpp"
@@ -14,6 +17,7 @@
 #include <ElaIcon.h>
 #include <ElaMenu.h>
 #include <ElaLineEdit.h>
+#include <ElaPlainTextEdit.h>
 #include <ElaProgressBar.h>
 #include <ElaScrollArea.h>
 #include <ElaToolButton.h>
@@ -111,6 +115,33 @@ QString installCaption(const ExtensionPreview& preview)
     }
     return plugin_runtime::desktopText("extensions.confirmReinstall");
 }
+
+/** @brief 仅展示宿主审阅时返回的模块和实例，列表可滚动复制，不根据当前目录重新推断范围。 */
+void renderImpact(QPlainTextEdit& view, const ExtensionPreview* preview)
+{
+    if (!preview || preview->impactFingerprint.isEmpty()) {
+        view.hide();
+        view.clear();
+        view.setAccessibleName({});
+        return;
+    }
+    const auto& item = preview->item;
+    const auto& module = item.moduleId.isEmpty() ? item.id : item.moduleId;
+    const auto heading = desktopText(preview->waitingForIdle ? "extensions.liveUpdateBusy" :
+                                                             "extensions.liveUpdateWhenIdle").arg(module);
+    const auto count = desktopText("extensions.liveUpdateInstances").arg(preview->affectedInstances.size());
+    QStringList lines{heading, count};
+    lines.append(preview->affectedInstances);
+    const auto report = lines.join('\n');
+    if (view.toPlainText() != report) {
+        view.setAccessibleName(heading + ' ' + count);
+        view.setPlainText(report);
+        const auto height = std::clamp(view.blockCount() + 1, 4, 7) * view.fontMetrics().lineSpacing() + 12;
+        view.setFixedHeight(height);
+    }
+    view.show();
+}
+
 QPixmap packageIcon(const ExtensionItem& item, const QSize& size, qreal scale)
 {
     const auto pixels = size * scale;
@@ -369,6 +400,11 @@ ExtensionDialog::ExtensionDialog(std::shared_ptr<qt::QtScheduler> scheduler, std
     intro->setSpacing(8);
     review_ = label(introduction, 14, "PluginRuntimeExtensionPackageReview");
     intro->addWidget(review_);
+    impact_ = new ElaPlainTextEdit(introduction);
+    impact_->setObjectName("PluginRuntimeExtensionUpdateImpact");
+    impact_->setReadOnly(true);
+    impact_->hide();
+    intro->addWidget(impact_);
     companions_ = scrollArea(introduction);
     companions_->setObjectName("PluginRuntimeExtensionCompanions");
     companions_->hide();
@@ -610,6 +646,16 @@ void ExtensionDialog::reloadItem(QString id)
     }
     applyInventory(id, inventory.value());
 }
+void ExtensionDialog::managerOffline()
+{
+    for (const auto& operation : std::as_const(packageOperations_)) operation.cancelled->store(true);
+    packageOperations_.clear();
+    installingPackage_.clear();
+    attemptedUpdates_.clear();
+    window_->hide();
+    resetPresentation();
+}
+
 void ExtensionDialog::syncInventory(const std::vector<ExtensionItem>& inventory)
 {
     queueAutomaticUpdates();
@@ -782,6 +828,7 @@ void ExtensionDialog::render()
     changelog_->setContent(hasChangelog ? row->changelog : QString{}, {});
     facts_->setItem(row, preview != nullptr, actionable && !removal_ && bool(categorySelected));
     review_->setVisible(preview != nullptr);
+    renderImpact(*impact_, preview);
     companions_->setVisible(preview && !preview->companions.empty());
     companions_->setEnabled(!applying_ && !retry_);
     if (preview) {
@@ -814,6 +861,10 @@ void ExtensionDialog::render()
     renderInstances(workspace);
     renderActions();
     auto message = message_;
+    if (preview && !preview->impactFingerprint.isEmpty() && !retry_) {
+        if (!message.isEmpty()) message += QLatin1Char(' ');
+        message += desktopText("extensions.liveUpdateCancellation");
+    }
     if (const auto* update = selectedUpdate()) {
         const bool reviewingComplete = update->review || installingPackage_ == item_->id;
         message = plugin_runtime::desktopText(reviewingComplete ? "extensions.applyingChanges" : "extensions.downloadingPackage");
@@ -1374,8 +1425,8 @@ void ExtensionDialog::startPackageUpdate(const ExtensionItem& installed, const E
                     plugin_runtime::desktopText("extensions.updateUnavailable").toStdString())));
                 return;
             }
-            if (!selection.companions.empty()) {
-                // Never allow a single-package update preference to authorize other native packages.
+            if (!selection.companions.empty() || !selection.impactFingerprint.isEmpty()) {
+                // 自动更新偏好不能授权额外安装包或替换当前会话中的实例。
                 self->packageOperations_.remove(target);
                 self->notifyPackageProgress();
                 if (self->window_->isVisible() && self->item_ && self->item_->id == target &&
@@ -1542,6 +1593,15 @@ void ExtensionDialog::completePreview(quint64 ticket, const Result<ExtensionPrev
         showFailure(makeError(ErrorCode::InvalidArgument, plugin_runtime::desktopText("extensions.theSelectedPackageHasADifferentExtension").toStdString()),
                     std::move(retry));
         return;
+    }
+    if (!preview.impactFingerprint.isEmpty()) {
+        // 普通 apply 接口无法携带已确认的范围，不能回退为仅提交归档摘要。
+        if (!controls_->installReviewed) {
+            showFailure(makeError(ErrorCode::InvalidArgument,
+                desktopText("extensions.thisActionIsUnavailableForTheSelected").toStdString()), {});
+            return;
+        }
+        tabs_->setCurrentIndex(0);
     }
     preview_ = preview;
     showCompanions();

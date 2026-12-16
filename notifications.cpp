@@ -180,6 +180,7 @@ struct NotificationControl : std::enable_shared_from_this<NotificationControl> {
     std::function<QString(InstanceId)> sourceName;
     bool muted = false;
     std::shared_ptr<DesktopArchive> archive;
+    QPointer<QTimer> archivePoll;
     QString archiveWarning, readWarning;
     bool faultUnread = false, announceFault = false;
     std::deque<AcceptedNotice> historical;
@@ -526,8 +527,24 @@ void installNotificationCenter(const std::shared_ptr<NotificationControl>& self,
 void watchNotificationArchive(const std::shared_ptr<NotificationControl>& self,
                               std::shared_ptr<DesktopArchive> archive)
 {
-    if (!archive || self->archive || !self->panel)
+    if (!self->panel) return;
+    if (!archive) {
+        if (self->archivePoll) {
+            self->archivePoll->stop();
+            self->archivePoll->deleteLater();
+            self->archivePoll.clear();
+        }
+        self->archive.reset();
+        self->historical.clear();
+        self->history.clear();
+        self->archiveWarning.clear();
+        self->readWarning.clear();
+        self->faultUnread = false;
+        self->dirty = true;
+        self->render();
         return;
+    }
+    if (self->archive) return;
     self->archive = archive;
     for (auto& entry : self->history)
         entry.run = archive->currentRun();
@@ -561,11 +578,12 @@ void watchNotificationArchive(const std::shared_ptr<NotificationControl>& self,
         return notices;
     });
     auto poll = new QTimer(self->panel);
+    self->archivePoll = poll;
     poll->setInterval(250);
     std::weak_ptr<NotificationControl> weak = self;
-    QObject::connect(poll, &QTimer::timeout, self->panel, [weak] {
+    QObject::connect(poll, &QTimer::timeout, self->panel, [weak, poll] {
         auto host = weak.lock();
-        if (!host || !host->open)
+        if (!host || !host->open || host->archivePoll != poll || !host->archive)
             return;
         const auto warning = host->archive->error();
         if (host->archiveWarning != warning) {

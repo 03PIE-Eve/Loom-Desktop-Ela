@@ -1,4 +1,6 @@
-/** Exercise the real Ela home cards, details window, package review, and desktop picker. */
+/** @file extension_details.cpp
+ * @brief 验证扩展卡片、详情、换版审阅与桌面选择。
+ */
 #include "ela_shell_p.hpp"
 #include <plugin_runtime/ui/extensions.hpp>
 #include <ElaFocusAppearance.h>
@@ -1044,9 +1046,14 @@ void extensionDetails()
     require(!dialog->isMaximized() && dialog->size() == manualSize,
             qPrintable(QStringLiteral("reopening changes the manually resized window %1x%2 -> %3x%4")
                 .arg(manualSize.width()).arg(manualSize.height()).arg(dialog->width()).arg(dialog->height())));
+    const auto impact = child<QPlainTextEdit>(dialog, "PluginRuntimeExtensionUpdateImpact");
+    bool scopeChanged = false;
     controls->installReviewed = [&](const ExtensionPreview& selection) {
         require(selection.installedHash == business.packageHash && selection.sha256 == "candidate-hash",
                 "confirmed review carries both package identities");
+        require(selection.impactFingerprint == "scope-before" && selection.affectedInstances.isEmpty(),
+                "confirmed live update preserves an empty impact scope and its fingerprint");
+        scopeChanged = true;
         return report(failedTask(makeError(ErrorCode::ConfigConflict, "Version changed in another window.")));
     };
     for (const auto& version : {QStringLiteral("1.11.0"), QStringLiteral("1.9.0"), business.version}) {
@@ -1054,7 +1061,17 @@ void extensionDetails()
             auto next = candidate;
             next.version = version;
             Promise<ExtensionPreview> result;
-            result.resolve({next, selected, "candidate-hash", business.version, business.packageHash});
+            ExtensionPreview review;
+            review.item = next;
+            review.path = selected;
+            review.sha256 = "candidate-hash";
+            review.installedVersion = business.version;
+            review.installedHash = business.packageHash;
+            if (version == "1.11.0") {
+                review.impactFingerprint = scopeChanged ? "scope-after" : "scope-before";
+                if (scopeChanged) review.affectedInstances.append("editor · #93");
+            }
+            result.resolve(std::move(review));
             return result.task();
         };
         chooseFile(path);
@@ -1065,6 +1082,15 @@ void extensionDetails()
             return confirm->text() == caption && trust->text().contains(business.version) && trust->text().contains(version);
         });
         checkConfirmation(dialog, caption);
+        if (version == "1.11.0") {
+            const auto text = impact->toPlainText();
+            require(impact->isVisible() && impact->isReadOnly() && text.contains(business.moduleId) &&
+                    text.contains("when idle") && text.contains("Affected instances (0)") &&
+                    !text.contains("restart", Qt::CaseInsensitive) && !text.contains("scope-before"),
+                    "the in-session update shows the full module and explicit zero scope before confirmation");
+        } else {
+            require(!impact->isVisible() && impact->toPlainText().isEmpty(), "other installs clear the live scope");
+        }
         sections->setCurrentWidget(changelog);
         require(changelog->isVisible(), "candidate changelog available during confirmation");
         if (version == "1.11.0") {
@@ -1075,7 +1101,8 @@ void extensionDetails()
             });
             retry->click();
             expect("re-preview restores a fresh confirmation", [&] {
-                return !retry->isVisible() && confirm->isEnabled() && confirm->text() == caption;
+                return !retry->isVisible() && confirm->isEnabled() && confirm->text() == caption &&
+                    impact->isVisible() && impact->toPlainText().contains("Affected instances (1)\neditor · #93");
             });
         }
         child<QPushButton>(dialog, "PluginRuntimeExtensionCancel")->click();

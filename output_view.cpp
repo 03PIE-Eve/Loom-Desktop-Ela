@@ -550,13 +550,41 @@ void setOutputSourceResolver(const std::shared_ptr<OutputControl>& state, std::f
 {
     state->resolve = std::move(resolve);
 }
+Result<void> detachOutputArchive(const std::shared_ptr<OutputControl>& state)
+{
+    if (!state || !state->open || !state->archive)
+        return Result<void>::failure(makeError(ErrorCode::InvalidArgument, "no output archive to detach"));
+    settleOutput(state, false);
+    const auto floor = state->archive->reserveSequence();
+    if (!floor.hasValue()) return Result<void>::failure(floor.error());
+    state->sequence = floor.value();
+    state->archive->unsubscribePlatform();
+    state->archive.reset();
+    // 本代已归档的记录只能从旧运行读取，不能重复写入下一代。
+    state->entries.clear();
+    state->retainedChannels.clear();
+    state->liveLines.clear();
+    state->appended.clear();
+    state->cleared.clear();
+    state->run.clear();
+    state->notice.clear();
+    syncRuns(*state);
+    rebuildFilter(state);
+    return Result<void>::success();
+}
+
 Result<void> setOutputArchive(const std::shared_ptr<OutputControl>& state, std::shared_ptr<DesktopArchive> archive)
 {
     if (!state || !state->open || state->archive || !archive)
         return Result<void>::failure(makeError(ErrorCode::InvalidArgument, "output cannot attach archive"));
+    const bool fresh = archive->acceptedThrough(archive->currentRun()) == 0;
+    if (fresh) {
+        const auto seeded = archive->advanceSequence(state->sequence);
+        if (!seeded.hasValue()) return seeded;
+    }
     std::vector<std::uint64_t> bufferedSequences;
     bufferedSequences.reserve(state->entries.size());
-    for (std::size_t index = 0; index < state->entries.size(); ++index) {
+    for (std::size_t index = 0; !fresh && index < state->entries.size(); ++index) {
         const auto sequence = archive->reserveSequence();
         if (!sequence.hasValue()) return Result<void>::failure(sequence.error());
         bufferedSequences.push_back(sequence.value());
@@ -576,8 +604,10 @@ Result<void> setOutputArchive(const std::shared_ptr<OutputControl>& state, std::
     // Desktop construction logs are buffered before service publication. Assign them their place after host startup.
     auto nextSequence = bufferedSequences.begin();
     for (auto& row : state->entries) {
-        if (row.sourceSequence == row.entry.sequence) row.sourceSequence = *nextSequence;
-        row.entry.sequence = *nextSequence++;
+        if (!fresh) {
+            if (row.sourceSequence == row.entry.sequence) row.sourceSequence = *nextSequence;
+            row.entry.sequence = *nextSequence++;
+        }
         row.eventId = state->archive->append(row);
     }
     state->appended.clear();

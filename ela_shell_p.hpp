@@ -61,6 +61,8 @@ public:
     Result<void> showOutputEvent(std::uint64_t sequence, QWidget* origin) const;
     /** @brief 获取仅宿主持有的管理入口；绑定 Kernel 后可刷新、停止和重试实例。 */
     std::shared_ptr<ManagementController> management() const;
+    /** @brief 在应用线程撤回归档订阅并恢复内存输出。 */
+    Result<void> detachArchive() const;
     Result<void> bindExtensions(std::shared_ptr<ExtensionControls> controls,
                                 std::function<Task<qint64>(QString)> repositoryStars = {},
                                 detail::PlatformUpdateAccess platformUpdate = {},
