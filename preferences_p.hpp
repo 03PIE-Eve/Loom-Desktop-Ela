@@ -28,6 +28,11 @@ struct SystemSurfaceSettings {
     bool highContrast = false;
     bool transparencyEnabled = true;
 };
+/** @brief 每次原子提交前同步复核目标，写锁与版本判定由调用方管理。
+ * Windows 短暂拒绝重命名时最多重试两次。复核失败、写入失败或持续占用均保留原文件。
+ */
+[[nodiscard]] bool commitSettingsFile(const QString& path, const QByteArray& bytes,
+                                      const std::function<bool()>& unchanged);
 /** @brief 仅在 owner 工作；空路径为会话模式，窗口销毁自动释放连接和定时器。 */
 class WorkbenchPreferences final : public QObject
 {
@@ -57,7 +62,7 @@ class WorkbenchPreferences final : public QObject
     bool setBackground(const QString &path);
     /** Apply an observed system value to this workbench's current material and wallpaper. */
     void applySystemSurfaceSettings(SystemSurfaceSettings system);
-    /** Stop incoming file events and save pending edits before the window closes. */
+    /** @brief 停止处理文件通知并保存待写修改，保存失败时保留磁盘原文并返回 false。 */
     bool close();
     void openFile();
     /** @brief 恢复默认主题/布局，不应用业务配置或打开底部。 */

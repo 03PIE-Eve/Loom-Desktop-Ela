@@ -4,6 +4,7 @@
 
 - Restore desktop views with the existing workspace. Keep document edits safe when the user closes the window.
 - Reconnect the extension manager and log viewer independently. Review affected instances before an idle update.
+- Retry briefly when Windows blocks an atomic settings save. Preserve intervening edits from other programs.
 - Build against Workbench SDK 2.0.0 and contract 8.
 
 ## 1.1.0

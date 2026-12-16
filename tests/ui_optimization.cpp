@@ -2,6 +2,7 @@
  * @brief 真实 Ela 窗口验证偏好隔离/失败恢复、键盘开关和类型化状态呈现。
  */
 #include "workbench_dialog_p.hpp"
+#include "preferences_p.hpp"
 #include "desktop_text.hpp"
 #include <ElaComboBox.h>
 #include <ElaAppBar.h>
@@ -24,7 +25,6 @@
 #include <QCryptographicHash>
 #include <QEventLoop>
 #include <QFile>
-#include <QSaveFile>
 #include <QFontDatabase>
 #include <QRawFont>
 #include <QPainterPath>
@@ -53,7 +53,6 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
-#include <QThread>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
@@ -106,24 +105,10 @@ void write(const QString& path, const QByteArray& bytes)
     CHECK(file.write(bytes) == bytes.size());
 }
 
-/** @brief 模拟外部编辑器原子存盘。Windows 读取者可能短暂占用旧文件，只重试提交时的重命名失败。 */
+/** @brief 模拟外部编辑器原子存盘，不走工作台的字段合并和变更通知。 */
 void replaceSettings(const QString& path, const QByteArray& bytes)
 {
-    for (int attempt = 0; ; ++attempt) {
-        QSaveFile file(path);
-        file.setDirectWriteFallback(false);
-        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size())
-            throw std::runtime_error("Cannot write temporary settings: " + file.errorString().toStdString());
-        if (file.commit())
-            return;
-#ifdef Q_OS_WIN
-        if (file.error() == QFileDevice::RenameError && attempt < 2) {
-            QThread::msleep(25);
-            continue;
-        }
-#endif
-        throw std::runtime_error("Cannot replace settings: " + file.errorString().toStdString());
-    }
+    CHECK(plugin_runtime::ui::detail::commitSettingsFile(path, bytes, [] { return true; }));
 }
 /** @brief 获取实际 JSON，不把文件存在当作偏好内容正确。 */
 QJsonObject read(const QString& path)
@@ -488,6 +473,38 @@ void failure()
 }
 
 #ifdef Q_OS_WIN
+/** @brief 首次提交被真实只读句柄阻止。第二次复核时解除占用，分别验证原版本可保存、外部修改不可覆盖。 */
+void transientSettingsLock()
+{
+    QTemporaryDir dir;
+    CHECK(dir.isValid());
+    const auto path = dir.filePath("settings.json");
+    const QByteArray original(R"({"version":1})");
+    const QByteArray replacement(R"({"version":2})");
+    const QByteArray external(R"({"version":3})");
+    for (const bool changed : {false, true}) {
+        write(path, original);
+        const auto handle = CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()), GENERIC_READ,
+                                        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                        FILE_ATTRIBUTE_NORMAL, nullptr);
+        CHECK(handle != INVALID_HANDLE_VALUE);
+        std::unique_ptr<void, decltype(&CloseHandle)> reader(handle, &CloseHandle);
+        int checks = 0;
+        const auto saved = plugin_runtime::ui::detail::commitSettingsFile(path, replacement, [&] {
+            if (++checks == 2) {
+                reader.reset();
+                if (changed)
+                    write(path, external);
+            }
+            QFile current(path);
+            return current.open(QIODevice::ReadOnly) && current.readAll() == original;
+        });
+        CHECK(checks >= 2 && checks <= 3 && saved == !changed);
+        QFile disk(path);
+        CHECK(disk.open(QIODevice::ReadOnly) && disk.readAll() == (changed ? external : replacement));
+    }
+}
+
 /** @brief Windows 原生句柄拒绝替换时旧偏好完整保留，解除后能恢复原子保存。 */
 void locked()
 {
@@ -1270,6 +1287,7 @@ void outputSourceSpeech()
 }
 #endif
 void auditElaThemeSurfaces(ElaWindow& workbench);
+/** @brief 跨窗口验证壁纸、材质及重置后的设置，关闭后以实际落盘的同一份快照为准。 */
 void settingsAppearance()
 {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -1403,7 +1421,9 @@ void settingsAppearance()
         CHECK(scene.find<ElaComboBox>("PluginRuntimeSettingsMaterial")->currentIndex()==2);
         scene.close();
     }
-    CHECK(!read(file).contains("workbench.wallpaper") && read(file).value("workbench.windowMaterial").toString() == "mica");
+    const auto cleared = read(file);
+    CHECK(!cleared.contains("workbench.wallpaper"));
+    CHECK(cleared.value("workbench.windowMaterial").toString() == "mica");
     {
         Scene scene(file);
         scene.settings();
@@ -1800,6 +1820,8 @@ int main(int argc, char** argv)
 #ifdef Q_OS_WIN
         else if (name == "locked")
             locked();
+        else if (name == "transient_settings_lock")
+            transientSettingsLock();
 #endif
         else
             return EXIT_FAILURE;
