@@ -660,7 +660,7 @@ void runOnlineFlows()
     const auto scope = impact->toPlainText();
     need(installed == 4 && scope.contains(item.id) && scope.contains("busy") && scope.contains("once idle") &&
          scope.contains("Affected instances (2)\nplugin · #17\nconsumer · #22") &&
-         status->text().contains("Host diagnostics") && status->text().contains("Cancel pending update"),
+         status->text().contains("Host diagnostics") && status->text().contains("Cancel pending operation"),
          "an online update shows affected instances and cancellation instructions before mutation");
     confirm->click();
     need(installed == 5 && !confirm->isEnabled() && status->text().contains("Host diagnostics"),
