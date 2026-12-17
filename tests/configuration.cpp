@@ -77,17 +77,17 @@ struct ReentrantDriver final : IConfiguredReconcileDriver {
         return delegate->configurationDefinitions();
     }
     /** @brief 先完成一次性重入，再执行真实能力检查。 */
-    Result<void> preflight(const ValidatedCandidate& target) override
+    Result<void> preflight(const ValidatedCandidate& target, const ReconcileIntent& intent) override
     {
         auto hook = std::exchange(onPreflight, {});
         if (hook)
             hook();
-        return delegate->preflight(target);
+        return delegate->preflight(target, intent);
     }
     /** @brief 实际规划不替换为测试结果。 */
-    Result<std::vector<EntryOperation>> plan(const ValidatedCandidate& target) override
+    Result<std::vector<EntryOperation>> plan(const ValidatedCandidate& target, const ReconcileIntent& intent) override
     {
-        return delegate->plan(target);
+        return delegate->plan(target, intent);
     }
     /** @brief 实际动作不替换为测试结果。 */
     Task<StepReport> apply(EntryOperation operation, std::shared_ptr<const ValidatedCandidate> target,

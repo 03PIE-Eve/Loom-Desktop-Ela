@@ -537,7 +537,8 @@ void extensionDetails()
     business.enablement = ExtensionEnablement::Mixed;
     business.instances = 2;
     business.actions = {ExtensionAction::Enable, ExtensionAction::Disable, ExtensionAction::ShowLogs,
-                        ExtensionAction::Install, ExtensionAction::Uninstall};
+                        ExtensionAction::Install, ExtensionAction::Uninstall, ExtensionAction::Recreate,
+                        ExtensionAction::Recover};
     std::vector<ExtensionItem> inventory{desktop};
     controls->list = [&] { return Result<std::vector<ExtensionItem>>::success(inventory); };
     std::weak_ptr<std::function<void()>> observer;
@@ -560,6 +561,7 @@ void extensionDetails()
     file.close();
     Promise<ExtensionPreview> abandoned, reviewed;
     Promise<void> disabled, pendingPurge;
+    std::vector<ExtensionAction> lifecycle;
     int previews = 0, installations = 0, disables = 0, removals = 0, clearedSettings = 0, purgeRequests = 0;
     bool failClearSettings = false;
     controls->preview = [&](QString selected) {
@@ -572,8 +574,12 @@ void extensionDetails()
             require(selected == path && hash == "reviewed-hash", "reviewed package");
             ++installations;
             inventory.push_back(business);
+        } else if (action == ExtensionAction::Recreate || action == ExtensionAction::Recover) {
+            require(selected.isEmpty() && hash == business.packageHash, "operate on the displayed installation");
+            lifecycle.push_back(action);
+            return completedTask();
         } else if (action == ExtensionAction::Disable) {
-            require(selected.isEmpty() && hash.isEmpty(), "disable targets current workspace");
+            require(selected.isEmpty() && hash == business.packageHash, "disable targets the reviewed workspace package");
             ++disables;
             auto& installed = inventory.back();
             installed.state = QStringLiteral("Disabled in this workspace");
@@ -945,6 +951,14 @@ void extensionDetails()
     // Use a manual size above the layout's minimum while the native window settles.
     dialog->resize(wideSize + QSize(-12, 30));
     const auto manualSize = dialog->size();
+    for (const auto& label : {QStringLiteral("Recreate Workspace Instances"), QStringLiteral("Retry Failed Instances")}) {
+        const auto action = menuAction(manageMenu, label);
+        require(action && action->isEnabled(), "manage exposes the host lifecycle action");
+        action->trigger();
+        expect("lifecycle receipt refreshed the item", [&] { return more->isEnabled() && primary->isEnabled(); });
+    }
+    require(lifecycle == std::vector<ExtensionAction>{ExtensionAction::Recreate, ExtensionAction::Recover},
+            "recreate and recover remain distinct management actions");
     auto disable = menuAction(manageMenu, QStringLiteral("Disable Workspace Instances"));
     auto enable = menuAction(manageMenu, QStringLiteral("Enable Workspace Instances"));
     require(disable && disable->isEnabled() && enable && enable->isEnabled(),
