@@ -93,6 +93,8 @@ QString actionTitle(Action action)
     case Action::UseDesktop: return plugin_runtime::desktopText("extensions.useDesktopOnNextLaunch");
     case Action::Enable: return plugin_runtime::desktopText("configuration.enable");
     case Action::Disable: return plugin_runtime::desktopText("configuration.disable");
+    case Action::Recreate: return plugin_runtime::desktopText("extensions.recreateWorkspaceInstances");
+    case Action::Recover: return plugin_runtime::desktopText("extensions.retryFailedInstances");
     case Action::Restart: return plugin_runtime::desktopText("extensions.restartWorkbench");
     case Action::AddInstance: return plugin_runtime::desktopText("extensions.addInstance");
     case Action::Configure: return plugin_runtime::desktopText("extensions.configureInstance");
@@ -1063,7 +1065,8 @@ void ExtensionDialog::renderActions()
             addAction(packageMenu_, action);
             addAction(menu_, action);
         }
-        for (const auto action : {Action::Restart, Action::UseDesktop, Action::Configure, Action::AddInstance, Action::ShowLogs})
+        for (const auto action : {Action::Recreate, Action::Recover, Action::Restart, Action::UseDesktop,
+                                  Action::Configure, Action::AddInstance, Action::ShowLogs})
             if (offers(action)) addAction(menu_, action);
         const auto& module = item_->moduleId.isEmpty() ? item_->id : item_->moduleId;
         const auto copyId = item_->legacyReference ? item_->pluginId : module;
@@ -1695,7 +1698,9 @@ void ExtensionDialog::dispatch(Action action)
         return;
     case Action::Enable:
     case Action::Disable:
-        submit(action, item_->id, {}, item_->kind == ExtensionKind::Language ? item_->packageHash : QString{});
+    case Action::Recreate:
+    case Action::Recover:
+        submit(action, item_->id, {}, item_->packageHash);
         return;
     default: submit(action, item_->id, {}, {}); return;
     }
@@ -1732,7 +1737,7 @@ void ExtensionDialog::submit(Action action, const QString& id, const QString& pa
          removingWorkspaceReference](const Result<void>& result) {
             (void)lease;
             if (!self) return;
-            // Even a failed activation may have installed the package. Always reload the home inventory.
+            // 事务恢复和外部变更都可能改变目录。统一按宿主快照刷新。
             const auto changed = self->changed_;
             changed();
             if (!self) return;
@@ -1745,8 +1750,9 @@ void ExtensionDialog::submit(Action action, const QString& id, const QString& pa
                 return;
             }
             if (!result.hasValue()) {
-                const bool languageSelection = !reviewed.isEmpty() && (action == Action::Enable || action == Action::Disable);
-                if ((removingPackage || languageSelection) && result.error().code == ErrorCode::ConfigConflict) {
+                const bool workspaceAction = action == Action::Enable || action == Action::Disable ||
+                                             action == Action::Recreate || action == Action::Recover;
+                if ((removingPackage || workspaceAction) && result.error().code == ErrorCode::ConfigConflict) {
                     self->removal_.reset();
                     self->message_ = QString::fromStdString(result.error().message);
                     self->reloadItem(target);

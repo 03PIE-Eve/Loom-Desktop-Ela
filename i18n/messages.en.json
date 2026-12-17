@@ -187,6 +187,8 @@
   "extensions.details": "Details",
   "extensions.developmentModule": "Development Module",
   "extensions.disabled": "Disabled",
+  "extensions.recreateWorkspaceInstances": "Recreate Workspace Instances",
+  "extensions.retryFailedInstances": "Retry Failed Instances",
   "extensions.disableWorkspaceInstances": "Disable Workspace Instances",
   "extensions.displayLanguage": "Display Language",
   "extensions.enableWorkspaceInstances": "Enable Workspace Instances",
