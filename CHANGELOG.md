@@ -1,5 +1,10 @@
 # Ela Desktop
 
+## 2.1.0
+
+- Recreate workspace instances or retry failed instances from extension details. Review affected instances and follow the host's final result.
+- Use the matching Loom 2.1.0 host and extension manager. The desktop now builds with Workbench SDK 2.1.0 and contract 8.
+
 ## 2.0.0
 
 - Restore desktop views with the existing workspace. Keep document edits safe when the user closes the window.
