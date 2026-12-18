@@ -1,5 +1,9 @@
 # Ela Desktop
 
+## 2.2.0
+
+- Build Ela Desktop with Workbench SDK 2.2.0, PluginRuntime SDK 1.0.0 and bundle contract 9.
+
 ## 2.1.0
 
 - Recreate workspace instances or retry failed instances from extension details. Review affected instances and follow the host's final result.
