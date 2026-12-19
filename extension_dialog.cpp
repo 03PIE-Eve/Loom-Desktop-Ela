@@ -2,6 +2,7 @@
  * @brief 扩展目录、在线更新及受影响实例的安装确认。
  */
 #include "desktop_text.hpp"
+#include "workbench_styled_controls_p.hpp"
 #include "brand_p.hpp"
 #include "extension_dialog_p.hpp"
 #include "appearance_p.hpp"
@@ -17,7 +18,6 @@
 #include <ElaFlowLayout.h>
 #include <ElaIcon.h>
 #include <ElaMenu.h>
-#include <ElaLineEdit.h>
 #include <ElaProgressBar.h>
 #include <ElaScrollArea.h>
 #include <ElaToolButton.h>
@@ -1161,7 +1161,7 @@ void ExtensionDialog::chooseGitHub()
     QPointer<ElaDialog> picker(createWorkbenchDialog(window_->isVisible() ? window_ : window_->parentWidget()));
     picker->setObjectName("PluginRuntimeGitHubPackagePicker");
     picker->setWindowTitle(plugin_runtime::desktopText("workbench.installExtensionFromGitHub"));
-    auto field = new ElaLineEdit(picker);
+    auto field = createWorkbenchLineEdit(picker);
     field->setObjectName("PluginRuntimeGitHubPackageUrl");
     field->setAccessibleName(plugin_runtime::desktopText("extensions.githubPackageUrl"));
     field->setPlaceholderText(QStringLiteral("https://github.com/owner/repository"));

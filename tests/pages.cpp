@@ -4,6 +4,12 @@
 #include "ela_shell_p.hpp"
 #include <plugin_runtime/kernel.hpp>
 #include <ElaWindow.h>
+#include <ElaLineEditStyle.h>
+#include <ElaMenuBarStyle.h>
+#include <ElaScrollBar.h>
+#include <QAbstractScrollArea>
+#include <QMouseEvent>
+#include <QWheelEvent>
 #include <ElaStatusBarStyle.h>
 #include <ElaMenu.h>
 #include <QAction>
@@ -108,12 +114,56 @@ void applicationLifetime()
         auto* bar = window->findChild<QWidget*>("PluginRuntimeStatusBar");
         CHECK(bar);
         QPointer<ElaStatusBarStyle> style = bar->findChild<ElaStatusBarStyle*>(QString(), Qt::FindDirectChildrenOnly);
-        CHECK(style);
+        QPointer<ElaLineEditStyle> field = window->findChild<ElaLineEditStyle*>();
+        QPointer<ElaMenuBarStyle> menu = window->findChild<ElaMenuBarStyle*>();
+        CHECK(style && field && menu);
         scene.close();
-        CHECK(!window && !style);
+        CHECK(!window && !style && !field && !menu);
         CHECK(QFontDatabase::applicationFontFamilies(0).contains("ElaAwesome"));
         CHECK(QFontDatabase::applicationFontFamilies(1).isEmpty());
     }
+}
+/** @brief 悬浮条在父样式表下仍拥有实际样式和动画，拖动和销毁都能中止滚动。 */
+void scrollBarLifetime()
+{
+    auto area = std::make_unique<QAbstractScrollArea>();
+    area->setStyleSheet(QStringLiteral("QAbstractScrollArea { background: transparent; }"));
+    area->resize(240, 320);
+    auto* source = area->verticalScrollBar();
+    auto* bar = new ElaScrollBar(source, area.get());
+    source->setPageStep(20);
+    source->setRange(0, 100);
+    area->show();
+    until([&] { return bar->isVisible() && bar->maximum() == 100; });
+    QPointer<QStyle> style = bar->findChild<QStyle*>(QString(), Qt::FindDirectChildrenOnly);
+    QPointer<QPropertyAnimation> slide = bar->findChild<QPropertyAnimation*>(QString(), Qt::FindDirectChildrenOnly);
+    CHECK(style && style->inherits("ElaScrollBarStyle"));
+    CHECK(slide && slide->targetObject() == bar && slide->propertyName() == "value");
+    bar->setValue(30);
+    CHECK(source->value() == 30);
+    source->setValue(40);
+    CHECK(bar->value() == 40);
+    const auto center = bar->rect().center();
+    auto wheel = [&] {
+        QWheelEvent event(center, bar->mapToGlobal(center), {}, QPoint(0, -120),
+                          Qt::NoButton, Qt::ControlModifier, Qt::ScrollUpdate, false);
+        QApplication::sendEvent(bar, &event);
+        CHECK(event.isAccepted() && slide->state() == QAbstractAnimation::Running);
+    };
+    wheel();
+    until([&] { return slide->state() == QAbstractAnimation::Stopped; });
+    CHECK(source->value() == 50 && bar->value() == 50);
+    wheel();
+    QTest::mousePress(bar, Qt::LeftButton, Qt::NoModifier, center);
+    CHECK(slide->state() == QAbstractAnimation::Stopped && bar->isSliderDown());
+    const auto end = center + QPoint(0, 20);
+    QMouseEvent drag(QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(bar, &drag);
+    QTest::mouseRelease(bar, Qt::LeftButton, Qt::NoModifier, end);
+    CHECK(!bar->isSliderDown() && bar->value() > 50 && source->value() == bar->value());
+    wheel();
+    area.reset();
+    CHECK(style.isNull() && slide.isNull());
 }
 /** @brief 当前/非当前页撤销、工厂保留、分类子页和重复关闭。 */
 void lifetime()
@@ -554,6 +604,7 @@ int main(int argc, char** argv)
         app.setQuitOnLastWindowClosed(false);
         const std::string name = argv[1];
         if (name == "application_lifetime") applicationLifetime();
+        else if (name == "scrollbar_lifetime") scrollBarLifetime();
         else if (name == "lifetime") lifetime();
         else if (name == "namespaces") namespaces();
         else if (name == "recovery") recovery();

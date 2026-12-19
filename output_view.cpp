@@ -2,11 +2,11 @@
  * @brief 输出运行与来源选择、分页、增量绘制、焦点和筛选结果。
  */
 #include "desktop_text.hpp"
+#include "workbench_styled_controls_p.hpp"
 #include "output_state_p.hpp"
 #include "panel_p.hpp"
 #include "theme_palette_p.hpp"
 #include "workbench_editor_p.hpp"
-#include <ElaLineEdit.h>
 #include <ElaMenu.h>
 #include <ElaText.h>
 #include <QApplication>
@@ -653,7 +653,7 @@ void installOutputTools(const std::shared_ptr<OutputControl>& self, QTabWidget* 
     self->levels->addItem(plugin_runtime::desktopText("output.infoAndAbove"), static_cast<int>(LogSeverity::Info));
     self->levels->addItem(plugin_runtime::desktopText("output.warningAndAbove"), static_cast<int>(LogSeverity::Warning));
     self->levels->addItem(plugin_runtime::desktopText("output.errorsOnly"), static_cast<int>(LogSeverity::Error));
-    self->search = new ElaLineEdit(tools);
+    self->search = createWorkbenchLineEdit(tools);
     self->search->setProperty("ElaTranslucentFill", true);
     self->search->setObjectName("PluginRuntimeOutputSearch");
     self->search->setPlaceholderText(plugin_runtime::desktopText("output.filterLogMessages"));

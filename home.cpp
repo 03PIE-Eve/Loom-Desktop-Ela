@@ -2,6 +2,7 @@
  * @brief 首页卡片展示扩展与工作区实例，打开详情仍留在当前页面。
  */
 #include "appearance_p.hpp"
+#include "workbench_styled_controls_p.hpp"
 #include "desktop_text.hpp"
 #include "brand_p.hpp"
 #include "extension_actions_p.hpp"
@@ -11,7 +12,6 @@
 #include <ElaComboBox.h>
 #include <ElaFlowLayout.h>
 #include <ElaIcon.h>
-#include <ElaLineEdit.h>
 #include <ElaPushButton.h>
 #include <ElaScrollArea.h>
 #include <ElaScrollPageArea.h>
@@ -593,7 +593,7 @@ HomePage::HomePage()
     checkUpdates->setFocusPolicy(Qt::StrongFocus);
     checkUpdates->hide();
     bannerRow_->addWidget(checkUpdates);
-    search_ = new ElaLineEdit(controls_);
+    search_ = createWorkbenchLineEdit(controls_);
     search_->setProperty("ElaTranslucentFill", true);
     search_->setObjectName("PluginRuntimeHomeExtensionSearch");
     search_->setAccessibleName(plugin_runtime::desktopText("home.searchPlugins"));

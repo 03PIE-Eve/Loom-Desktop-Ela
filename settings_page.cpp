@@ -1,8 +1,8 @@
 #include "appearance_p.hpp"
+#include "workbench_styled_controls_p.hpp"
 #include "desktop_text.hpp"
 #include "settings_page_p.hpp"
 #include "theme_palette_p.hpp"
-#include <ElaLineEdit.h>
 #include <ElaListView.h>
 #include <ElaScrollArea.h>
 #include <ElaScrollPageArea.h>
@@ -59,7 +59,7 @@ SettingsPage::SettingsPage(QWidget *parent, Guard guard) : QWidget(parent), guar
     title->setIsBold(true);
     outer->addWidget(title);
     auto header = new QHBoxLayout;
-    search_ = new ElaLineEdit(this);
+    search_ = createWorkbenchLineEdit(this);
     search_->setProperty("ElaTranslucentFill", true);
     search_->setObjectName("PluginRuntimeSettingsSearch");
     search_->setAccessibleName(plugin_runtime::desktopText("settings.searchWorkbenchSettings"));

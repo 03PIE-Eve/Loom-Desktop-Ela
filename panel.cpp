@@ -2,12 +2,12 @@
  * @brief 可检索命令与当前运行问题；错误有来源、详情及稳定身份定位。
  */
 #include "desktop_text.hpp"
+#include "workbench_styled_controls_p.hpp"
 #include "panel_p.hpp"
 #include "appearance_p.hpp"
 #include "fixed_tabs_p.hpp"
 #include "theme_palette_p.hpp"
 #include <ElaComboBox.h>
-#include <ElaLineEdit.h>
 #include <ElaListView.h>
 #include <ElaPushButton.h>
 #include <ElaText.h>
@@ -102,7 +102,7 @@ class QuickAccess final : public QWidget
         layout->setContentsMargins(10, 6, 10, 6);
         layout->setSpacing(4);
         auto toolbar = new QHBoxLayout;
-        search_ = new ElaLineEdit(this);
+        search_ = createWorkbenchLineEdit(this);
         search_->setProperty("ElaTranslucentFill", true);
         search_->setObjectName("PluginRuntimeCommandFilter");
         search_->setClearButtonEnabled(true);
@@ -454,7 +454,7 @@ void installProblemsPanel(FixedDiagnosticsTabs* panel, std::shared_ptr<Diagnosti
     auto layout = new QVBoxLayout(page);
     layout->setContentsMargins(10, 6, 10, 6);
     layout->setSpacing(4);
-    auto filter = new ElaLineEdit(page);
+    auto filter = createWorkbenchLineEdit(page);
     filter->setProperty("ElaTranslucentFill", true);
     filter->setObjectName("PluginRuntimeProblemsFilter");
     filter->setPlaceholderText(plugin_runtime::desktopText("panel.filterProblemsByPluginPathOrError"));
