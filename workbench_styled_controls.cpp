@@ -1,4 +1,6 @@
 #include "workbench_styled_controls_p.hpp"
+#include "appearance_p.hpp"
+#include <ElaCheckBoxStyle.h>
 #include <ElaLineEditStyle.h>
 #include <ElaMenuBarStyle.h>
 
@@ -23,6 +25,13 @@ Widget* createStyledControl(QWidget* parent)
     return widget;
 }
 } // namespace
+
+ActionCheckBox* createWorkbenchCheckBox(const QString& text, QWidget* parent)
+{
+    auto* option = createStyledControl<ActionCheckBox, ElaCheckBoxStyle>(parent);
+    option->setText(text);
+    return option;
+}
 
 ElaLineEdit* createWorkbenchLineEdit(QWidget* parent)
 {

@@ -50,7 +50,7 @@ plugin_runtime_desktop_suite(plugin_runtime_ui_services_tests p3.ui_services SOU
     CASES namespaces inflight queued_cancel failures predicate_reentry recovery notifications guards shutdown
         interaction blocked registration_reentry row_reentry)
 plugin_runtime_desktop_suite(plugin_runtime_ui_pages_tests p3.ui_pages SOURCES pages.cpp
-    CASES lifetime scrollbar_lifetime namespaces recovery factories reentrant guards shutdown input_gate keyboard_navigation
+    CASES lifetime scrollbar_lifetime animation_lifetime namespaces recovery factories reentrant guards shutdown input_gate keyboard_navigation
         shortcut_gate deferred_removal native_modes animation_cleanup compact_removal removed_expanded_group native_close_reentry)
 
 plugin_runtime_desktop_suite(plugin_runtime_panel_tests p3.panel SOURCES panel.cpp

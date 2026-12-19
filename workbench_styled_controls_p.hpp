@@ -7,6 +7,11 @@
 
 namespace plugin_runtime::ui::detail {
 
+class ActionCheckBox;
+
+/** @brief 扩展设置项持有自己的复选框样式。 */
+ActionCheckBox* createWorkbenchCheckBox(const QString& text, QWidget* parent);
+
 /** @brief 构造带专用样式的输入框，保留 Ela 自带的边距和可见性。 */
 ElaLineEdit* createWorkbenchLineEdit(QWidget* parent);
 

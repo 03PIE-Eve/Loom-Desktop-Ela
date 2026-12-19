@@ -18,10 +18,14 @@ set(QT_VERSION_MAJOR 5)
 set(ela_directory "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ela")
 set(ELAWIDGETTOOLS_BUILD_STATIC_LIB ON CACHE BOOL "Embed ElaWidgetTools in the desktop plugin" FORCE)
 add_subdirectory("${ela_directory}/ElaWidgetTools" EXCLUDE_FROM_ALL)
-# 列表和编辑器在 Ela 内部构造滚动条。保留原头文件和 moc，只选择一份实现。
+# 这些动画在控件内部创建。保留原头文件和 moc，每个类只选择一份实现。
 set_source_files_properties("${ela_directory}/ElaWidgetTools/ElaScrollBar.cpp"
+    "${ela_directory}/ElaWidgetTools/private/ElaTabBarPrivate.cpp"
+    "${ela_directory}/ElaWidgetTools/private/ElaProgressBarPrivate.cpp"
+    "${ela_directory}/ElaWidgetTools/private/ElaProgressRingPrivate.cpp"
     TARGET_DIRECTORY ElaWidgetTools PROPERTIES HEADER_FILE_ONLY ON)
-target_sources(ElaWidgetTools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/workbench_scrollbar.cpp")
+target_sources(ElaWidgetTools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/workbench_scrollbar.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/workbench_animations.cpp")
 set_target_properties(ElaWidgetTools PROPERTIES AUTOMOC ON AUTORCC ON AUTOUIC ON)
 if(MSVC)
     target_compile_options(ElaWidgetTools PRIVATE /utf-8)

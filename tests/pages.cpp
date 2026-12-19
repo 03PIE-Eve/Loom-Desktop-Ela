@@ -3,6 +3,12 @@
  */
 #include "ela_shell_p.hpp"
 #include <plugin_runtime/kernel.hpp>
+#include "appearance_p.hpp"
+#include "workbench_styled_controls_p.hpp"
+#include <ElaCheckBoxStyle.h>
+#include <ElaProgressBar.h>
+#include <ElaProgressRing.h>
+#include <ElaTabBar.h>
 #include <ElaWindow.h>
 #include <ElaLineEditStyle.h>
 #include <ElaMenuBarStyle.h>
@@ -121,6 +127,38 @@ void applicationLifetime()
         CHECK(!window && !style && !field && !menu);
         CHECK(QFontDatabase::applicationFontFamilies(0).contains("ElaAwesome"));
         CHECK(QFontDatabase::applicationFontFamilies(1).isEmpty());
+    }
+}
+/** @brief 带样式表的对话框在忙碌和标签滚动期间关闭，并立即重建。 */
+void animationLifetime()
+{
+    for (int round = 0; round < 4; ++round) {
+        auto root = std::make_unique<QWidget>();
+        root->setStyleSheet(QStringLiteral("QWidget { background: transparent; }"));
+        auto* layout = new QVBoxLayout(root.get());
+        auto* check = plugin_runtime::ui::detail::createWorkbenchCheckBox("Updates", root.get());
+        QPointer<ElaCheckBoxStyle> style = check->findChild<ElaCheckBoxStyle*>();
+        CHECK(style && style->parent() == check && check->text() == "Updates");
+        layout->addWidget(check);
+        auto* bar = new ElaProgressBar(root.get());
+        bar->setRange(0, 0);
+        layout->addWidget(bar);
+        auto* ring = new ElaProgressRing(root.get());
+        ring->setIsBusying(true);
+        layout->addWidget(ring);
+        auto* tabs = new ElaTabBar(root.get());
+        tabs->setFixedWidth(160);
+        for (int i = 0; i < 8; ++i) tabs->addTab(QString::number(i));
+        layout->addWidget(tabs);
+        root->show();
+        CHECK(QTest::qWaitForWindowExposed(root.get()));
+        tabs->setCurrentIndex(7);
+        tabs->locateCurrentTab();
+        QTest::qWait(40);
+        CHECK(ring->getIsBusying() && tabs->currentIndex() == 7);
+        root.reset();
+        CHECK(!style);
+        QApplication::processEvents();
     }
 }
 /** @brief 悬浮条在父样式表下仍拥有实际样式和动画，拖动和销毁都能中止滚动。 */
@@ -604,6 +642,7 @@ int main(int argc, char** argv)
         app.setQuitOnLastWindowClosed(false);
         const std::string name = argv[1];
         if (name == "application_lifetime") applicationLifetime();
+        else if (name == "animation_lifetime") animationLifetime();
         else if (name == "scrollbar_lifetime") scrollBarLifetime();
         else if (name == "lifetime") lifetime();
         else if (name == "namespaces") namespaces();

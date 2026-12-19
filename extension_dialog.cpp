@@ -365,7 +365,7 @@ ExtensionDialog::ExtensionDialog(std::shared_ptr<qt::QtScheduler> scheduler, std
     packageOptions_->setMenu(packageMenu_);
     actions->addWidget(actionGroup(window_, packageControl_, packageOptions_));
 
-    autoUpdate_ = new ActionCheckBox(plugin_runtime::desktopText("extensions.autoUpdate"), window_);
+    autoUpdate_ = createWorkbenchCheckBox(plugin_runtime::desktopText("extensions.autoUpdate"), window_);
     autoUpdate_->setObjectName("PluginRuntimeExtensionAutoUpdate");
     autoUpdate_->setFixedHeight(package_->height());
     bindWorkbenchContentPalette(autoUpdate_);
@@ -1548,7 +1548,7 @@ void ExtensionDialog::showCompanions()
         const bool available = !row.sha256.isEmpty();
         const auto status = plugin_runtime::desktopText(!available ? "extensions.companionUnavailable" :
             row.reuse ? "extensions.companionReuse" : row.optional ? "extensions.companionOptional" : "extensions.companionRequired");
-        auto option = new ActionCheckBox(status, page);
+        auto option = createWorkbenchCheckBox(status, page);
         option->setObjectName("PluginRuntimeExtensionCompanion");
         option->setProperty("PluginRuntimeExtensionId", row.item.id);
         option->setChecked(row.selected);
