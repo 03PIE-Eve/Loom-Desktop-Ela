@@ -33,7 +33,7 @@ endif()
 
 add_library(plugin_runtime_desktop_impl STATIC
     pages.cpp services.cpp notifications.cpp management.cpp workbench.cpp workbench_titlebar.cpp workbench_dividers.cpp workbench_updates.cpp workbench_github_account.cpp
-    home.cpp start_backdrop.cpp start_glass.cpp start_knot.cpp start_liquid.cpp start_gl.cpp
+    home.cpp start_backdrop.cpp start_glass.cpp start_knot.cpp knot_motion.cpp start_liquid.cpp start_gl.cpp
     preferences.cpp desktop_language.cpp brand.cpp output.cpp panel.cpp settings_page.cpp settings_controls.cpp about_dialog.cpp
     extension_dialog.cpp extension_readme.cpp extension_features.cpp extension_facts.cpp
     accessible_toggle.cpp output_view.cpp workbench_status.cpp workbench_styled_controls.cpp status_contributions.cpp)

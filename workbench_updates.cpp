@@ -8,13 +8,12 @@
 #include "extension_readme_p.hpp"
 #include "workbench_dialog_p.hpp"
 #include <ElaDialog.h>
-#include <ElaProgressRing.h>
+#include <QProgressBar>
 #include <ElaToolButton.h>
 #include <ElaWindow.h>
 #include <QAction>
 #include <QHBoxLayout>
 #include <QScreen>
-#include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -55,7 +54,7 @@ WorkbenchUpdates::WorkbenchUpdates(ElaWindow* window, std::shared_ptr<qt::QtSche
                                    PlatformUpdateAccess access)
     : QObject(window), window_(window),
       icon_(window->findChild<ElaToolButton*>("PluginRuntimePlatformUpdate")),
-      ring_(icon_->findChild<ElaProgressRing*>("PluginRuntimePlatformUpdateRing")),
+      progress_(icon_->findChild<QProgressBar*>("PluginRuntimePlatformUpdateProgress")),
       availableDot_(icon_->findChild<QWidget*>("PluginRuntimePlatformUpdateDot")), checkAction_(check), updateAction_(update),
       scheduler_(std::move(scheduler)), controls_(std::move(controls)), access_(std::move(access))
 {
@@ -80,10 +79,7 @@ void WorkbenchUpdates::close()
     open_ = false;
     if (cancelled_) cancelled_->store(true);
     if (dialog_) dialog_->reject();
-    if (ring_) {
-        ring_->setIsBusying(false);
-        ring_->hide();
-    }
+    if (progress_) progress_->hide();
     if (availableDot_) availableDot_->hide();
     if (icon_) icon_->setEnabled(false);
 }
@@ -154,10 +150,13 @@ void WorkbenchUpdates::present()
     icon_->setToolTip(available ? caption : QString{});
     if (available) updateAction_->setText(caption);
     if (availableDot_) availableDot_->setVisible(available && !updating);
-    if (ring_) {
-        if (state_ != State::Downloading && ring_->getIsBusying()) ring_->setIsBusying(false);
-        if (state_ == State::Installing && ring_->getValue() != 100) ring_->setValue(100);
-        ring_->setVisible(updating);
+    if (progress_) {
+        if (state_ == State::Installing) {
+            progress_->setRange(0, 100);
+            progress_->setValue(100);
+        }
+        progress_->setAccessibleName(caption);
+        progress_->setVisible(updating);
     }
     const auto notify = statusObserver_;
     if (notify) notify();
@@ -165,11 +164,11 @@ void WorkbenchUpdates::present()
 
 void WorkbenchUpdates::progress(qint64 received, qint64 total)
 {
-    if (!ring_) return;
-    const bool indeterminate = received <= 0 || total <= 0;
-    if (ring_->getIsBusying() != indeterminate) ring_->setIsBusying(indeterminate);
-    // The install stage owns 100%, after the downloaded file has been verified.
-    ring_->setValue(std::min(99, downloadPercent(received, total)));
+    if (!progress_) return;
+    const bool unknown = received <= 0 || total <= 0;
+    progress_->setRange(0, unknown ? 0 : 100);
+    // 收到最后一字节也要等安装器校验通过，安装阶段才完成第二股。
+    progress_->setValue(unknown ? 0 : std::min(99, downloadPercent(received, total)));
 }
 
 void WorkbenchUpdates::activate()
@@ -207,10 +206,7 @@ void WorkbenchUpdates::beginDownload(const ExtensionRelease& reviewed)
     state_ = State::Downloading;
     const auto host = controls_;
     const auto scheduler = scheduler_;
-    if (ring_) {
-        const QSignalBlocker block(ring_.data());
-        progress(0, reviewed.bytes);
-    }
+    progress(0, reviewed.bytes);
     present();
     if (!self || !open_) return;
     const auto pending = host->preparePlatformUpdate([cancelled] { return cancelled->load(); }, [self, cancelled](qint64 received, qint64 total) {

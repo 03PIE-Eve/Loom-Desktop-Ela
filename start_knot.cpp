@@ -37,6 +37,20 @@ QColor ink(double alpha)
 }
 }
 
+const std::array<QPainterPath, 8>& knotOutlines()
+{
+    static const auto outlines = [] {
+        const auto mirror = QTransform::fromScale(1, -1);
+        const auto right = path(rightTail, true);
+        const auto left = path(leftTail, true);
+        const auto middle = path(crossing, true);
+        return std::array<QPainterPath, 8>{
+            path(leftLoop, true), right, mirror.map(right), left, middle,
+            path(rightBend, true), mirror.map(middle), mirror.map(left)};
+    }();
+    return outlines;
+}
+
 void StartKnot::place(double scale, double offset)
 {
     scale_ = scale;
@@ -55,18 +69,9 @@ void StartKnot::place(double scale, double offset)
             painter.strokePath(route, QPen(ink(alpha), width * unit_, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     }
 
-    static const auto outlines = [] {
-        const auto mirror = QTransform::fromScale(1, -1);
-        const auto right = path(rightTail, true);
-        const auto left = path(leftTail, true);
-        const auto middle = path(crossing, true);
-        return std::array<QPainterPath, 8>{
-            path(leftLoop, true), right, mirror.map(right), left, middle,
-            path(rightBend, true), mirror.map(middle), mirror.map(left)};
-    }();
     painter.setTransform(projection_);
     const QPen border(ink(.065), 10, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    for (const auto& outline : outlines) {
+    for (const auto& outline : knotOutlines()) {
         painter.strokePath(outline, border);
         painter.fillPath(outline, ink(.49));
     }

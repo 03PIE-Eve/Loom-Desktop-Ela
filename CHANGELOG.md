@@ -3,6 +3,8 @@
 ## 2.2.4
 
 - Update the knot highlights on every rendered frame. Both OpenGL and CPU now request a frame every 16 ms and sample the clock when rendering can start.
+- Show a monochrome growing knot in the conversation footer during processing. The top-left icon follows verified workbench update progress. Both marks respect reduced motion.
+- Apply the current theme to conversation controls the first time they open on an already visible desktop.
 - Share CPU rendering across at most three threads on systems with at least four logical processors. Keep the original dot pattern, resolution budget, and motion on fallback.
 - Remove stale workspace references from extension cards after confirmation. Broken installations also offer uninstall. Keeping settings leaves a reference for later reinstallation.
 - To restore UI extensions after a cold start on Windows, update the Loom host to 2.2.4 as well. Workbench contract 9 and the SDK 2.2.0 build baseline are unchanged.

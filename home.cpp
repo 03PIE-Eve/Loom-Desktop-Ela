@@ -853,6 +853,9 @@ void HomePage::attach(QWidget* view, std::function<bool()> available)
     if (view_ == view) return;
     available_ = std::move(available);
     view_ = view;
+    // 可见宿主的样式表会在改父对象期间继承。先初始化原视图，避免子控件套用旧主题。
+    view_->ensurePolished();
+    if (!view_) return;
     view_->setParent(this);
     bindWorkbenchPalette(view_);
     backdrop_->watch(view_);

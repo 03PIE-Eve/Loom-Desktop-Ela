@@ -8,7 +8,7 @@
 
 class QAction;
 class ElaDialog;
-class ElaProgressRing;
+class QProgressBar;
 class ElaToolButton;
 class ElaWindow;
 class QWidget;
@@ -40,7 +40,7 @@ private:
 
     QPointer<ElaWindow> window_;
     QPointer<ElaToolButton> icon_;
-    QPointer<ElaProgressRing> ring_;
+    QPointer<QProgressBar> progress_;
     QPointer<QWidget> availableDot_;
     QPointer<ElaDialog> dialog_;
     QPointer<QAction> checkAction_, updateAction_;

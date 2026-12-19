@@ -58,6 +58,7 @@ private:
     QPointer<QWidget> host_, view_;
     QTimer frame_;
     QElapsedTimer clock_;
+    qint64 processingNs_ = 0;
     StartActivity activity_ = StartActivity::Idle;
     StartMotion motion_;
     std::unique_ptr<QOffscreenSurface> surface_;

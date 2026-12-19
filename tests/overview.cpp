@@ -7,6 +7,7 @@
 #include <ElaTheme.h>
 #include <QApplication>
 #include <QLineEdit>
+#include <QLabel>
 #include <QPushButton>
 #include <QTest>
 #include <QToolButton>
@@ -20,6 +21,46 @@ class OverviewTests final : public QObject {
     Q_OBJECT
 private Q_SLOTS:
     void initTestCase() { eApp->init(); }
+
+    /** @brief 先显示带样式的宿主，再挂载初始主题不同的会话，检查子控件实际颜色。 */
+    void lateTheme()
+    {
+        class View final : public QWidget {
+        public:
+            QLabel label{this};
+            View()
+            {
+                label.setObjectName("ProbeLabel");
+                setStyleSheet("QLabel#ProbeLabel { color: #242930; }");
+            }
+            void changeEvent(QEvent* event) override
+            {
+                QWidget::changeEvent(event);
+                if (event->type() != QEvent::PaletteChange || !parentWidget()) return;
+                const bool dark = parentWidget()->palette().color(QPalette::Window).lightness() < 128;
+                const auto css = dark ? "QLabel#ProbeLabel { color: #e9e9eb; }" : "QLabel#ProbeLabel { color: #242930; }";
+                if (styleSheet() != css) setStyleSheet(css);
+            }
+        };
+        const auto mode = eTheme->getThemeMode();
+        eTheme->setThemeMode(ElaThemeType::Dark);
+        HomePage home;
+        home.setProperty("PluginRuntimeReducedMotion", true);
+        home.setStyleSheet("QToolTip { background-color: #202020; }");
+        home.resize(820, 560);
+        home.show();
+        View view;
+        home.attach(&view, [] { return true; });
+        QVERIFY(home.reveal(&view));
+        const auto color = [&] { return view.label.palette().color(QPalette::WindowText); };
+        QTRY_COMPARE(color(), QColor("#e9e9eb"));
+        eTheme->setThemeMode(ElaThemeType::Light);
+        QTRY_COMPARE(color(), QColor("#242930"));
+        eTheme->setThemeMode(ElaThemeType::Dark);
+        QTRY_COMPARE(color(), QColor("#e9e9eb"));
+        home.detach(&view);
+        eTheme->setThemeMode(mode);
+    }
 
     /** @brief 卡片保留键盘及鼠标入口，管理视图复用同一控件和分类状态。 */
     void extensions()
