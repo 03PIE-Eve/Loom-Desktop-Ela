@@ -170,6 +170,7 @@ bool StartBackdrop::eventFilter(QObject* watched, QEvent* event)
     if (event->type() == QEvent::DynamicPropertyChange) {
         const auto name = static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName();
         if (watched == host_ && name == "PluginRuntimeReducedMotion") syncMotion();
+        if (watched == host_ && name == "PluginRuntimeWallpaperVisible") update();
         if (watched == view_ && (name == activityProperty || name == readingProperty ||
                                   name == strengthProperty || name == areaProperty))
             readViewHints();
@@ -299,10 +300,11 @@ void StartBackdrop::paintEvent(QPaintEvent* event)
 {
     QPainter painter(this);
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    painter.fillRect(event->rect(), dark ? QColor(27, 28, 31) : QColor(245, 247, 250));
+    const bool wallpaper = window()->property("PluginRuntimeWallpaperVisible").toBool();
+    if (!wallpaper) painter.fillRect(event->rect(), dark ? QColor(27, 28, 31) : QColor(245, 247, 250));
     if (!front_.clear.isNull() && artArea().intersects(event->rect())) paintSurface(painter);
     auto ink = palette().color(QPalette::WindowText);
-    if (browsing_ || divider_ < height() - 24) {
+    if (!wallpaper && (browsing_ || divider_ < height() - 24)) {
         painter.fillRect(0, divider_, width(), height() - divider_,
                          dark ? QColor(22, 22, 22, 102) : QColor(255, 255, 255, 122));
     }

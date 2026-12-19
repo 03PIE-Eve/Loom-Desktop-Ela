@@ -204,6 +204,37 @@ private Q_SLOTS:
     }
     /** @brief 检查会话视图切换。 */
     void views() { binding(); }
+    /** @brief 切换或清除宿主壁纸时，插件区随背景更新并恢复原型底色。 */
+    void wallpaper()
+    {
+        QWidget host;
+        host.setAutoFillBackground(true);
+        host.resize(480, 320);
+        host.setProperty("PluginRuntimeReducedMotion", true);
+        StartBackdrop backdrop(&host);
+        backdrop.setGeometry(host.rect());
+        backdrop.place(105, true);
+        auto palette = host.palette();
+        palette.setColor(QPalette::Window, QColor(27, 28, 31));
+        backdrop.setPalette(palette);
+        const auto sample = [&] {
+            const auto frame = host.grab().toImage();
+            return frame.pixelColor(frame.width() / 2, frame.height() * 9 / 10);
+        };
+        const QColor blue(55, 78, 240), red(238, 75, 57);
+        palette.setColor(QPalette::Window, blue);
+        host.setPalette(palette);
+        host.show();
+        const auto original = sample();
+        QVERIFY(original != blue);
+        host.setProperty("PluginRuntimeWallpaperVisible", true);
+        QTRY_COMPARE(sample(), blue);
+        palette.setColor(QPalette::Window, red);
+        host.setPalette(palette);
+        QTRY_COMPARE(sample(), red);
+        host.setProperty("PluginRuntimeWallpaperVisible", false);
+        QTRY_COMPARE(sample(), original);
+    }
     /** @brief 核对最终合成亮度与阅读区重心，避免独立图层正确却被二次压暗或遮挡。 */
     void composition()
     {
