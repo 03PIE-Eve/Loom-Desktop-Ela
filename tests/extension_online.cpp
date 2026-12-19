@@ -5,7 +5,6 @@
 #include "platform_update_access_p.hpp"
 #include <plugin_runtime/ui/extensions.hpp>
 #include <ElaInteractiveCard.h>
-#include <ElaProgressRing.h>
 #include <ElaPushButton.h>
 #include <ElaTheme.h>
 #include <ElaWindow.h>
@@ -208,13 +207,13 @@ void runOnlineFlows()
          fileInstall->toolTip() == fileInstall->accessibleName() && githubInstall->toolTip() == githubInstall->accessibleName() &&
          fileInstall->isEnabled() && githubInstall->isEnabled(), "install controls name their own available sources");
     auto brand = child<QToolButton>(window, "PluginRuntimePlatformUpdate");
-    auto ring = child<ElaProgressRing>(window, "PluginRuntimePlatformUpdateRing");
+    auto knot = child<QProgressBar>(window, "PluginRuntimePlatformUpdateProgress");
     auto dot = child<QWidget>(brand, "PluginRuntimePlatformUpdateDot");
     auto platformReview = child<QAction>(window, "PluginRuntimeInstallPlatformUpdate");
     const auto brandPosition = [&] { return brand->mapTo(window, brand->rect().center()); };
     const auto initialPosition = brandPosition();
     const auto initialIcon = brand->icon().cacheKey();
-    need(brand->isVisible() && !brand->isEnabled() && !ring->isVisible() && !dot->isVisible(),
+    need(brand->isVisible() && !brand->isEnabled() && !knot->isVisible() && !dot->isVisible(),
          "the stable logo is idle before a release");
     const auto checkAction = child<QAction>(window, "PluginRuntimeCheckUpdates");
     const auto refresh = child<QToolButton>(window, "PluginRuntimeHomeCheckUpdates");
@@ -243,7 +242,7 @@ void runOnlineFlows()
     auto* feedback = child<QLabel>(window, "PluginRuntimeStatusFeedback");
     need(feedback->isVisible() && feedback->text() == QStringLiteral("Available extension updates: 1."),
          "completed check tells the user when an extension update is available");
-    need(!dialog("PluginRuntimePlatformUpdateDialog") && !ring->isVisible() && !dot->isVisible(),
+    need(!dialog("PluginRuntimePlatformUpdateDialog") && !knot->isVisible() && !dot->isVisible(),
          "plugin refresh does not present a platform update");
 
     child<QAction>(window, "PluginRuntimeOpenAbout")->trigger();
@@ -265,7 +264,7 @@ void runOnlineFlows()
     notify();
     platformCheck.resolve();
     until("the same logo presents the available platform update", [&] { return brand->isEnabled() && dot->isVisible(); });
-    need(!ring->isVisible() && brandPosition() == initialPosition && brand->icon().cacheKey() == initialIcon,
+    need(!knot->isVisible() && brandPosition() == initialPosition && brand->icon().cacheKey() == initialIcon,
          "ready state only adds a dot to the same logo geometry and artwork");
     need(dot->geometry().left() > brand->rect().center().x() && dot->geometry().bottom() < brand->rect().center().y() &&
          brand->rect().contains(dot->geometry()), "the dot stays in the upper-right of the logo control");
@@ -286,7 +285,7 @@ void runOnlineFlows()
          "markdown release notes precede any installer download");
     dialog("PluginRuntimePlatformUpdateDialog")->reject();
     until("declining keeps the same candidate ready", [&] {
-        return brand->isEnabled() && dot->isVisible() && !ring->isVisible() && platformDownloads == 0;
+        return brand->isEnabled() && dot->isVisible() && !knot->isVisible() && platformDownloads == 0;
     });
     about->reject();
 
@@ -315,7 +314,7 @@ void runOnlineFlows()
     platformStatus.candidate->sha256 = QString(64, 'b');
     notify();
     dialog("PluginRuntimePlatformUpdateDialog")->accept();
-    need(platformDownloads == 0 && brand->isEnabled() && dot->isVisible() && !ring->isVisible(),
+    need(platformDownloads == 0 && brand->isEnabled() && dot->isVisible() && !knot->isVisible(),
          "a replaced artifact needs a new review even when the version is the same");
     if (auto message = dialog("PluginRuntimePlatformUpdateDialog")) message->accept();
 
@@ -325,11 +324,11 @@ void runOnlineFlows()
         dialog("PluginRuntimePlatformUpdateDialog")->accept();
     };
     confirmPlatform();
-    need(platformDownloads == 1 && ring->isVisible() && ring->getIsBusying() && !dot->isVisible() &&
-         ring->mapTo(window, ring->rect().center()) == initialPosition && brandPosition() == initialPosition,
-         "the centered download ring is immediately visible while waiting for progress");
+    need(platformDownloads == 1 && knot->isVisible() && knot->maximum() == 0 && !dot->isVisible() &&
+         knot->mapTo(window, knot->rect().center()) == initialPosition && brandPosition() == initialPosition,
+         "the centered download knot is immediately visible while waiting for progress");
     reportPlatformProgress(63, 100);
-    need(ring->getValue() == 63 && !ring->getIsBusying(), "download progress uses the centered ring");
+    need(knot->value() == 63 && knot->maximum() == 100, "download progress uses the centered knot");
     const auto activateWhileBusy = [&] {
         need(!brand->isEnabled() && !platformReview->isEnabled(), "the update review entries are disabled while updating");
         QTest::mouseClick(brand, Qt::LeftButton);
@@ -345,22 +344,22 @@ void runOnlineFlows()
     aboutReview->click();
     about->reject();
     reportPlatformProgress(84, 100);
-    need(cancelPlatform && !cancelPlatform() && ring->getValue() == 84 && !dialog("PluginRuntimePlatformUpdateDialog"),
+    need(cancelPlatform && !cancelPlatform() && knot->value() == 84 && !dialog("PluginRuntimePlatformUpdateDialog"),
          "repeated activation neither cancels the verified download nor interrupts progress");
     reportPlatformProgress(100, 100);
-    need(ring->isVisible() && ring->getValue() == 99, "the last byte leaves progress at 99 until verification finishes");
+    need(knot->isVisible() && knot->value() == 99, "the last byte leaves progress at 99 until verification finishes");
     need(platformInstalled == 0, "platform install waits for verified download");
     platformDownload.resolve();
     until("accepted platform update handed off", [&] { return platformInstalled == 1 && !brand->isEnabled(); });
     activateWhileBusy();
-    need(ring->isVisible() && ring->getValue() == 100 && !dot->isVisible(),
+    need(knot->isVisible() && knot->value() == 100 && !dot->isVisible(),
          "the fully downloaded update remains busy until handoff, without another confirmation");
     shell.cancelCloseRequest().value();
-    need(brand->isEnabled() && dot->isVisible() && !ring->isVisible(),
+    need(brand->isEnabled() && dot->isVisible() && !knot->isVisible(),
          "recoverable close failure restores the platform update action");
     platformDownload = Promise<void>();
     confirmPlatform();
-    need(ring->isVisible() && platformDownloads == 2, "retry can prepare the platform update after close cancellation");
+    need(knot->isVisible() && platformDownloads == 2, "retry can prepare the platform update after close cancellation");
     platformDownload.resolve();
     until("retry can hand off the prepared update again", [&] { return platformInstalled == 2; });
 

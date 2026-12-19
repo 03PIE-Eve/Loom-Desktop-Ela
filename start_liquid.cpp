@@ -2,6 +2,8 @@
  * @brief 移植 v83 的双重扭曲、绳结引导和圆点色散。参数来源见 docs/start-page.md。
  */
 #include "start_liquid_p.hpp"
+#include <QThread>
+#include <atomic>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -104,14 +106,14 @@ struct Flow { float value, dx, dy; };
 struct Field {
     static constexpr int side = 152;
     std::array<Flow, side * side> cells;
-    void fill(const QImage* guide, double phase, float weave, float offset);
+    void fill(const QImage* guide, double phase, float weave, float offset, int begin, int end);
     float at(float u, float v, float Flow::*channel = &Flow::value) const
     {
         return sample(u, v, side, [&](int x, int y) { return cells[y * side + x].*channel; });
     }
 };
 
-void Field::fill(const QImage* guide, double phase, float weave, float offset)
+void Field::fill(const QImage* guide, double phase, float weave, float offset, int begin, int end)
 {
     const float c = float(std::cos(phase)), s = float(std::sin(phase));
     const auto n = [=](float x, float y, float shift) {
@@ -124,7 +126,7 @@ void Field::fill(const QImage* guide, double phase, float weave, float offset)
     const Reflection shade{-.11f+.21f*s, .03f-.13f*c, .51f, .33f, -1.f+.55f*s};
     const float carry = 1.f - .91f * smooth(.10f, .96f, weave);
     const float gather = .98f * smooth(.02f, .88f, weave);
-    for (int j = 0; j < side; ++j) {
+    for (int j = begin; j < end; ++j) {
         for (int i = 0; i < side; ++i) {
             const float px = (2.f * float(i) + 1.f) / side - 1.f;
             const float py = (2.f * float(j) + 1.f) / side - 1.f;
@@ -196,11 +198,11 @@ Dot illuminate(const Field& field, float u, float v, float weave, float base, fl
             band(1, .96f), band(.06f, 1), band(-1.20f, 1.04f), alpha};
 }
 
-void paintDots(QImage& image, const Field& field, float artHeight, float centerY,
+/** @brief 各分区只写自己的像素行，跨界圆点按原有次序分别裁切。 */
+void paintDots(QRgb* bits, QSize size, int begin, int end, const Field& field, float artHeight, float centerY,
                float spread, float openness, float weave, bool dark, float dispersion)
 {
-    image.fill(Qt::transparent);
-    const int w = image.width(), h = image.height();
+    const int w = size.width(), h = size.height();
     const float centerX = .5f * float(w), pitch = artHeight / density;
     const float extent = (cosine - sine) * .5f * pitch;
     const float aa = .70710678f * (cosine - sine) / pitch;
@@ -208,14 +210,14 @@ void paintDots(QImage& image, const Field& field, float artHeight, float centerY
     const float base = std::min(.925f, .89f * smooth(.05f, 1.f, openness) + .60f * weave * (1 - weave));
     const int cols = int(std::ceil(std::min(1.08f * spread, (float(w) - sine * 2.f * float(h)) / artHeight) * .5f * density)) + 1;
     const int rows = int(.5f * density) + int(std::ceil(-sine * float(cols)));
-    auto* bits = reinterpret_cast<QRgb*>(image.bits());
+
     for (int j = -rows; j < rows; ++j) {
         const float y = float(j) + .5f;
         for (int i = -cols; i < cols; ++i) {
             const float x = float(i) + .5f;
             const float cx = centerX + (x * cosine + y * sine) * pitch;
             const float cy = centerY + (x * sine - y * cosine) * pitch;
-            if (cx < -extent || cy < -extent || cx > float(w) + extent || cy > float(h) + extent) continue;
+            if (cx < -extent || cy < float(begin) - extent || cx > float(w) + extent || cy > float(end) + extent) continue;
             // 流场沿旋转后的点阵采样，外框的羽化仍与窗口边缘对齐。
             const auto dot = illuminate(field, 2*x / density / spread, 2*y / density, weave, base, edgeX,
                                         2 * (cx - centerX) / artHeight / spread, 2 * (centerY - cy) / artHeight, dispersion);
@@ -224,8 +226,8 @@ void paintDots(QImage& image, const Field& field, float artHeight, float centerY
             const float g = 1.46f * std::pow(dot.green, .93f);
             const float b = 1.46f * std::pow(dot.blue, .93f);
             const int alpha = qRound(255.f * dot.alpha);
-            const int right = std::min(w, int(cx + extent + .5f)), bottom = std::min(h, int(cy + extent + .5f));
-            for (int py = std::max(0, int(cy - extent + .5f)); py < bottom; ++py) {
+            const int right = std::min(w, int(cx + extent + .5f)), bottom = std::min(end, int(cy + extent + .5f));
+            for (int py = std::max(begin, int(cy - extent + .5f)); py < bottom; ++py) {
                 for (int px = std::max(0, int(cx - extent + .5f)); px < right; ++px) {
                     const float dx = (float(px) + .5f - cx) / pitch;
                     const float dy = (float(py) + .5f - cy) / pitch;
@@ -243,6 +245,32 @@ void paintDots(QImage& image, const Field& field, float artHeight, float centerY
             }
         }
     }
+}
+
+/** @brief 调用线程也处理分区。每批全部完成后才可读取流场或移交背面图像。 */
+template<class Render>
+void bands(QThreadPool* pool, QSemaphore& completed, int height, Render render)
+{
+    if (!pool) return render(0, height);
+    constexpr int count = 6;
+    std::atomic<int> next{0};
+    const auto draw = [&] {
+        for (;;) {
+            const int index = next.fetch_add(1, std::memory_order_relaxed);
+            if (index >= count) break;
+            render(height * index / count, height * (index + 1) / count);
+        }
+    };
+    int started = 0;
+    for (int i = 0; i < pool->maxThreadCount(); ++i) {
+        const auto assist = [&] {
+            draw();
+            completed.release();
+        };
+        if (pool->tryStart(assist)) ++started;
+    }
+    draw();
+    completed.acquire(started);
 }
 } // namespace
 
@@ -299,8 +327,19 @@ void StartLiquid::render(QImage& image, const StartMotion& motion, QSize viewpor
     const auto* guide = layout.weave > 0
         ? &knot_.render(motion.weaveSeconds, w, layout.virtualHeight, motion.chatMix) : nullptr;
     Field field;
-    field.fill(guide, motion.phase, layout.weave, float(.1 * layout.virtualHeight / layout.artHeight));
-    paintDots(image, field, float(layout.artHeight * ratio), float(layout.centerY * ratio),
-              float(layout.spread), float(motion.openness), layout.weave, dark, float(motion.chromatic));
+    if (!pool_ && QThread::idealThreadCount() >= 4) {
+        pool_ = std::make_unique<QThreadPool>();
+        pool_->setMaxThreadCount(2);
+        pool_->setExpiryTimeout(3000);
+    }
+    bands(pool_.get(), completed_, Field::side, [&](int first, int last) {
+        field.fill(guide, motion.phase, layout.weave, float(.1 * layout.virtualHeight / layout.artHeight), first, last);
+    });
+    image.fill(Qt::transparent);
+    auto* bits = reinterpret_cast<QRgb*>(image.bits());
+    bands(pool_.get(), completed_, size.height(), [&](int first, int last) {
+        paintDots(bits, size, first, last, field, float(layout.artHeight * ratio), float(layout.centerY * ratio),
+                  float(layout.spread), float(motion.openness), layout.weave, dark, float(motion.chromatic));
+    });
 }
 }

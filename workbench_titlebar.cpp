@@ -1,6 +1,8 @@
 #include "workbench_titlebar_p.hpp"
 #include "desktop_text.hpp"
 #include "brand_p.hpp"
+#include "knot_motion_p.hpp"
+#include "theme_palette_p.hpp"
 #include <QApplication>
 #include <QStyle>
 #include <QVariant>
@@ -8,7 +10,6 @@
 #include <ElaAppBar.h>
 #include <ElaMenu.h>
 #include <ElaMenuBar.h>
-#include <ElaProgressRing.h>
 #include <ElaTheme.h>
 #include <ElaToolButton.h>
 #include <ElaWindow.h>
@@ -32,6 +33,24 @@ constexpr int brandInset = 5;
 constexpr int dragReserve = 48;
 constexpr int compactQuickOpenWidth = 36;
 constexpr int preferredQuickOpenWidth = 340;
+
+/** @brief 下载和安装期间只绘制进度绳结，保留窗口图标、点击区域及原品牌图。 */
+class UpdateButton final : public ElaToolButton {
+public:
+    explicit UpdateButton(QWidget* parent) : ElaToolButton(parent), progress_(new KnotProgress(this))
+    {
+        progress_->setObjectName("PluginRuntimePlatformUpdateProgress");
+        progress_->setFixedSize(brandWidth, controlHeight);
+        bindWorkbenchPalette(progress_);
+        progress_->hide();
+    }
+private:
+    void paintEvent(QPaintEvent* event) override
+    {
+        if (progress_->isHidden()) ElaToolButton::paintEvent(event);
+    }
+    KnotProgress* progress_;
+};
 
 class CompactMenuButton final : public ElaToolButton {
 public:
@@ -136,7 +155,7 @@ public:
             hide();
             connect(window, &QWidget::windowIconChanged, passive, hide);
         }
-        update_ = new ElaToolButton(window);
+        update_ = new UpdateButton(window);
         update_->setObjectName("PluginRuntimePlatformUpdate");
         update_->setFixedSize(brandWidth, controlHeight);
         update_->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -146,15 +165,6 @@ public:
         update_->setEnabled(false);
         connect(eTheme, &ElaTheme::themeModeChanged, this, &WorkbenchTitlebar::syncBrand);
         syncBrand();
-        auto ring = new ElaProgressRing(update_);
-        ring->setObjectName("PluginRuntimePlatformUpdateRing");
-        ring->setFixedSize(controlHeight, controlHeight);
-        ring->move((update_->width() - ring->width()) / 2, 0);
-        ring->setIsDisplayValue(false);
-        ring->setIsTransparent(true);
-        ring->setBusyingWidth(3);
-        ring->setAttribute(Qt::WA_TransparentForMouseEvents);
-        ring->hide();
         constexpr int dotSize = 6;
         constexpr int dotInset = 3;
         auto dot = new PlatformUpdateDot(update_);

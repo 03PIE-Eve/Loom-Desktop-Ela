@@ -4,6 +4,9 @@
 #pragma once
 #include "start_knot_p.hpp"
 #include <QImage>
+#include <QSemaphore>
+#include <QThreadPool>
+#include <memory>
 
 namespace plugin_runtime::ui::detail {
 /** @brief 仅当前挂载的视图可提供活动提示。 */
@@ -43,5 +46,8 @@ public:
                 bool dark, int readingBottom = 0);
 private:
     StartKnot knot_;
+    // 逆序析构时先等待私有线程池，最后一次唤醒不会越过信号量的生命周期。
+    QSemaphore completed_;
+    std::unique_ptr<QThreadPool> pool_;
 };
 }

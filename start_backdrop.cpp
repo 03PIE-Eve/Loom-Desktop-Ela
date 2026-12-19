@@ -2,6 +2,7 @@
  * @brief 从会话属性驱动绳结运动，在普通窗口中合成后台完成的图像。
  */
 #include "start_gl_p.hpp"
+#include "knot_motion_p.hpp"
 #include "start_backdrop_p.hpp"
 #include "desktop_text.hpp"
 #include <QApplication>
@@ -38,10 +39,8 @@ StartBackdrop::StartBackdrop(QWidget* parent) : QWidget(parent)
         update();
     });
     frame_.setTimerType(Qt::PreciseTimer);
-    frame_.setInterval(40);
+    frame_.setInterval(16);
     connect(&frame_, &QTimer::timeout, this, [this] {
-        const double dt = double(std::min<qint64>(clock_.restart(), 90)) / 1000.;
-        motion_.advance(dt, activity_, browsing_, dispersion_);
         if (rendering_) pendingTick_ = true;
         else requestFrame();
     });
@@ -61,6 +60,7 @@ void StartBackdrop::place(int divider, bool browsing)
     divider_ = divider;
     if (browsing_ != browsing) {
         browsing_ = browsing;
+        processingNs_ = 0;
         fold_.stop();
         const double target = browsing ? 1. : 0.;
         if (!isVisible() || !view_ || window()->property("PluginRuntimeReducedMotion").toBool()) {
@@ -82,6 +82,7 @@ void StartBackdrop::place(int divider, bool browsing)
 
 void StartBackdrop::watch(QWidget* view)
 {
+    processingNs_ = 0;
     if (view_) view_->removeEventFilter(this);
     view_ = view;
     if (view_) view_->installEventFilter(this);
@@ -129,6 +130,10 @@ void StartBackdrop::readViewHints()
                               strength == QStringLiteral("strong") ? .92 : .50;
     if (next == activity_ && readingBottom == readingBottom_ && dispersion == dispersion_) return;
     dispersion_ = dispersion;
+    if (next != activity_) {
+        processingNs_ = 0;
+        update();
+    }
     activity_ = next;
     readingBottom_ = readingBottom;
     // 阅读区随输入框连续变化。动态帧在下一拍采样，避免丢弃所有在途帧。
@@ -239,6 +244,13 @@ void StartBackdrop::requestFrame()
     const bool messages = transparent && !glass_.messages.isEmpty();
     // StartLayout 以画布上边缘为原点。阅读区的上、下边缘都要加回页签高度。
     const int bottom = readingBottom_ > 0 && readingBottom_ < height() ? readingBottom_ + 2 * tabHeight : 0;
+    // 忙帧仅排一个请求。按实际提交时间采样，避免复用过时的定时器相位。
+    if (frame_.isActive()) {
+        const auto elapsed = std::min<qint64>(clock_.nsecsElapsed(), 90000000);
+        clock_.restart();
+        motion_.advance(double(elapsed) * 1e-9, activity_, browsing_, dispersion_);
+        if (!browsing_ && activity_ == StartActivity::Work) processingNs_ += elapsed;
+    }
     if (!renderer_) {
         worker_.start();
         if (!worker_.isRunning()) {
@@ -263,9 +275,9 @@ void StartBackdrop::requestFrame()
         back_.frost(size, panels, messages);
         QMetaObject::invokeMethod(this, [this, gpu] {
             rendering_ = false;
-            if (usingGl_ != gpu) {
+            if (front_.clear.isNull() || usingGl_ != gpu) {
                 usingGl_ = gpu;
-                frame_.setInterval(gpu ? 16 : 40);
+                setProperty("PluginRuntimeStartRenderer", gpu ? QStringLiteral("OpenGL") : QStringLiteral("CPU"));
             }
             if (refresh_) {
                 refresh_ = false;
@@ -320,6 +332,13 @@ void StartBackdrop::paintEvent(QPaintEvent* event)
     border.setAlpha(42);
     painter.setPen(border);
     painter.drawLine(0, divider_, width(), divider_);
+    // 仅在声明底栏的会话中显示。右端留给处理标记，不覆盖左侧用量或中央手柄。
+    if (!browsing_ && activity_ == StartActivity::Work && view_ && width() >= 160 &&
+        view_->property("PluginRuntimeStartPageFooter").toInt() == 24) {
+        const auto mark = window()->property("PluginRuntimeReducedMotion").toBool()
+            ? KnotFrame::installation(1.) : KnotFrame::growth(processingNs_ / 1000000);
+        mark.paint(painter, QRectF(width() - 48, height() - 21, 36, 18), dark);
+    }
     if (folded_ <= .4) return;
     const bool narrow = width() <= 580;
     painter.setOpacity(std::clamp((folded_ - .4) / .6, 0., 1.));

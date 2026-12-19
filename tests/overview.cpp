@@ -7,6 +7,8 @@
 #include <ElaTheme.h>
 #include <QApplication>
 #include <QLineEdit>
+#include <QLabel>
+#include <QPushButton>
 #include <QTest>
 #include <QToolButton>
 
@@ -19,6 +21,46 @@ class OverviewTests final : public QObject {
     Q_OBJECT
 private Q_SLOTS:
     void initTestCase() { eApp->init(); }
+
+    /** @brief 先显示带样式的宿主，再挂载初始主题不同的会话，检查子控件实际颜色。 */
+    void lateTheme()
+    {
+        class View final : public QWidget {
+        public:
+            QLabel label{this};
+            View()
+            {
+                label.setObjectName("ProbeLabel");
+                setStyleSheet("QLabel#ProbeLabel { color: #242930; }");
+            }
+            void changeEvent(QEvent* event) override
+            {
+                QWidget::changeEvent(event);
+                if (event->type() != QEvent::PaletteChange || !parentWidget()) return;
+                const bool dark = parentWidget()->palette().color(QPalette::Window).lightness() < 128;
+                const auto css = dark ? "QLabel#ProbeLabel { color: #e9e9eb; }" : "QLabel#ProbeLabel { color: #242930; }";
+                if (styleSheet() != css) setStyleSheet(css);
+            }
+        };
+        const auto mode = eTheme->getThemeMode();
+        eTheme->setThemeMode(ElaThemeType::Dark);
+        HomePage home;
+        home.setProperty("PluginRuntimeReducedMotion", true);
+        home.setStyleSheet("QToolTip { background-color: #202020; }");
+        home.resize(820, 560);
+        home.show();
+        View view;
+        home.attach(&view, [] { return true; });
+        QVERIFY(home.reveal(&view));
+        const auto color = [&] { return view.label.palette().color(QPalette::WindowText); };
+        QTRY_COMPARE(color(), QColor("#e9e9eb"));
+        eTheme->setThemeMode(ElaThemeType::Light);
+        QTRY_COMPARE(color(), QColor("#242930"));
+        eTheme->setThemeMode(ElaThemeType::Dark);
+        QTRY_COMPARE(color(), QColor("#e9e9eb"));
+        home.detach(&view);
+        eTheme->setThemeMode(mode);
+    }
 
     /** @brief 卡片保留键盘及鼠标入口，管理视图复用同一控件和分类状态。 */
     void extensions()
@@ -89,6 +131,81 @@ private Q_SLOTS:
         home.detach(&view);
         QCOMPARE(card->size(), original);
         QVERIFY(!manage->isVisible() && search->isVisible());
+    }
+
+    /** @brief 复用卡片时按管理器授权区分移除引用、卸载损坏安装和补装。 */
+    void missingReferences()
+    {
+        HomePage home;
+        home.setProperty("PluginRuntimeReducedMotion", true);
+        home.resize(960, 580);
+        ExtensionItem first;
+        first.id = first.name = "org.loom.ai.session";
+        first.pluginId = "loom.ai.session";
+        first.missing = true;
+        first.instances = 1;
+        first.actions = {ExtensionAction::Install, ExtensionAction::ShowLogs, ExtensionAction::Uninstall};
+        auto second = first;
+        second.id = second.name = "org.loom.ai.ui";
+        second.pluginId = "loom.ai.ui";
+        QStringList requests;
+        const auto refresh = [&] {
+            home.setExtensions({first, second}, true, {}, [](const QString&, const QString&) {},
+                [&](const QString& id, ExtensionAction action) {
+                    requests.append(id + (action == ExtensionAction::Uninstall ? "/remove" :
+                                          action == ExtensionAction::Install ? "/install" : "/other"));
+                    return plugin_runtime::Result<void>::success();
+                });
+            home.setPlugins({}, {}, [](const std::function<void()>& invoke) { invoke(); }, {});
+        };
+        refresh();
+        home.show();
+        const auto card = [&](const QString& id) -> QWidget* {
+            for (auto* item : home.findChildren<QWidget*>("PluginRuntimePluginCard"))
+                if (item->property("PluginRuntimeExtensionId").toString() == id) return item;
+            return nullptr;
+        };
+        for (const auto& id : {first.id, second.id}) {
+            QTRY_VERIFY(card(id) && card(id)->isVisible());
+            auto* remove = card(id)->findChild<QPushButton*>("PluginRuntimePluginRemove");
+            auto* install = card(id)->findChild<QPushButton*>("PluginRuntimePluginPackage");
+            auto* toggle = card(id)->findChild<QWidget*>("PluginRuntimePluginActivation");
+            QVERIFY(remove && install && toggle);
+            QTRY_VERIFY(remove->isVisible() && install->isVisible() && !toggle->isVisible());
+            QVERIFY(remove->isEnabled() && !remove->isDefault() && !remove->autoDefault() && install->isEnabled());
+            QCOMPARE(remove->text(), QStringLiteral("Remove"));
+            QCOMPARE(install->text(), QStringLiteral("Install"));
+            QVERIFY(remove->accessibleName().contains("Remove Workspace Reference"));
+            const QRect left(remove->mapTo(card(id), {}), remove->size());
+            const QRect right(install->mapTo(card(id), {}), install->size());
+            QVERIFY(card(id)->rect().contains(left) && card(id)->rect().contains(right) && !left.intersects(right));
+            QTest::mouseClick(remove, Qt::LeftButton);
+            QTest::mouseClick(install, Qt::LeftButton);
+        }
+        QCOMPARE(requests, QStringList({first.id + "/remove", first.id + "/install",
+                                        second.id + "/remove", second.id + "/install"}));
+        auto* original = card(first.id);
+        auto* remove = original->findChild<QPushButton*>("PluginRuntimePluginRemove");
+        auto* toggle = original->findChild<QWidget*>("PluginRuntimePluginActivation");
+        first.version = "0.14.0";
+        first.packageHash = "reviewed";
+        refresh();
+        QCOMPARE(card(first.id), original);
+        QCOMPARE(remove->text(), QStringLiteral("Uninstall"));
+        QVERIFY(remove->isVisible() && !toggle->isVisible());
+        first.packageHash.clear();
+        first.version.clear();
+        for (int i = 0; i < 4; ++i) {
+            first.pending = i == 0;
+            first.builtin = i == 1;
+            first.missing = i != 2;
+            if (i == 3) first.actions = {ExtensionAction::Install};
+            refresh();
+            QCOMPARE(card(first.id), original);
+            QVERIFY(!remove->isVisible() && !remove->isEnabled() && toggle->isVisible());
+            remove->click();
+        }
+        QCOMPARE(requests.size(), 4);
     }
 
     /** @brief 反向点击不断帧，减少动效、卸载及不支持页脚的视图都能正确归位。 */

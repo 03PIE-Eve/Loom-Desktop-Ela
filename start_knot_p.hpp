@@ -3,9 +3,14 @@
  */
 #pragma once
 #include <QImage>
+#include <QPainterPath>
+#include <array>
 #include <QTransform>
 
 namespace plugin_runtime::ui::detail {
+/** @brief 依次返回第一股的三段和第二股的五段轮廓，坐标以中心为原点且纵轴向上。 */
+const std::array<QPainterPath, 8>& knotOutlines();
+
 /** @brief 分开缓存静止的绳结与移动的波峰，布局不变时只需重绘四处亮部。 */
 class StartKnot final {
 public:
@@ -23,6 +28,5 @@ private:
     double scale_ = 0;
     double offset_ = 0;
     double unit_ = 0;
-    double tick_ = -1;
 };
 }

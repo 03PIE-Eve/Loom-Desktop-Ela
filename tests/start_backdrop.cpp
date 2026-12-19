@@ -3,6 +3,7 @@
  */
 #include "start_backdrop_p.hpp"
 #include "start_gl_p.hpp"
+#include "knot_motion_p.hpp"
 #include <QOpenGLFunctions>
 #include <QEventLoop>
 #include <QApplication>
@@ -182,6 +183,110 @@ class BackdropTests : public QObject {
 private Q_SLOTS:
     /** @brief 检查相位和过渡。 */
     void phases() { timing(); }
+    /** @brief 同一个 33 毫秒区间的两帧必须有不同的波峰，回到相同相位应逐像素一致。 */
+    void highlights()
+    {
+        StartKnot knot;
+        const auto read = [&](double seconds) { return knot.render(seconds, 1152., 550., 0.); };
+        const auto first = read(.001);
+        const auto next = read(.017);
+        QVERIFY(first != next);
+        QCOMPARE(read(.001), first);
+        QCOMPARE(read(.017), next);
+        QCOMPARE(read(0.), read(8.));
+    }
+    /** @brief 两轮的领头股互换，安装和处理在同一终点成结。 */
+    void growth()
+    {
+        const auto render = [](KnotFrame state, bool dark = true) {
+            QImage frame(192, 96, QImage::Format_ARGB32_Premultiplied);
+            frame.fill(Qt::transparent);
+            QPainter painter(&frame);
+            state.paint(painter, frame.rect(), dark);
+            painter.end();
+            return frame;
+        };
+        const auto empty = render(KnotFrame::growth(0));
+        const auto full = render(KnotFrame::installation(1.));
+        QCOMPARE(coverage(empty), 0);
+        QVERIFY(coverage(full) > 3500);
+        QCOMPARE(render(KnotFrame::growth(2070)), full);
+        QCOMPARE(render(KnotFrame::growth(2659)), full);
+        QCOMPARE(render(KnotFrame::growth(4140)), empty);
+        QCOMPARE(render(KnotFrame::growth(4240)), empty);
+        QVERIFY(render(KnotFrame::growth(970)) != render(KnotFrame::growth(5210)));
+        const auto light = render(KnotFrame::growth(2070), false);
+        QVERIFY(light != full);
+        QCOMPARE(coverage(light), coverage(full));
+        for (int ms = 0; ms < 4240; ms += 17) {
+            const auto a = KnotFrame::growth(ms);
+            const auto b = KnotFrame::growth(ms + 4240);
+            QCOMPARE(a.first, b.second);
+            QCOMPARE(a.second, b.first);
+            QVERIFY(a.first >= 0 && a.first <= 1 && a.second >= 0 && a.second <= 1);
+        }
+        const auto mid = KnotFrame::installation(.49);
+        QCOMPARE(mid.first, 1.);
+        QCOMPARE(mid.second, 0.);
+        QCOMPARE(render(KnotFrame::installation(-1)), empty);
+        QCOMPARE(render(KnotFrame::installation(2)), full);
+        QVERIFY(coverage(render(KnotFrame::installation(.12))) < coverage(render(mid)));
+        QVERIFY(coverage(render(mid)) < coverage(render(KnotFrame::installation(.77))));
+        QVERIFY(render(mid) != render(KnotFrame::growth(970)));
+    }
+    /** @brief 活动、审批和撤销同步处理标记，动态背景停止时仍能辨识完整结。 */
+    void processing()
+    {
+        QWidget host, view;
+        host.resize(720, 480);
+        host.setProperty("PluginRuntimeReducedMotion", true);
+        StartBackdrop backdrop(&host);
+        backdrop.setGeometry(host.rect());
+        view.setProperty("PluginRuntimeStartPageFooter", 24);
+        view.setProperty("PluginRuntimeStartPageActivity", "work");
+        backdrop.watch(&view);
+        backdrop.place(456, false);
+        host.show();
+        const auto corner = [&] { return backdrop.grab(QRect(672, 459, 36, 18)).toImage(); };
+        QTest::qWait(150);
+        const auto busy = corner();
+        QTest::qWait(40);
+        QCOMPARE(corner(), busy);
+        view.setProperty("PluginRuntimeStartPageActivity", "approval");
+        QTRY_VERIFY(corner() != busy);
+        view.setProperty("PluginRuntimeStartPageActivity", "work");
+        QTRY_COMPARE(corner(), busy);
+        backdrop.watch(nullptr);
+        QTRY_VERIFY(corner() != busy);
+    }
+    /** @brief 安装状态可读值不等待补间，减少动效和重新打开不继承旧百分比。 */
+    void progress()
+    {
+        QWidget window;
+        window.resize(64, 48);
+        KnotProgress mark(&window);
+        mark.resize(40, 30);
+        mark.setRange(0, 0);
+        window.show();
+        QTest::qWait(25);
+        const auto waiting = mark.grab().toImage();
+        mark.setRange(0, 100);
+        mark.setValue(49);
+        QCOMPARE(mark.value(), 49);
+        QTRY_VERIFY(mark.grab().toImage() != waiting);
+        mark.setValue(99);
+        QCOMPARE(mark.value(), 99);
+        mark.hide();
+        window.setProperty("PluginRuntimeReducedMotion", true);
+        mark.show();
+        mark.setValue(100);
+        const auto full = mark.grab().toImage();
+        mark.setValue(49);
+        QVERIFY(mark.grab().toImage() != full);
+        mark.setRange(0, 0);
+        mark.setValue(0);
+        QCOMPARE(mark.grab().toImage(), waiting);
+    }
     /** @brief 检查兼容图像。 */
     void pixels() { raster(); }
     /** @brief 两种后端的同一颜色在磨砂区域保持预乘、亮度和边缘。 */
