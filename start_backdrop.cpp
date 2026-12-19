@@ -20,6 +20,7 @@ constexpr char areaProperty[] = "PluginRuntimeStartPageReadingArea";
 constexpr char glassProperty[] = "PluginRuntimeStartPageGlass";
 constexpr char bubblesProperty[] = "PluginRuntimeStartPageBubbles";
 constexpr char strengthProperty[] = "PluginRuntimeStartPageStrength";
+constexpr char solidProperty[] = "PluginRuntimeReducedTransparency";
 // 原型画布覆盖 40 像素的页签栏，实际页签由工作台绘制，合成时裁去这一段。
 constexpr int tabHeight = 40;
 }
@@ -171,6 +172,10 @@ bool StartBackdrop::eventFilter(QObject* watched, QEvent* event)
         const auto name = static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName();
         if (watched == host_ && name == "PluginRuntimeReducedMotion") syncMotion();
         if (watched == host_ && name == "PluginRuntimeWallpaperVisible") update();
+        if (watched == host_ && name == solidProperty) {
+            syncMotion();
+            update();
+        }
         if (watched == view_ && (name == activityProperty || name == readingProperty ||
                                   name == strengthProperty || name == areaProperty))
             readViewHints();
@@ -229,8 +234,9 @@ void StartBackdrop::requestFrame()
     const QSize size(width(), height() + tabHeight);
     if (size.isEmpty()) return;
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    const bool panels = browsing_ || !glass_.panels.isEmpty();
-    const bool messages = !glass_.messages.isEmpty();
+    const bool transparent = !window()->property(solidProperty).toBool();
+    const bool panels = transparent && (browsing_ || !glass_.panels.isEmpty());
+    const bool messages = transparent && !glass_.messages.isEmpty();
     // StartLayout 以画布上边缘为原点。阅读区的上、下边缘都要加回页签高度。
     const int bottom = readingBottom_ > 0 && readingBottom_ < height() ? readingBottom_ + 2 * tabHeight : 0;
     if (!renderer_) {
@@ -300,13 +306,15 @@ void StartBackdrop::paintEvent(QPaintEvent* event)
 {
     QPainter painter(this);
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    const bool wallpaper = window()->property("PluginRuntimeWallpaperVisible").toBool();
+    const bool solid = window()->property(solidProperty).toBool();
+    const bool wallpaper = !solid && window()->property("PluginRuntimeWallpaperVisible").toBool();
     if (!wallpaper) painter.fillRect(event->rect(), dark ? QColor(27, 28, 31) : QColor(245, 247, 250));
     if (!front_.clear.isNull() && artArea().intersects(event->rect())) paintSurface(painter);
     auto ink = palette().color(QPalette::WindowText);
     if (!wallpaper && (browsing_ || divider_ < height() - 24)) {
-        painter.fillRect(0, divider_, width(), height() - divider_,
-                         dark ? QColor(22, 22, 22, 102) : QColor(255, 255, 255, 122));
+        const auto panel = solid ? (dark ? QColor(37, 37, 37) : QColor(Qt::white))
+                                 : (dark ? QColor(22, 22, 22, 102) : QColor(255, 255, 255, 122));
+        painter.fillRect(0, divider_, width(), height() - divider_, panel);
     }
     auto border = ink;
     border.setAlpha(42);

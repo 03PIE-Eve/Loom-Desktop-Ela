@@ -146,6 +146,10 @@ void binding()
     const auto glass = frame();
     const QRect outside(0, 0, 100, 220);
     QCOMPARE(glass.copy(outside), work.copy(outside));
+    host.setProperty("PluginRuntimeReducedTransparency", true);
+    QTRY_COMPARE(frame(), work);
+    host.setProperty("PluginRuntimeReducedTransparency", false);
+    QTRY_COMPARE(frame(), glass);
     first.setProperty("PluginRuntimeStartPageGlass", QRegion{});
     QCOMPARE(frame(), work);
     first.setProperty("PluginRuntimeStartPageBubbles", QRegion(region));
@@ -231,6 +235,10 @@ private Q_SLOTS:
         QTRY_COMPARE(sample(), blue);
         palette.setColor(QPalette::Window, red);
         host.setPalette(palette);
+        QTRY_COMPARE(sample(), red);
+        host.setProperty("PluginRuntimeReducedTransparency", true);
+        QTRY_COMPARE(sample(), QColor(37, 37, 37));
+        host.setProperty("PluginRuntimeReducedTransparency", false);
         QTRY_COMPARE(sample(), red);
         host.setProperty("PluginRuntimeWallpaperVisible", false);
         QTRY_COMPARE(sample(), original);

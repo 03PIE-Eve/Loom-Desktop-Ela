@@ -501,6 +501,8 @@ void WorkbenchPreferences::applySystemSurfaceSettings(SystemSurfaceSettings syst
     const auto previous = eApp->getWindowDisplayMode(window_);
     const QPointer<WorkbenchPreferences> self(this);
     const bool image = !restricted && !background_.isNull();
+    window_->setProperty("PluginRuntimeReducedTransparency", restricted);
+    if (!self) return;
     window_->setProperty("PluginRuntimeWallpaperVisible", image);
     if (!self) return;
     wallpaper_->setGeometry(window_->rect());
