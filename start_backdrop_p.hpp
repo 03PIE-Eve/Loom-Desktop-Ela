@@ -3,6 +3,8 @@
  */
 #pragma once
 #include "start_liquid_p.hpp"
+#include "start_glass_p.hpp"
+#include <QVariantAnimation>
 #include <QElapsedTimer>
 #include <QPointer>
 #include <QThread>
@@ -22,7 +24,7 @@ public:
     explicit StartBackdrop(QWidget* parent);
     /** @brief 退出渲染线程后才可销毁离屏表面。 */
     ~StartBackdrop() override;
-    /** @brief 切换聊天区和插件页头时立即作废旧尺寸。 */
+    /** @brief 保持原画布相位，根据抽屉状态缩放、移动同一图层。 */
     void place(int divider, bool browsing);
     /** @brief 切换活动提示来源，解除旧视图的监听。 */
     void watch(QWidget* view);
@@ -47,8 +49,12 @@ private:
     void syncMotion();
     /** @brief 只允许一帧在途，布局变更合并到最近一次。 */
     void requestFrame();
-    /** @brief 按窗口可用空间限制绘制范围。 */
-    QRect artArea() const;
+    /** @brief 选择控件遮罩，保持与当前挂载的视图一致。 */
+    void readGlass();
+    /** @brief 将含原型页签的完整画布映射到宿主客户区。 */
+    QRectF artArea() const;
+    /** @brief 绘制清晰图和仅覆盖玻璃区域的同帧模糊图。 */
+    void paintSurface(QPainter& painter) const;
     QPointer<QWidget> host_, view_;
     QTimer frame_;
     QElapsedTimer clock_;
@@ -57,14 +63,18 @@ private:
     std::unique_ptr<QOffscreenSurface> surface_;
     QThread worker_;
     StartRenderer* renderer_ = nullptr;
-    QImage front_, back_;
-    double frontOpacity_ = 0;
+    BackdropFrame front_, back_;
+    GlassAreas glass_;
+    QVariantAnimation fold_;
+    double folded_ = 1.;
+    double dispersion_ = .50;
     bool usingGl_ = false;
     bool rendering_ = false;
     bool refresh_ = false;
     bool pendingTick_ = false;
     int divider_ = 0;
     int readingBottom_ = 0;
+    QRect readingArea_;
     bool browsing_ = true;
 };
 }

@@ -7,6 +7,7 @@
 #include <QEventLoop>
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QPainter>
 #include <QTest>
 #include <cmath>
 
@@ -36,6 +37,18 @@ void timing()
     QVERIFY(motion.openness > .278 && motion.openness < .33);
     motion.advance(5., StartActivity::Idle, false);
     QVERIFY(motion.openness == 0);
+    motion.advance(.2, StartActivity::Idle, true, .92);
+    QVERIFY(std::abs(motion.chatMix - std::exp(-1.)) < 1e-8);
+    QVERIFY(std::abs(motion.chromatic - (.92 - .42 * std::exp(-.92))) < 1e-8);
+    motion.advance(2., StartActivity::Idle, false, .25);
+    QVERIFY(motion.chromatic == .25 && motion.chatMix == 1.);
+    // 静止时工作与审批展开度相同。恢复时审批延用低速，工作延用高速。
+    motion.settle(StartActivity::Work, false);
+    const auto running = motion;
+    motion.settle(StartActivity::Approval, false);
+    QCOMPARE(motion.openness, running.openness);
+    QCOMPARE(motion.phase, running.phase);
+    QVERIFY(motion.speed * 20 < running.speed);
 }
 
 /** @brief 统计透明度超过 20% 的物理像素数。 */
@@ -116,8 +129,29 @@ void binding()
     QTRY_VERIFY(frame() != idle);
     const auto work = frame();
     first.setProperty(key, QStringLiteral("approval"));
-    QTRY_VERIFY(frame() != work);
+    QTest::qWait(120);
+    QCOMPARE(frame(), work);
     QVERIFY(frame() != idle);
+    constexpr char strength[] = "PluginRuntimeStartPageStrength";
+    first.setProperty(strength, QStringLiteral("strong"));
+    QTRY_VERIFY(frame() != work);
+    const auto strong = frame();
+    first.setProperty(strength, QStringLiteral("light"));
+    QTRY_VERIFY(frame() != strong && frame() != work);
+    first.setProperty(strength, QStringLiteral("unknown"));
+    QTRY_COMPARE(frame(), work);
+    const auto region = QRect(120, 60, 210, 120);
+    first.setProperty("PluginRuntimeStartPageGlass", QRegion(region));
+    QTRY_VERIFY(frame() != work);
+    const auto glass = frame();
+    const QRect outside(0, 0, 100, 220);
+    QCOMPARE(glass.copy(outside), work.copy(outside));
+    first.setProperty("PluginRuntimeStartPageGlass", QRegion{});
+    QCOMPARE(frame(), work);
+    first.setProperty("PluginRuntimeStartPageBubbles", QRegion(region));
+    QTRY_VERIFY(frame() != work && frame() != glass);
+    first.setProperty("PluginRuntimeStartPageBubbles", QRegion{});
+    QCOMPARE(frame(), work);
     backdrop.watch(&next);
     QTRY_VERIFY(frame() == idle);
     first.setProperty(key, QStringLiteral("work"));
@@ -146,8 +180,96 @@ private Q_SLOTS:
     void phases() { timing(); }
     /** @brief 检查兼容图像。 */
     void pixels() { raster(); }
+    /** @brief 两种后端的同一颜色在磨砂区域保持预乘、亮度和边缘。 */
+    void glass()
+    {
+        for (auto format : {QImage::Format_ARGB32_Premultiplied, QImage::Format_RGBA8888_Premultiplied}) {
+            BackdropFrame frame;
+            frame.clear = QImage(88, 78, format);
+            frame.clear.fill(QColor(234, 86, 40, 128));
+            frame.frost({44, 39}, true, true);
+            const auto expected = frame.clear.convertToFormat(QImage::Format_ARGB32_Premultiplied).pixel(0, 0);
+            for (auto layer : {frame.panels, frame.messages}) {
+                QVERIFY(!layer.isNull());
+                for (int y = 0; y < layer.height(); ++y)
+                    for (int x = 0; x < layer.width(); ++x)
+                        QCOMPARE(layer.pixel(x, y), expected);
+            }
+            frame.frost({1, 1}, false, true);
+            QVERIFY(frame.panels.isNull());
+            QCOMPARE(frame.messages.size(), QSize(1, 1));
+            frame.frost({44, 39}, false, false);
+            QVERIFY(frame.messages.isNull());
+        }
+    }
     /** @brief 检查会话视图切换。 */
     void views() { binding(); }
+    /** @brief 核对最终合成亮度与阅读区重心，避免独立图层正确却被二次压暗或遮挡。 */
+    void composition()
+    {
+        QWidget host, view;
+        host.resize(800, 480);
+        auto colors = host.palette();
+        const QColor base(27, 28, 31);
+        colors.setColor(QPalette::Window, base);
+        host.setPalette(colors);
+        host.setProperty("PluginRuntimeReducedMotion", true);
+        view.setProperty("PluginRuntimeStartPageReadingBottom", 360);
+        StartBackdrop backdrop(&host);
+        backdrop.setGeometry(host.rect());
+        backdrop.watch(&view);
+        backdrop.place(host.height(), false);
+        host.show();
+        const auto ratio = backdrop.devicePixelRatioF();
+        struct Sample { double weight, x, y; };
+        const auto measure = [ratio](QImage image) {
+            Sample sum{};
+            image = image.convertToFormat(QImage::Format_RGB32);
+            for (int y = 0; y < image.height() - 2; ++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+                for (int x = 0; x < image.width(); ++x) {
+                    const double intensity = std::abs(qRed(row[x]) - 27) + std::abs(qGreen(row[x]) - 28)
+                                           + std::abs(qBlue(row[x]) - 31);
+                    sum.weight += intensity;
+                    sum.x += intensity * x;
+                    sum.y += intensity * y;
+                }
+            }
+            sum.x /= std::max(1., sum.weight) * ratio;
+            sum.y /= std::max(1., sum.weight) * ratio;
+            return sum;
+        };
+        const auto expected = [&](StartActivity state) {
+            StartMotion motion;
+            motion.settle(state, false);
+            QImage layer, composed(host.size() * ratio, QImage::Format_RGB32);
+            StartLiquid{}.render(layer, motion, {800, 520}, ratio, true, 440);
+            composed.fill(base);
+            QPainter painter(&composed);
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            painter.drawImage(QRectF(0, -40 * ratio, 800 * ratio, 520 * ratio), layer);
+            painter.end();
+            return measure(composed);
+        };
+        const auto sample = [&] { return measure(backdrop.grab().toImage()); };
+        const auto idle = expected(StartActivity::Idle);
+        QTRY_VERIFY(sample().weight > idle.weight * .88);
+        const auto normal = sample();
+        QVERIFY(normal.weight < idle.weight * 1.12);
+        QVERIFY(std::abs(normal.y - idle.y) < 4 && std::abs(normal.x - idle.x) < 4);
+        view.setProperty("PluginRuntimeStartPageReadingArea", QRect(120, 0, 680, 360));
+        QCOMPARE(sample().x, normal.x);
+        view.setProperty("PluginRuntimeStartPageReadingArea", QRect(300, 0, 500, 360));
+        QVERIFY(sample().x > normal.x + 70);
+        const auto work = expected(StartActivity::Work);
+        view.setProperty("PluginRuntimeStartPageActivity", "work");
+        QTRY_VERIFY(sample().weight > work.weight * .88);
+        const auto open = sample();
+        QVERIFY(open.weight < work.weight * 1.12);
+        QVERIFY(std::abs(open.x - work.x) < 6 && std::abs(open.y - work.y) < 6);
+        view.setProperty("PluginRuntimeStartPageReadingArea", QRect{});
+        QCOMPARE(sample().x, open.x);
+    }
     /** @brief 缺少表面时，应覆盖上一帧的 GL 图像格式并复现当前相位。 */
     void fallback()
     {
@@ -201,6 +323,12 @@ private Q_SLOTS:
         QVERIFY(coverage(idle) > 1000 && coverage(work) > 4 * coverage(idle));
         QVERIFY(renderer.render(light, motion, viewport, 2, false, 524));
         QVERIFY(coverage(work) == coverage(light) && work != light);
+        // 超宽视口越出格点缓存范围，切回直接采样，再返回常规尺寸不能留下旧帧或错误的纹理绑定。
+        QImage wide, again;
+        QVERIFY(renderer.render(wide, motion, {1850, 280}, 1, true, 0));
+        QVERIFY(coverage(wide) > 10000);
+        QVERIFY(renderer.render(again, motion, viewport, 2, true, 524));
+        QCOMPARE(again, work);
         motion.advance(.6, StartActivity::Approval, false);
         context->doneCurrent();
         StartLiquid cpu;
@@ -222,6 +350,10 @@ private Q_SLOTS:
         for (const QSize size : {QSize(920, 640), QSize(1920, 1080)}) {
             host.resize(size);
             backdrop.setGeometry(host.rect());
+            view.setProperty("PluginRuntimeStartPageGlass",
+                             QRegion(QRect((size.width() - 590) / 2, size.height() - 140, 590, 106)));
+            view.setProperty("PluginRuntimeStartPageBubbles",
+                             QRegion(QRect((size.width() - 520) / 2, size.height() - 270, 520, 102)));
             backdrop.place(size.height(), false);
             host.show();
             QTRY_VERIFY_WITH_TIMEOUT(backdrop.usesOpenGL(), 5000);

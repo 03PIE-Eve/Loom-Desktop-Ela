@@ -1,5 +1,5 @@
 /** @file start_gl.cpp
- * @brief 后台双遍绘制，直接读入下一帧的缓冲，保留窗口本身的光栅合成。
+ * @brief 后台绘制，直接读入下一帧的缓冲，保留窗口本身的光栅合成。
  */
 #include "start_gl_p.hpp"
 #include <QOpenGLFunctions>
@@ -29,6 +29,8 @@ bool StartGl::initialize()
         || !buildProgram(dots_, dotSource) || !guide_.create()) return false;
     auto* gl = QOpenGLContext::currentContext()->functions();
     gl->glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize_);
+    auto* context = QOpenGLContext::currentContext();
+    floatTarget_ = !context->isOpenGLES() || context->hasExtension("GL_EXT_color_buffer_float");
     gl->glActiveTexture(GL_TEXTURE0);
     gl->glBindTexture(GL_TEXTURE_2D, flow_.texture());
     gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -64,6 +66,27 @@ bool StartGl::draw(QImage& image, const StartMotion& motion, QSize viewport, dou
     const auto w = viewport.width();
     const float offset = float(.10 * layout.virtualHeight / layout.artHeight);
     constexpr double rotation = -4. * 3.141592653589793 / 180.;
+    // 旋转前后都以网格中心为原点。外扩一格包住浮点舍入和奇数视口。
+    const auto halfHeight = std::max(layout.centerY, viewport.height() - layout.centerY);
+    const double c = std::cos(rotation), s = std::abs(std::sin(rotation));
+    const int nx = 1 + int(std::ceil((w * .5 * c + halfHeight * s) * 180. / layout.artHeight));
+    const int ny = 1 + int(std::ceil((w * .5 * s + halfHeight * c) * 180. / layout.artHeight));
+    // 只有多个物理像素共享一个圆点时才预计算色散。固定上限 4 MiB，超宽或不支持浮点附件时直接绘制。
+    const bool cache = floatTarget_ && motion.openness > .05 && nx <= 256 && ny <= 256
+        && pixels.width() * pixels.height() >= nx * ny * 24;
+    if (cache && !cells_) {
+        cells_ = std::make_unique<QOpenGLFramebufferObject>(512, 512, QOpenGLFramebufferObject::NoAttachment,
+                                                            GL_TEXTURE_2D, QOpenGLTexture::RGBA32F);
+        if (!cells_->isValid()) {
+            cells_.reset();
+            floatTarget_ = false;
+        } else {
+            gl->glBindTexture(GL_TEXTURE_2D, cells_->texture());
+            gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            gl->glBindTexture(GL_TEXTURE_2D, 0);
+        }
+    }
     QOpenGLVertexArrayObject::Binder vao(&triangle_);
     gl->glDisable(GL_BLEND);
     gl->glDisable(GL_DEPTH_TEST);
@@ -84,8 +107,6 @@ bool StartGl::draw(QImage& image, const StartMotion& motion, QSize viewport, dou
     field_.setUniformValue("uFoldCenter", -float(std::sin(rotation)) * offset, float(std::cos(rotation)) * offset);
     field_.setUniformValue("uIdle", layout.weave);
     gl->glDrawArrays(GL_TRIANGLES, 0, 3);
-    if (!target_->bind()) return false;
-    gl->glViewport(0, 0, pixels.width(), pixels.height());
     if (!dots_.bind()) return false;
     gl->glBindTexture(GL_TEXTURE_2D, flow_.texture());
     dots_.setUniformValue("uField", 0);
@@ -95,7 +116,20 @@ bool StartGl::draw(QImage& image, const StartMotion& motion, QSize viewport, dou
     dots_.setUniformValue("uSpreadX", float(layout.spread));
     dots_.setUniformValue("uOpen", float(motion.openness));
     dots_.setUniformValue("uWeave", layout.weave);
+    dots_.setUniformValue("uChromatic", float(motion.chromatic));
     dots_.setUniformValue("uDark", int(dark));
+    const bool cached = cache && cells_;
+    dots_.setUniformValue("uCellOrigin", cached ? float(nx) : 0.f, cached ? float(ny) : 0.f);
+    if (cached) {
+        if (!cells_->bind()) return false;
+        gl->glViewport(0, 0, 2 * nx, 2 * ny);
+        dots_.setUniformValue("uCellPass", 1);
+        gl->glDrawArrays(GL_TRIANGLES, 0, 3);
+        gl->glBindTexture(GL_TEXTURE_2D, cells_->texture());
+    }
+    dots_.setUniformValue("uCellPass", 0);
+    if (!target_->bind()) return false;
+    gl->glViewport(0, 0, pixels.width(), pixels.height());
     gl->glDrawArrays(GL_TRIANGLES, 0, 3);
     gl->glBindTexture(GL_TEXTURE_2D, 0);
     dots_.release();

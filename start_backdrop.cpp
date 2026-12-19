@@ -9,23 +9,38 @@
 #include <QPainter>
 #include <QPaintEvent>
 #include <QPlatformSurfaceEvent>
+#include <QSignalBlocker>
 #include <algorithm>
 
 namespace plugin_runtime::ui::detail {
 namespace {
 constexpr char activityProperty[] = "PluginRuntimeStartPageActivity";
 constexpr char readingProperty[] = "PluginRuntimeStartPageReadingBottom";
+constexpr char areaProperty[] = "PluginRuntimeStartPageReadingArea";
+constexpr char glassProperty[] = "PluginRuntimeStartPageGlass";
+constexpr char bubblesProperty[] = "PluginRuntimeStartPageBubbles";
+constexpr char strengthProperty[] = "PluginRuntimeStartPageStrength";
+// 原型画布覆盖 40 像素的页签栏，实际页签由工作台绘制，合成时裁去这一段。
+constexpr int tabHeight = 40;
 }
 
 StartBackdrop::StartBackdrop(QWidget* parent) : QWidget(parent)
 {
     setObjectName("PluginRuntimeHomeBanner");
     setAttribute(Qt::WA_TransparentForMouseEvents);
+    motion_.chatMix = 0;
+    QEasingCurve curve(QEasingCurve::BezierSpline);
+    curve.addCubicBezierSegment({.25, .72}, {.25, 1}, {1, 1});
+    fold_.setEasingCurve(curve);
+    connect(&fold_, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+        folded_ = value.toDouble();
+        update();
+    });
     frame_.setTimerType(Qt::PreciseTimer);
     frame_.setInterval(40);
     connect(&frame_, &QTimer::timeout, this, [this] {
         const double dt = double(std::min<qint64>(clock_.restart(), 90)) / 1000.;
-        motion_.advance(dt, activity_, browsing_);
+        motion_.advance(dt, activity_, browsing_, dispersion_);
         if (rendering_) pendingTick_ = true;
         else requestFrame();
     });
@@ -43,9 +58,24 @@ void StartBackdrop::place(int divider, bool browsing)
 {
     if (divider_ == divider && browsing_ == browsing) return;
     divider_ = divider;
-    browsing_ = browsing;
-    front_ = {};
-    syncMotion();
+    if (browsing_ != browsing) {
+        browsing_ = browsing;
+        fold_.stop();
+        const double target = browsing ? 1. : 0.;
+        if (!isVisible() || !view_ || window()->property("PluginRuntimeReducedMotion").toBool()) {
+            folded_ = target;
+            motion_.chatMix = 1. - target;
+        } else {
+            const QSignalBlocker block(fold_);
+            fold_.setDuration(std::max(1, qRound(720 * std::abs(target - folded_))));
+            fold_.setStartValue(folded_);
+            fold_.setEndValue(target);
+            fold_.setCurrentTime(0);
+            fold_.start();
+        }
+        readGlass();
+        syncMotion();
+    }
     update();
 }
 
@@ -54,21 +84,54 @@ void StartBackdrop::watch(QWidget* view)
     if (view_) view_->removeEventFilter(this);
     view_ = view;
     if (view_) view_->installEventFilter(this);
+    else if (browsing_) {
+        fold_.stop();
+        folded_ = 1.;
+        motion_.chatMix = 0.;
+        update();
+    }
+    readGlass();
     readViewHints();
+}
+
+void StartBackdrop::readGlass()
+{
+    const auto region = [this](const char* key) {
+        return !view_ || browsing_ ? QRegion{} : view_->property(key).value<QRegion>().intersected(rect());
+    };
+    GlassAreas next{region(glassProperty), region(bubblesProperty)};
+    if (next.panels == glass_.panels && next.messages == glass_.messages) return;
+    const bool missing = (!next.panels.isEmpty() && front_.panels.isNull()) ||
+                         (!next.messages.isEmpty() && front_.messages.isNull());
+    update(glass_.panels | glass_.messages | next.panels | next.messages);
+    glass_ = std::move(next);
+    // 移动遮罩无需重新计算流场。静帧首次出现玻璃时才补算模糊层。
+    if (missing && !frame_.isActive() && isVisible()) requestFrame();
 }
 
 void StartBackdrop::readViewHints()
 {
+    const auto area = view_ ? view_->property(areaProperty) : QVariant{};
+    const auto available = area.type() == QVariant::Rect ? area.toRect() : QRect{};
+    if (available != readingArea_) {
+        readingArea_ = available;
+        update();
+    }
     const auto hint = view_ ? view_->property(activityProperty) : QVariant{};
     const auto value = hint.type() == QVariant::String ? hint.toString() : QString{};
     const auto next = value == QStringLiteral("work") ? StartActivity::Work :
                 value == QStringLiteral("approval") ? StartActivity::Approval : StartActivity::Idle;
     const auto bottom = view_ ? view_->property(readingProperty) : QVariant{};
     const int readingBottom = bottom.type() == QVariant::Int ? bottom.toInt() : 0;
-    if (next == activity_ && readingBottom == readingBottom_) return;
+    const auto strength = view_ ? view_->property(strengthProperty).toString() : QString{};
+    const double dispersion = strength == QStringLiteral("light") ? .25 :
+                              strength == QStringLiteral("strong") ? .92 : .50;
+    if (next == activity_ && readingBottom == readingBottom_ && dispersion == dispersion_) return;
+    dispersion_ = dispersion;
     activity_ = next;
     readingBottom_ = readingBottom;
-    syncMotion();
+    // 阅读区随输入框连续变化。动态帧在下一拍采样，避免丢弃所有在途帧。
+    if (!frame_.isActive()) syncMotion();
 }
 
 void StartBackdrop::showEvent(QShowEvent*)
@@ -81,7 +144,12 @@ void StartBackdrop::showEvent(QShowEvent*)
     syncMotion();
 }
 
-void StartBackdrop::hideEvent(QHideEvent*) { frame_.stop(); }
+void StartBackdrop::hideEvent(QHideEvent*)
+{
+    frame_.stop();
+    fold_.stop();
+    folded_ = browsing_ ? 1. : 0.;
+}
 
 void StartBackdrop::changeEvent(QEvent* event)
 {
@@ -89,7 +157,7 @@ void StartBackdrop::changeEvent(QEvent* event)
     if (event->type() == QEvent::PaletteChange) syncMotion();
 }
 
-void StartBackdrop::resizeEvent(QResizeEvent*) { syncMotion(); }
+void StartBackdrop::resizeEvent(QResizeEvent*) { readGlass(); syncMotion(); }
 
 bool StartBackdrop::eventFilter(QObject* watched, QEvent* event)
 {
@@ -102,7 +170,10 @@ bool StartBackdrop::eventFilter(QObject* watched, QEvent* event)
     if (event->type() == QEvent::DynamicPropertyChange) {
         const auto name = static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName();
         if (watched == host_ && name == "PluginRuntimeReducedMotion") syncMotion();
-        if (watched == view_ && (name == activityProperty || name == readingProperty)) readViewHints();
+        if (watched == view_ && (name == activityProperty || name == readingProperty ||
+                                  name == strengthProperty || name == areaProperty))
+            readViewHints();
+        if (watched == view_ && (name == glassProperty || name == bubblesProperty)) readGlass();
     }
     if (watched == host_ && (event->type() == QEvent::WindowStateChange
                              || event->type() == QEvent::ScreenChangeInternal)) syncMotion();
@@ -118,7 +189,9 @@ void StartBackdrop::syncMotion()
     }
     if (host_->property("PluginRuntimeReducedMotion").toBool()) {
         frame_.stop();
-        motion_.settle(activity_, browsing_);
+        fold_.stop();
+        folded_ = browsing_ ? 1. : 0.;
+        motion_.settle(activity_, browsing_, dispersion_);
     } else if (!frame_.isActive()) {
         clock_.start();
         frame_.start();
@@ -126,12 +199,24 @@ void StartBackdrop::syncMotion()
     requestFrame();
 }
 
-QRect StartBackdrop::artArea() const
+QRectF StartBackdrop::artArea() const
 {
-    if (!browsing_) return {0, 0, width(), divider_};
-    const int span = std::min({width() / 2, divider_ * 3, 480});
-    const int center = std::max(width() / 2, width() - span / 2 - std::max(0, (width() - 820) / 2));
-    return {center - span / 2, 0, span, divider_};
+    const bool narrow = width() <= 580;
+    const double scale = 1 - folded_ * (narrow ? .37 : .35);
+    const double fullY = .5 * (height() - tabHeight);
+    const double foldedY = .5 * std::min(narrow ? 111 : 148, height() / 3) - 8.;
+    QRectF area(0, 0, width() * scale, (height() + tabHeight) * scale);
+    double x = width() * (.5 + (narrow ? .17 * folded_ : 0));
+    // 常规窗口维持全页中心。仅在侧栏会遮挡绳结时让出空间，展开后平滑回到全幅。
+    const auto visible = rect().intersected(readingArea_);
+    if (!visible.isEmpty() && folded_ < 1. && motion_.openness < 1.) {
+        const double radius = std::min({width() * .24 + 6., 192., visible.width() * .5});
+        const auto fit = std::clamp(width() * .5, visible.x() + radius, visible.x() + visible.width() - radius);
+        const double weight = (1. - motion_.openness) * (1. - folded_);
+        x += (fit - width() * .5) * weight * weight;
+    }
+    area.moveCenter({x, fullY + (foldedY - fullY) * folded_});
+    return area;
 }
 
 void StartBackdrop::requestFrame()
@@ -140,17 +225,21 @@ void StartBackdrop::requestFrame()
         refresh_ = true;
         return;
     }
-    const auto size = artArea().size();
+    const QSize size(width(), height() + tabHeight);
     if (size.isEmpty()) return;
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
+    const bool panels = browsing_ || !glass_.panels.isEmpty();
+    const bool messages = !glass_.messages.isEmpty();
+    // StartLayout 以画布上边缘为原点。阅读区的上、下边缘都要加回页签高度。
+    const int bottom = readingBottom_ > 0 && readingBottom_ < height() ? readingBottom_ + 2 * tabHeight : 0;
     if (!renderer_) {
         worker_.start();
         if (!worker_.isRunning()) {
             frame_.stop();
-            motion_.settle(activity_, browsing_);
-            StartLiquid{}.render(front_, motion_, size, devicePixelRatioF(), dark, browsing_ ? 0 : readingBottom_);
-            frontOpacity_ = motion_.opacity;
-            update(artArea());
+            motion_.settle(activity_, browsing_, dispersion_);
+            StartLiquid{}.render(front_.clear, motion_, size, devicePixelRatioF(), dark, bottom);
+            front_.frost(size, panels, messages);
+            update();
             return;
         }
         surface_ = StartRenderer::createSurface();
@@ -162,10 +251,10 @@ void StartBackdrop::requestFrame()
     rendering_ = true;
     pendingTick_ = false;
     // 工作者只读值快照并写背面图像。界面线程交换两块缓冲，尺寸或主题过期时丢弃旧帧。
-    const int bottom = browsing_ ? 0 : readingBottom_;
-    QMetaObject::invokeMethod(renderer_, [this, size, dark, bottom, ratio = devicePixelRatioF(), motion = motion_] {
-        const bool gpu = renderer_->render(back_, motion, size, ratio, dark, bottom);
-        QMetaObject::invokeMethod(this, [this, gpu, opacity = motion.opacity] {
+    QMetaObject::invokeMethod(renderer_, [this, size, dark, bottom, panels, messages, ratio = devicePixelRatioF(), motion = motion_] {
+        const bool gpu = renderer_->render(back_.clear, motion, size, ratio, dark, bottom);
+        back_.frost(size, panels, messages);
+        QMetaObject::invokeMethod(this, [this, gpu] {
             rendering_ = false;
             if (usingGl_ != gpu) {
                 usingGl_ = gpu;
@@ -176,32 +265,54 @@ void StartBackdrop::requestFrame()
                 syncMotion();
                 return;
             }
-            front_.swap(back_);
-            frontOpacity_ = opacity;
-            update(artArea());
+            std::swap(front_, back_);
+            if (browsing_ && folded_ == 1.) update(artArea().toAlignedRect());
+            else update();
             // 慢帧完成时立即取最新相位，不累积请求，也不再空等一整个定时周期。
             if (pendingTick_ && frame_.isActive()) requestFrame();
         }, Qt::QueuedConnection);
     }, Qt::QueuedConnection);
 }
 
+void StartBackdrop::paintSurface(QPainter& painter) const
+{
+    const auto area = artArea();
+    auto panels = front_.panels.isNull() ? QRegion{} : glass_.panels;
+    if (browsing_ && !front_.panels.isNull()) panels |= QRect(0, divider_, width(), height() - divider_);
+    const auto messages = front_.messages.isNull() ? QRegion{} : glass_.messages - panels;
+    painter.save();
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    if (palette().color(QPalette::Window).lightness() >= 128)
+        painter.setCompositionMode(QPainter::CompositionMode_Multiply);
+    const auto draw = [&](const QImage& image, const QRegion& region) {
+        if (region.isEmpty()) return;
+        painter.setClipRegion(region);
+        painter.drawImage(area, image);
+    };
+    draw(front_.clear, QRegion(rect()) - panels - messages);
+    draw(front_.panels, panels);
+    draw(front_.messages, messages);
+    painter.restore();
+}
+
 void StartBackdrop::paintEvent(QPaintEvent* event)
 {
     QPainter painter(this);
-    const auto area = artArea();
-    if (!front_.isNull() && area.intersects(event->rect())) {
-        painter.save();
-        painter.setOpacity(frontOpacity_);
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawImage(area, front_);
-        painter.restore();
-    }
+    const bool dark = palette().color(QPalette::Window).lightness() < 128;
+    painter.fillRect(event->rect(), dark ? QColor(27, 28, 31) : QColor(245, 247, 250));
+    if (!front_.clear.isNull() && artArea().intersects(event->rect())) paintSurface(painter);
     auto ink = palette().color(QPalette::WindowText);
+    if (browsing_ || divider_ < height() - 24) {
+        painter.fillRect(0, divider_, width(), height() - divider_,
+                         dark ? QColor(22, 22, 22, 102) : QColor(255, 255, 255, 122));
+    }
     auto border = ink;
     border.setAlpha(42);
     painter.setPen(border);
     painter.drawLine(0, divider_, width(), divider_);
-    if (!browsing_) return;
+    if (folded_ <= .4) return;
+    const bool narrow = width() <= 580;
+    painter.setOpacity(std::clamp((folded_ - .4) / .6, 0., 1.));
     const auto title = desktopText("home.tagline");
     const auto draw = [&](const QString& text, int y, int size, int weight, int alpha) {
         auto font = this->font();
@@ -210,16 +321,17 @@ void StartBackdrop::paintEvent(QPaintEvent* event)
         painter.setFont(font);
         ink.setAlpha(alpha);
         painter.setPen(ink);
-        const QRect bounds(20, y, std::max(0, area.left() - 30), size + 9);
+        const int span = std::min(256, qRound(width() * (narrow ? .41 : .31)));
+        const QRect bounds(narrow ? 14 : 22, y, span, size + 9);
         painter.drawText(bounds, Qt::AlignLeft | Qt::AlignVCenter,
                          painter.fontMetrics().elidedText(text, Qt::ElideRight, bounds.width()));
     };
     const int y = std::max(0, (divider_ - 107) / 2);
-    if (divider_ >= 85) draw(QApplication::applicationDisplayName(), y, 14, QFont::DemiBold, 185);
-    draw(title, y + (divider_ >= 85 ? 23 : 6), width() < 500 ? 20 : 26, QFont::Bold, 255);
+    if (!narrow && divider_ >= 85) draw(QApplication::applicationDisplayName(), y, 14, QFont::DemiBold, 185);
+    draw(title, y + (divider_ >= 85 && !narrow ? 23 : 6), narrow ? 20 : 26, QFont::Bold, 255);
     if (divider_ >= 105 && title != QStringLiteral("Build like water"))
-        draw(QStringLiteral("Build like water"), y + 57, 12, QFont::Medium, 170);
-    if (divider_ >= 112)
-        draw(desktopText("home.description"), y + 83, 13, QFont::Normal, 185);
+        draw(QStringLiteral("Build like water"), y + (narrow ? 34 : 57), 12, QFont::Medium, 170);
+    if (divider_ >= 100)
+        draw(desktopText("home.description"), y + (narrow ? 56 : 83), 13, QFont::Normal, 185);
 }
 }

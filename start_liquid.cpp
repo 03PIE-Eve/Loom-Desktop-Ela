@@ -21,10 +21,10 @@ double targetSpeed(StartActivity activity)
     return .19;
 }
 
-double approach(double from, double to, double step)
+double approach(double from, double to, double step, double threshold)
 {
     const double next = to + (from - to) * std::exp(-step);
-    return std::abs(next - to) < .0008 ? to : next;
+    return std::abs(next - to) < threshold ? to : next;
 }
 
 float smooth(float low, float high, float x)
@@ -166,7 +166,7 @@ struct Dot {
     float radius, red, green, blue, alpha;
 };
 
-Dot illuminate(const Field& field, float u, float v, float weave, float base, float edgeX, float px, float py)
+Dot illuminate(const Field& field, float u, float v, float weave, float base, float edgeX, float px, float py, float dispersion)
 {
     const float value = field.at(u, v);
     const float glow = .78f * weave * smooth(.055f, .53f, value);
@@ -185,7 +185,7 @@ Dot illuminate(const Field& field, float u, float v, float weave, float base, fl
     const float gx = field.at(u + .033f, v) - field.at(u - .033f, v);
     const float gy = field.at(u, v + .033f) - field.at(u, v - .033f);
     const float contrast = smooth(.008f, .11f, std::sqrt(gx * gx + gy * gy)) * (1 - .8f * smooth(.56f, .92f, value));
-    const float chromatic = .5f * (1 - .66f * weave);
+    const float chromatic = dispersion * (1 - .66f * weave);
     const float dx = chromatic * contrast * (.092f + .126f * field.at(u, v, &Flow::dx));
     const float dy = chromatic * contrast * (-.074f + .126f * field.at(u, v, &Flow::dy));
     const float sep = smooth(0.f, .24f, chromatic) * (.51f + .35f * contrast);
@@ -197,7 +197,7 @@ Dot illuminate(const Field& field, float u, float v, float weave, float base, fl
 }
 
 void paintDots(QImage& image, const Field& field, float artHeight, float centerY,
-               float spread, float openness, float weave, bool dark)
+               float spread, float openness, float weave, bool dark, float dispersion)
 {
     image.fill(Qt::transparent);
     const int w = image.width(), h = image.height();
@@ -218,7 +218,7 @@ void paintDots(QImage& image, const Field& field, float artHeight, float centerY
             if (cx < -extent || cy < -extent || cx > float(w) + extent || cy > float(h) + extent) continue;
             // 流场沿旋转后的点阵采样，外框的羽化仍与窗口边缘对齐。
             const auto dot = illuminate(field, 2*x / density / spread, 2*y / density, weave, base, edgeX,
-                                        2 * (cx - centerX) / artHeight / spread, 2 * (centerY - cy) / artHeight);
+                                        2 * (cx - centerX) / artHeight / spread, 2 * (centerY - cy) / artHeight, dispersion);
             if (dot.alpha == 0) continue;
             const float r = 1.46f * std::pow(dot.red, .93f);
             const float g = 1.46f * std::pow(dot.green, .93f);
@@ -246,27 +246,27 @@ void paintDots(QImage& image, const Field& field, float artHeight, float centerY
 }
 } // namespace
 
-void StartMotion::advance(double seconds, StartActivity activity, bool browsing)
+void StartMotion::advance(double seconds, StartActivity activity, bool browsing, double dispersion)
 {
     const double target = targetSpeed(activity);
     const double rate = target < speed ? 2.65 : 2.25;
     // 对速度曲线积分，工作、确认和撤销之间快速切换也不重新起相。
     phase = std::fmod(phase + target * seconds + (speed - target) * -std::expm1(-rate * seconds) / rate, 2*pi);
     speed = target + (speed - target) * std::exp(-rate * seconds);
-    openness = approach(openness, activity == StartActivity::Idle ? 0. : 1., 1.6 * seconds);
-    chatMix = approach(chatMix, browsing ? 0. : 1., 5 * seconds);
-    opacity = approach(opacity, activity == StartActivity::Work ? .22 : .44, 12 * seconds);
+    openness = approach(openness, activity == StartActivity::Idle ? 0. : 1., 1.6 * seconds, .0008);
+    chatMix = approach(chatMix, browsing ? 0. : 1., 5 * seconds, .001);
+    chromatic = approach(chromatic, dispersion, 4.6 * seconds, .0005);
     if (openness < 1.) weaveSeconds = std::fmod(weaveSeconds + seconds, 8.);
 }
 
-void StartMotion::settle(StartActivity activity, bool browsing)
+void StartMotion::settle(StartActivity activity, bool browsing, double dispersion)
 {
     phase = .34;
     speed = targetSpeed(activity);
     weaveSeconds = 2.26;
     openness = activity == StartActivity::Idle ? 0. : 1.;
     chatMix = browsing ? 0. : 1.;
-    opacity = activity == StartActivity::Work ? .22 : .44;
+    chromatic = dispersion;
 }
 
 StartLayout::StartLayout(const StartMotion& motion, QSize viewport, int readingBottom)
@@ -279,7 +279,7 @@ StartLayout::StartLayout(const StartMotion& motion, QSize viewport, int readingB
     artHeight = std::min(virtualHeight, w * 1.12);
     // 空闲绳结居中于阅读区，展开后流体仍以完整画布定位。
     const double readingHeight = readingBottom > 0 && readingBottom < h ? readingBottom : h;
-    const double idleY = .5 * readingHeight + .05 * idleHeight;
+    const double idleY = .5 * (h + (readingHeight - h) * motion.chatMix) + .05 * idleHeight;
     centerY = h * .53 + (idleY - h * .53) * weave;
     spread = 1. + (std::max(1., w / artHeight) - 1.) * (1. - weave) * .88;
 }
@@ -301,6 +301,6 @@ void StartLiquid::render(QImage& image, const StartMotion& motion, QSize viewpor
     Field field;
     field.fill(guide, motion.phase, layout.weave, float(.1 * layout.virtualHeight / layout.artHeight));
     paintDots(image, field, float(layout.artHeight * ratio), float(layout.centerY * ratio),
-              float(layout.spread), float(motion.openness), layout.weave, dark);
+              float(layout.spread), float(motion.openness), layout.weave, dark, float(motion.chromatic));
 }
 }

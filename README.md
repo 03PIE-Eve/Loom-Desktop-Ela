@@ -2,7 +2,7 @@
 
 Ela Desktop provides the graphical workbench. It builds as a `.pluginpkg` extension against Workbench SDK 2.2.0, PluginRuntime SDK 1.0.0 and bundle contract 9. The plugin version comes from `project()` in `CMakeLists.txt`. The release workflow uses the SDK selected by `sdk-tag`.
 
-The [Start page](docs/start-page.md) hosts a single optional `ui.startPage/v1` contribution. Extension management remains open until a published view is ready. Pair this desktop with Loom AI UI 0.14.1 for the v83 conversation animation. Supported GPUs render at the device pixel ratio, with a CPU fallback.
+The [Start page](docs/start-page.md) hosts a single optional `ui.startPage/v1` contribution. Extension management remains open until a published view is ready. Loom AI UI 0.14.1 supplies activity and reading height. The matching v83 development build adds responsive glass regions, color dispersion and compact plugin cards. Use the sliders button to return to full extension management. Supported GPUs render at the device pixel ratio, with a CPU fallback.
 
 The workbench guide covers desktop preferences, GitHub accounts, extension management, and display language. [Ela 工作台使用指南](docs/workbench.md)
 
