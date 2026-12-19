@@ -22,7 +22,8 @@ struct StartMotion {
 
 class StartLiquid {
 public:
-    void render(QImage& image, const StartMotion& motion, QSize viewport, double pixelRatio, bool dark);
+    void render(QImage& image, const StartMotion& motion, QSize viewport, double pixelRatio,
+                bool dark, int readingBottom = 0);
 private:
     StartKnot knot_;
 };

@@ -9,6 +9,7 @@
 namespace plugin_runtime::ui::detail {
 namespace {
 constexpr char activityProperty[] = "PluginRuntimeStartPageActivity";
+constexpr char readingProperty[] = "PluginRuntimeStartPageReadingBottom";
 }
 
 StartBackdrop::StartBackdrop(QWidget* parent) : QWidget(parent)
@@ -46,17 +47,20 @@ void StartBackdrop::watch(QWidget* view)
     if (view_) view_->removeEventFilter(this);
     view_ = view;
     if (view_) view_->installEventFilter(this);
-    readActivity();
+    readViewHints();
 }
 
-void StartBackdrop::readActivity()
+void StartBackdrop::readViewHints()
 {
     const auto hint = view_ ? view_->property(activityProperty) : QVariant{};
     const auto value = hint.type() == QVariant::String ? hint.toString() : QString{};
     const auto next = value == QStringLiteral("work") ? StartActivity::Work :
                 value == QStringLiteral("approval") ? StartActivity::Approval : StartActivity::Idle;
-    if (next == activity_) return;
+    const auto bottom = view_ ? view_->property(readingProperty) : QVariant{};
+    const int readingBottom = bottom.type() == QVariant::Int ? bottom.toInt() : 0;
+    if (next == activity_ && readingBottom == readingBottom_) return;
     activity_ = next;
+    readingBottom_ = readingBottom;
     syncMotion();
 }
 
@@ -85,7 +89,7 @@ bool StartBackdrop::eventFilter(QObject* watched, QEvent* event)
     if (event->type() == QEvent::DynamicPropertyChange) {
         const auto name = static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName();
         if (watched == host_ && name == "PluginRuntimeReducedMotion") syncMotion();
-        if (watched == view_ && name == activityProperty) readActivity();
+        if (watched == view_ && (name == activityProperty || name == readingProperty)) readViewHints();
     }
     if (watched == host_ && event->type() == QEvent::WindowStateChange) syncMotion();
     if (watched == view_ && event->type() == QEvent::Destroy) watch(nullptr);
@@ -127,8 +131,9 @@ void StartBackdrop::requestFrame()
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
     rendering_ = true;
     // 工作者只读值快照并写背面图像。界面线程交换两块缓冲，尺寸或主题过期时丢弃旧帧。
-    worker_.start([this, size, dark, ratio = devicePixelRatioF(), motion = motion_] {
-        liquid_.render(back_, motion, size, ratio, dark);
+    const int readingBottom = browsing_ ? 0 : readingBottom_;
+    worker_.start([this, size, dark, readingBottom, ratio = devicePixelRatioF(), motion = motion_] {
+        liquid_.render(back_, motion, size, ratio, dark, readingBottom);
         QMetaObject::invokeMethod(this, [this, opacity = motion.opacity] {
             rendering_ = false;
             if (refresh_) {

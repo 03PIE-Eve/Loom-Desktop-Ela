@@ -20,7 +20,7 @@ private:
     void resizeEvent(QResizeEvent*) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
     void paintEvent(QPaintEvent*) override;
-    void readActivity();
+    void readViewHints();
     void syncMotion();
     void requestFrame();
     QRect artArea() const;
@@ -36,6 +36,7 @@ private:
     bool rendering_ = false;
     bool refresh_ = false;
     int divider_ = 0;
+    int readingBottom_ = 0;
     bool browsing_ = true;
 };
 }

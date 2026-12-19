@@ -54,9 +54,27 @@ void raster()
     liquid.render(idle, motion, size, 1, true);
     const int knot = coverage(idle);
     QVERIFY(knot > 2000 && knot < 14000);
+    QImage raised;
+    liquid.render(raised, motion, size, 1, true, 160);
+    const auto center = [](const QImage& image) {
+        double mass = 0, moment = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const auto alpha = qAlpha(image.pixel(x, y));
+                mass += alpha;
+                moment += y * alpha;
+            }
+        }
+        return moment / mass;
+    };
+    QVERIFY(std::abs(center(idle) - center(raised) - 40.) < .1);
+    liquid.render(raised, motion, size, 1, true, 241);
+    QCOMPARE(raised, idle);
     motion.advance(4.8, StartActivity::Work, false);
     liquid.render(open, motion, size, 1, true);
     QVERIFY(coverage(open) > 3 * knot);
+    liquid.render(raised, motion, size, 1, true, 160);
+    QCOMPARE(raised, open);
     liquid.render(light, motion, size, 1, false);
     QVERIFY(coverage(open) == coverage(light) && light != open);
     liquid.render(open, motion, size, 2, true);
@@ -81,8 +99,13 @@ void binding()
     QTRY_VERIFY(frame() != blank);
     const auto idle = frame();
     constexpr char key[] = "PluginRuntimeStartPageActivity";
-    first.setProperty(key, QStringLiteral("work"));
+    constexpr char bottom[] = "PluginRuntimeStartPageReadingBottom";
+    first.setProperty(bottom, 160);
     backdrop.watch(&first);
+    QTRY_VERIFY(frame() != idle);
+    first.setProperty(bottom, 240);
+    QTRY_COMPARE(frame(), idle);
+    first.setProperty(key, QStringLiteral("work"));
     QTRY_VERIFY(frame() != idle);
     const auto work = frame();
     first.setProperty(key, QStringLiteral("approval"));
@@ -91,6 +114,7 @@ void binding()
     backdrop.watch(&next);
     QTRY_VERIFY(frame() == idle);
     first.setProperty(key, QStringLiteral("work"));
+    first.setProperty(bottom, 180);
     next.setProperty(key, QStringLiteral("unknown"));
     QTest::qWait(100);
     QCOMPARE(frame(), idle);

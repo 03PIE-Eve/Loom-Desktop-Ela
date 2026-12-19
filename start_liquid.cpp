@@ -269,7 +269,8 @@ void StartMotion::settle(StartActivity activity, bool browsing)
     opacity = activity == StartActivity::Work ? .22 : .44;
 }
 
-void StartLiquid::render(QImage& image, const StartMotion& motion, QSize viewport, double pixelRatio, bool dark)
+void StartLiquid::render(QImage& image, const StartMotion& motion, QSize viewport, double pixelRatio,
+                         bool dark, int readingBottom)
 {
     if (viewport.isEmpty()) return;
     const double w = viewport.width(), h = viewport.height();
@@ -282,7 +283,10 @@ void StartLiquid::render(QImage& image, const StartMotion& motion, QSize viewpor
     const double idleHeight = std::max(245. + 85. * room, std::min(390. + 160. * room, h * (.90 - .02 * room)));
     const double virtualHeight = h + (idleHeight - h) * weave;
     const double artHeight = std::min(virtualHeight, w * 1.12);
-    const double centerY = h * .53 + (.05 * idleHeight - h * .03) * weave;
+    // 空闲绳结居中于阅读区，展开后流体仍以完整画布定位。
+    const double readingHeight = readingBottom > 0 && readingBottom < h ? readingBottom : h;
+    const double idleY = .5 * readingHeight + .05 * idleHeight;
+    const double centerY = h * .53 + (idleY - h * .53) * weave;
     const double spread = 1. + (std::max(1., w / artHeight) - 1.) * (1. - weave) * .88;
     const auto* guide = weave > 0 ? &knot_.render(motion.weaveSeconds, w, virtualHeight, motion.chatMix) : nullptr;
     Field field;
