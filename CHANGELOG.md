@@ -1,9 +1,10 @@
 # Ela Desktop
 
-## Unreleased
+## 2.2.3
 
 - Match the standalone v83 Start page with a centered knot, an animated drawer and compact extension cards. Search, details and full management use the existing actions.
 - Apply frosted glass under the conversation controls and messages. Keep the original dot resolution and reuse color calculations within each dot on supported GPUs.
+- Honor custom wallpapers, reduced motion, high contrast and system transparency settings. Pair with Loom AI UI 0.14.2 for the full Start page.
 - Use the same activity, color and reading-area hints on the CPU and OpenGL paths. Workbench contract 9 is unchanged.
 
 ## 2.2.2
