@@ -6,6 +6,7 @@
 #include <QWidget>
 #include <QMap>
 #include <QPointer>
+#include <QVariantAnimation>
 #include <functional>
 #include <vector>
 class ElaComboBox;
@@ -42,14 +43,24 @@ private:
     void resizeEvent(QResizeEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void showPlugins(bool focus);
+    /** @brief 切换抽屉时从当前位置接续，卸载或减少动效时立即就位。 */
+    void moveDrawer(bool animate);
+    bool offersOverview() const;
+    /** @brief 概览只改变扩展卡片的展示密度，完整管理器继续拥有所有写操作。 */
+    void selectExtensionView(bool detailed);
     void positionSurfaces();
     StartBackdrop* backdrop_ = nullptr;
     QToolButton* drawer_ = nullptr;
     QWidget* controls_ = nullptr;
+    QWidget* overviewTools_ = nullptr;
+    QToolButton* overviewSwitch_ = nullptr;
+    bool detailed_ = false;
     QScrollArea* plugins_ = nullptr;
     QPointer<QWidget> view_;
     std::function<bool()> available_;
     bool browsing_ = true;
+    QVariantAnimation drawerMotion_;
+    double drawerProgress_ = 1.;
     void applyExtensionFilter(bool layoutChanged);
     void openCard(const QString& extension, const QString& instance, bool configure = false);
     void requestCardAction(const QString& id, ExtensionAction action);

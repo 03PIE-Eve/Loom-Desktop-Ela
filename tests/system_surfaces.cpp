@@ -396,7 +396,9 @@ void observeSystemSurfaces(ElaWindow& window, const QString& settingsPath, const
                 ? eApp->getWindowDisplayMode(&window) == ElaApplicationType::Normal && (state.backdrop == 0 || state.backdrop == 1)
                 : eApp->getWindowDisplayMode(&window) == ElaApplicationType::Mica && state.backdrop == 2;
             const bool osUnchanged = state.highContrast == initial.highContrast && state.transparency == initial.transparency;
-            return (automated ? osUnchanged : osMatches) && effective && window.property("PluginRuntimeWallpaperVisible").toBool() == !restricted &&
+            return (automated ? osUnchanged : osMatches) && effective &&
+                   window.property("PluginRuntimeReducedTransparency").toBool() == restricted &&
+                   window.property("PluginRuntimeWallpaperVisible").toBool() == !restricted &&
                    layer->isVisible() == !restricted && window.property("PluginRuntimeRequestedMaterialAccepted").toBool() == !restricted;
         };
         while (!matches() && timer.elapsed() < (automated || phase == "baseline" ? 5000 : 180000)) QTest::qWait(50);

@@ -33,9 +33,16 @@ function(plugin_runtime_desktop_hidpi target name case)
 endfunction()
 
 plugin_runtime_desktop_suite(plugin_runtime_backdrop_tests p3.backdrop
-    SOURCES start_backdrop.cpp CASES phases pixels views fallback lifetime)
+    SOURCES start_backdrop.cpp CASES phases pixels glass composition wallpaper views fallback lifetime)
 set_target_properties(plugin_runtime_backdrop_tests PROPERTIES AUTOMOC ON)
 plugin_runtime_desktop_hidpi(plugin_runtime_backdrop_tests p3.backdrop_views_hidpi views)
+plugin_runtime_desktop_hidpi(plugin_runtime_backdrop_tests p3.backdrop_composition_hidpi composition)
+
+plugin_runtime_desktop_suite(plugin_runtime_overview_tests p3.overview
+    SOURCES overview.cpp CASES extensions drawer)
+set_target_properties(plugin_runtime_overview_tests PROPERTIES AUTOMOC ON)
+plugin_runtime_desktop_hidpi(plugin_runtime_overview_tests p3.overview_extensions_hidpi extensions)
+plugin_runtime_desktop_hidpi(plugin_runtime_overview_tests p3.overview_drawer_hidpi drawer)
 
 plugin_runtime_desktop_suite(plugin_runtime_workbench_tests p3.workbench
     SOURCES workbench.cpp extension_details.cpp extension_features.cpp extension_online.cpp

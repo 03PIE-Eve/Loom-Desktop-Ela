@@ -2,7 +2,7 @@
 
 Ela Desktop provides the graphical workbench. It builds as a `.pluginpkg` extension against Workbench SDK 2.2.0, PluginRuntime SDK 1.0.0 and bundle contract 9. The plugin version comes from `project()` in `CMakeLists.txt`. The release workflow uses the SDK selected by `sdk-tag`.
 
-The [Start page](docs/start-page.md) hosts a single optional `ui.startPage/v1` contribution. Extension management remains open until a published view is ready. Pair this desktop with Loom AI UI 0.14.1 for the v83 conversation animation. Supported GPUs render at the device pixel ratio, with a CPU fallback.
+The [Start page](docs/start-page.md) hosts a single optional `ui.startPage/v1` contribution. Extension management remains open until a published view is ready. Pair Ela Desktop 2.2.3 with Loom AI UI 0.14.2 for the v83 conversation layout, frosted panels, color dispersion and compact extension cards. The workbench uses opaque surfaces when Windows disables transparency. Use the sliders button to return to full extension management. Supported GPUs render at the device pixel ratio, with a CPU fallback.
 
 The workbench guide covers desktop preferences, GitHub accounts, extension management, and display language. [Ela 工作台使用指南](docs/workbench.md)
 
@@ -73,7 +73,7 @@ To verify system animations with the native Windows Qt backend, run the manual p
 
 ## GitHub Release
 
-Build from the `msvc-test-release` preset. Use a tag matching the plugin version, such as `v2.2.2`, and attach both `plugin_runtime_desktop.pluginpkg` and `plugin-release.json` from `build/msvc-test-release/bin/system/packages/` before publishing an immutable Release. The generated manifest records the exact archive digest and the installed Workbench SDK version and bundle contract. Keep both filenames as generated.
+Build from the `msvc-test-release` preset. Use a tag matching the plugin version, such as `v2.2.3`, and attach both `plugin_runtime_desktop.pluginpkg` and `plugin-release.json` from `build/msvc-test-release/bin/system/packages/` before publishing an immutable Release. The generated manifest records the exact archive digest and the installed Workbench SDK version and bundle contract. Keep both filenames as generated.
 
 If you cannot upload from the build machine, run **Stage release assets** on `main` with the `plugin-release-assets` artifact ID and the ID of a draft targeting the same commit. The shared [Loom upload workflow](https://github.com/03PIE-Eve/Loom/blob/sdk-v2.0.0/.github/workflows/stage-release.yml) checks both attachments without granting write access to package builds. It leaves publication to the release owner.
 

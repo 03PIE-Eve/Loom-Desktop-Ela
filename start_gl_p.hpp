@@ -12,7 +12,7 @@
 #include <memory>
 
 namespace plugin_runtime::ui::detail {
-/** @brief 绑定到单个上下文的两遍绘制资源，构造、调用和释放时均须使用该上下文。 */
+/** @brief 流场、可选的逐点色散及像素合成，共用一个上下文。 */
 class StartGl final {
 public:
     /** @brief 编译工作台着色器，分配固定尺寸的流场和绳结引导纹理。 */
@@ -28,6 +28,7 @@ private:
     QOpenGLFramebufferObject flow_{152, 152, QOpenGLFramebufferObject::NoAttachment, GL_TEXTURE_2D,
                                    QOpenGLTexture::RGBA8_UNorm};
     std::unique_ptr<QOpenGLFramebufferObject> target_;
+    std::unique_ptr<QOpenGLFramebufferObject> cells_;
     int maxSize_ = 0;
 };
 
