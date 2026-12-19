@@ -103,14 +103,42 @@ void setCardText(ElaText* label, const QString& value, int width, Qt::TextElideM
 
 class PluginCard final : public ElaScrollPageArea {
 public:
-    explicit PluginCard(QWidget* parent) : ElaScrollPageArea(parent) { setBorderRadius(cardRadius); }
+    explicit PluginCard(QWidget* parent) : ElaScrollPageArea(parent), details_(new QWidget(this))
+    {
+        setBorderRadius(cardRadius);
+        auto* shell = new QVBoxLayout(this);
+        shell->setContentsMargins(0, 0, 0, 0);
+        shell->setSizeConstraint(QLayout::SetNoConstraint);
+        shell->addWidget(details_);
+    }
+    QWidget* details() const { return details_; }
     void setOpen(std::function<void()> open) { open_ = std::move(open); }
     void setOpenable(bool openable) { openable_ = openable; }
+    /** @brief 复用卡片的详情入口和快照，紧凑模式不重建管理操作及其连接。 */
+    bool setOverview(bool overview)
+    {
+        const bool compact = overview && !property("PluginRuntimeExtensionId").toString().isEmpty();
+        if (compact_ == compact) return false;
+        compact_ = compact;
+        pressed_ = false;
+        details_->setVisible(!compact);
+        setFixedSize(compact ? QSize(146, 46) : QSize(cardWidth, cardHeight));
+        update();
+        return true;
+    }
+    void setIndicator(const QPixmap& icon, bool enabled, bool attention, bool unread)
+    {
+        art_ = icon;
+        enabled_ = enabled;
+        attention_ = attention;
+        unread_ = unread;
+        if (compact_) update();
+    }
 
 protected:
     void mousePressEvent(QMouseEvent* event) override
     {
-        pressed_ = openable_ && event->button() == Qt::LeftButton && !childAt(event->pos());
+        pressed_ = openable_ && event->button() == Qt::LeftButton && onCard(event->pos());
         if (pressed_) { event->accept(); setFocus(Qt::MouseFocusReason); }
         else ElaScrollPageArea::mousePressEvent(event);
     }
@@ -118,7 +146,7 @@ protected:
     {
         if (!std::exchange(pressed_, false)) { ElaScrollPageArea::mouseReleaseEvent(event); return; }
         event->accept();
-        if (event->button() == Qt::LeftButton && rect().contains(event->pos()) && !childAt(event->pos()))
+        if (event->button() == Qt::LeftButton && rect().contains(event->pos()) && onCard(event->pos()))
             openDetails();
     }
     void keyPressEvent(QKeyEvent* event) override
@@ -132,7 +160,8 @@ protected:
     }
     void paintEvent(QPaintEvent* event) override
     {
-        ElaScrollPageArea::paintEvent(event);
+        if (compact_) paintOverview();
+        else ElaScrollPageArea::paintEvent(event);
         if (!hasFocus()) return;
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
@@ -142,6 +171,40 @@ protected:
     }
 
 private:
+    bool onCard(const QPoint& point) const
+    {
+        const auto* child = childAt(point);
+        return !child || child == details_;
+    }
+    void paintOverview()
+    {
+        QPainter painter(this);
+        painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        const auto text = eTheme->getThemeColor(eTheme->getThemeMode(), ElaThemeType::BasicText);
+        const bool dark = text.lightness() > 128;
+        const auto tint = [text](int alpha) { return QColor(text.red(), text.green(), text.blue(), alpha); };
+        painter.setPen(tint(underMouse() ? 73 : 42));
+        painter.setBrush(tint(underMouse() ? 18 : 4));
+        painter.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 7, 7);
+        const QSize scaled = art_.size().scaled(24, 24, Qt::KeepAspectRatio);
+        painter.drawPixmap(QRect(QPoint(20 - scaled.width() / 2, 23 - scaled.height() / 2), scaled), art_);
+        auto label = font();
+        label.setPixelSize(12);
+        label.setWeight(QFont::DemiBold);
+        painter.setFont(label);
+        painter.setPen(text);
+        const QRect title(37, 0, width() - 57, height());
+        painter.drawText(title, Qt::AlignVCenter | Qt::TextSingleLine,
+                         painter.fontMetrics().elidedText(accessibleName(), Qt::ElideRight, title.width()));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(attention_ ? QColor(dark ? "#f6ba73" : "#aa5900")
+                         : enabled_ ? QColor(dark ? "#8bc4b1" : "#247859") : tint(96));
+        painter.drawEllipse(QPoint(width() - 11, 23), 3, 3);
+        if (unread_) {
+            painter.setBrush(eTheme->getThemeColor(eTheme->getThemeMode(), ElaThemeType::StatusDanger));
+            painter.drawEllipse(QPoint(31, 11), 3, 3);
+        }
+    }
     void openDetails()
     {
         if (!openable_ || !isEnabled()) return;
@@ -149,6 +212,9 @@ private:
         if (open) open();
     }
     std::function<void()> open_;
+    QWidget* const details_;
+    QPixmap art_;
+    bool compact_ = false, enabled_ = false, attention_ = false, unread_ = false;
     bool openable_ = false, pressed_ = false;
 };
 
@@ -450,6 +516,28 @@ std::vector<HomeCard> homeCards(const std::vector<HomePlugin>& instances, const 
     return cards;
 }
 
+/** @brief 概览工具复用管理器筛选状态与图标，主题切换时就地更新。 */
+QToolButton* overviewAction(QWidget* parent, const char* name, const QString& title, ElaIconType::IconName glyph)
+{
+    auto* button = new QToolButton(parent);
+    button->setObjectName(name);
+    button->setToolTip(title);
+    button->setAccessibleName(title);
+    button->setFocusPolicy(Qt::StrongFocus);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setIconSize({13, 13});
+    button->setFixedSize(26, 26);
+    button->setStyleSheet(QStringLiteral(
+        "QToolButton {border-radius:5px; border:1px solid rgba(128,128,128,40); background:rgba(128,128,128,30);}"
+        "QToolButton:hover {background:rgba(128,128,128,57);} QToolButton:focus {border-color:palette(highlight);}"));
+    const auto updateIcon = [button, glyph](ElaThemeType::ThemeMode mode) {
+        button->setIcon(workbenchSymbol(glyph, 26, eTheme->getThemeColor(mode, ElaThemeType::BasicText)));
+    };
+    QObject::connect(eTheme, &ElaTheme::themeModeChanged, button, updateIcon);
+    updateIcon(eTheme->getThemeMode());
+    return button;
+}
+
 class DrawerToggle final : public QToolButton {
 public:
     explicit DrawerToggle(QWidget* parent) : QToolButton(parent)
@@ -460,13 +548,34 @@ public:
         setFocusPolicy(Qt::StrongFocus);
         hide();
     }
-    void setBrowsing(bool browsing)
+    /** @brief 无障碍状态即时切换，绘制角度随抽屉同步。 */
+    void setBrowsing(bool browsing, double progress)
     {
-        setArrowType(browsing ? Qt::DownArrow : Qt::UpArrow);
+        rotation_ = progress * 180;
+        update();
+        const auto type = browsing ? Qt::DownArrow : Qt::UpArrow;
+        if (arrowType() == type) return;
+        setArrowType(type);
         setAccessibleName(desktopText(browsing ? "home.collapseExtensions" : "home.expandExtensions"));
         setToolTip(accessibleName());
     }
 protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        auto color = palette().color(QPalette::WindowText);
+        if (hasFocus() && testAttribute(Qt::WA_KeyboardFocusChange)) {
+            painter.setPen(color);
+            painter.drawRoundedRect(rect().adjusted(4, 4, -4, -4), 6, 6);
+        }
+        if (!underMouse()) color.setAlpha(175);
+        painter.setPen(QPen(color, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.translate(width() * .5, height() * .5 + (isDown() ? 1 : 0));
+        painter.rotate(rotation_);
+        const QPointF arrow[] = {{-4.5, 2.25}, {0, -2.25}, {4.5, 2.25}};
+        painter.drawPolyline(arrow, 3);
+    }
     void mousePressEvent(QMouseEvent* event) override
     {
         if (event->button() == Qt::LeftButton) origin_ = event->globalY();
@@ -490,6 +599,7 @@ protected:
     }
 private:
     int origin_ = 0;
+    double rotation_ = 180;
 };
 /** @brief 实例标识决定卡片配色，使用 Ela 图标，不借用插件提供的图像对象。 */
 QPixmap pluginIcon(const QString& id, int pixels)
@@ -566,6 +676,17 @@ HomePage::HomePage()
     bindWorkbenchPalette(backdrop_);
     drawer_ = new DrawerToggle(this);
     bindWorkbenchPalette(drawer_);
+    QEasingCurve ease(QEasingCurve::BezierSpline);
+    ease.addCubicBezierSegment({.22, .72}, {.24, 1.}, {1., 1.});
+    drawerMotion_.setEasingCurve(ease);
+    connect(&drawerMotion_, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+        if (window()->property("PluginRuntimeReducedMotion").toBool()) {
+            moveDrawer(false);
+            return;
+        }
+        drawerProgress_ = value.toDouble();
+        positionSurfaces();
+    });
     connect(drawer_, &QToolButton::clicked, this, [this] {
         if (browsing_) reveal(view_);
         else showPlugins(true);
@@ -630,6 +751,65 @@ HomePage::HomePage()
     category_->setFixedHeight(search_->height());
     checkUpdates->setFixedSize(search_->height(), search_->height());
     bannerRow_->addWidget(search_, 1);
+    overviewSwitch_ = overviewAction(controls_, "PluginRuntimeHomeOverview", desktopText("workbench.overview"), ElaIconType::Grid2);
+    overviewSwitch_->hide();
+    bannerRow_->addWidget(overviewSwitch_);
+    overviewTools_ = new QWidget(this);
+    auto* actions = new QHBoxLayout(overviewTools_);
+    actions->setContentsMargins(0, 0, 0, 0);
+    actions->setSpacing(5);
+    auto* filter = overviewAction(overviewTools_, "PluginRuntimeOverviewSearch", search_->accessibleName(),
+                                  ElaIconType::MagnifyingGlass);
+    actions->addWidget(filter);
+    auto* segments = new QWidget(overviewTools_);
+    auto* tabs = new QHBoxLayout(segments);
+    tabs->setContentsMargins(0, 0, 0, 0);
+    tabs->setSpacing(0);
+    for (int i : {InstalledExtensions, NotInstalledExtensions}) {
+        auto* tab = new QToolButton(segments);
+        tab->setObjectName(i == 0 ? "PluginRuntimeOverviewInstalled" : "PluginRuntimeOverviewAvailable");
+        tab->setText(category_->itemText(i));
+        tab->setAutoExclusive(true);
+        tab->setCheckable(true);
+        tab->setFocusPolicy(Qt::StrongFocus);
+        tab->setCursor(Qt::PointingHandCursor);
+        tab->setChecked(i == category_->currentIndex());
+        tab->setFixedHeight(26);
+        const auto theme = [tab](ElaThemeType::ThemeMode mode) {
+            tab->setStyleSheet(QStringLiteral(
+                "QToolButton {font-size:12px; padding:0 5px; color:%1; border-radius:5px;"
+                "border:1px solid transparent; background:rgba(128,128,128,24);}"
+                "QToolButton:hover {background:rgba(128,128,128,48);}"
+                "QToolButton:checked {background:rgba(80,160,195,56);border-color:rgba(90,165,194,86);}"
+                "QToolButton:focus {border-color:%2;}")
+                .arg(eTheme->getThemeColor(mode, ElaThemeType::BasicText).name(),
+                     eTheme->getThemeColor(mode, ElaThemeType::PrimaryNormal).name()));
+        };
+        theme(eTheme->getThemeMode());
+        connect(eTheme, &ElaTheme::themeModeChanged, tab, theme);
+        tabs->addWidget(tab);
+        connect(tab, &QToolButton::clicked, category_, [this, i] { category_->setCurrentIndex(i); });
+        connect(category_, QOverload<int>::of(&QComboBox::currentIndexChanged), tab,
+                [tab, i](int index) { if (i == index) tab->setChecked(true); });
+    }
+    actions->addWidget(segments);
+    auto* manage = overviewAction(overviewTools_, "PluginRuntimeOverviewManage", desktopText("workbench.managePlugins"),
+                                  ElaIconType::Sliders);
+    actions->addWidget(manage);
+    overviewTools_->hide();
+    connect(filter, &QToolButton::clicked, this, [this] {
+        category_->setCurrentIndex(InstalledExtensions);
+        focusExtensions();
+    });
+    connect(manage, &QToolButton::clicked, this, [this] {
+        selectExtensionView(true);
+        category_->setFocus(Qt::ShortcutFocusReason);
+    });
+    connect(overviewSwitch_, &QToolButton::clicked, this, [this, manage] {
+        search_->clear();
+        selectExtensionView(false);
+        manage->setFocus(Qt::ShortcutFocusReason);
+    });
     error_ = new ElaText(content);
     error_->setObjectName("PluginRuntimeHomeError");
     error_->setTextFormat(Qt::PlainText);
@@ -674,6 +854,7 @@ void HomePage::attach(QWidget* view, std::function<bool()> available)
     view_->setParent(this);
     bindWorkbenchPalette(view_);
     backdrop_->watch(view_);
+    detailed_ = false;
     showPlugins(false);
 }
 
@@ -684,8 +865,9 @@ void HomePage::detach(QWidget* view)
     backdrop_->watch(nullptr);
     drawer_->setDown(false);
     if (QWidget::mouseGrabber() == drawer_) drawer_->releaseMouse();
-    showPlugins(false);
+    if (view_) view_->hide();
     view_.clear();
+    showPlugins(false);
 }
 
 bool HomePage::reveal(QWidget* view)
@@ -693,9 +875,10 @@ bool HomePage::reveal(QWidget* view)
     if (!view || view_ != view || !available_ || !available_()) return false;
     browsing_ = false;
     controls_->hide();
+    overviewTools_->hide();
     plugins_->hide();
     count_->hide();
-    positionSurfaces();
+    moveDrawer(true);
     if (!view_ || browsing_) return false;
     view_->show();
     if (!view_ || browsing_) return false;
@@ -707,33 +890,83 @@ void HomePage::showPlugins(bool focus)
 {
     browsing_ = true;
     if (view_) view_->hide();
-    controls_->show();
+    selectExtensionView(detailed_);
     count_->show();
     plugins_->show();
-    positionSurfaces();
+    moveDrawer(focus);
     if (focus && drawer_->isVisible()) drawer_->setFocus(Qt::ShortcutFocusReason);
+}
+
+bool HomePage::offersOverview() const
+{
+    return view_ && showDetails_ && view_->property("PluginRuntimeStartPageOverview").toBool();
+}
+
+void HomePage::selectExtensionView(bool detailed)
+{
+    detailed_ = detailed;
+    const bool available = offersOverview();
+    const bool overview = available && !detailed_;
+    overviewTools_->setVisible(browsing_ && overview);
+    overviewSwitch_->setVisible(available && detailed_);
+    controls_->setVisible(browsing_ && !overview);
+    bool changed = false;
+    for (auto item : items_) {
+        if (item) changed |= static_cast<PluginCard*>(item.data())->setOverview(overview);
+    }
+    if (changed) {
+        flow_->invalidate();
+        cards_->updateGeometry();
+    }
+    positionSurfaces();
+}
+
+void HomePage::moveDrawer(bool animate)
+{
+    const double target = browsing_ ? 1. : 0.;
+    drawerMotion_.stop();
+    if (!animate || !isVisible() || window()->property("PluginRuntimeReducedMotion").toBool()) {
+        drawerProgress_ = target;
+    } else if (target != drawerProgress_) {
+        // 反向操作时先封住旧时间点的 valueChanged，避免旧曲线把画面推到端点。
+        const QSignalBlocker block(drawerMotion_);
+        drawerMotion_.setDuration(std::max(1, qRound(300 * std::abs(drawerProgress_ - target))));
+        drawerMotion_.setStartValue(drawerProgress_);
+        drawerMotion_.setEndValue(target);
+        drawerMotion_.setCurrentTime(0);
+        drawerMotion_.start();
+    }
+    positionSurfaces();
 }
 
 void HomePage::positionSurfaces()
 {
-    constexpr int handleHeight = 28;
-    const int top = browsing_ ? std::min(154, height() / 3) : std::max(0, height() - handleHeight);
+    constexpr int handleHeight = 24;
+    const int expanded = std::min(width() <= 580 ? 111 : 148, height() / 3);
+    const int closed = std::max(0, height() - handleHeight);
+    const int top = qRound(closed + (expanded - closed) * drawerProgress_);
     backdrop_->setGeometry(rect());
     backdrop_->place(top, browsing_);
     const bool ready = view_ && bool(available_);
     if (ready) {
-        view_->setGeometry(0, 0, width(), std::max(0, height() - handleHeight));
-        static_cast<DrawerToggle*>(drawer_)->setBrowsing(browsing_);
-        drawer_->setGeometry((width() - 48) / 2, top + (browsing_ ? 7 : 0), 48, handleHeight);
+        const bool footer = view_->property("PluginRuntimeStartPageFooter").toInt() == handleHeight;
+        view_->setGeometry(0, 0, width(), footer ? height() : closed);
+        static_cast<DrawerToggle*>(drawer_)->setBrowsing(browsing_, drawerProgress_);
+        const int handleWidth = !browsing_ && width() <= 760 ? 38 : 48;
+        drawer_->setGeometry((width() - handleWidth) / 2, top + qRound(9 * drawerProgress_),
+                             handleWidth, handleHeight);
+        drawer_->raise();
     }
     drawer_->setVisible(ready);
     if (!browsing_) return;
     const int side = std::max(0, width() / 2 - 44);
-    const bool compact = side < 405;
+    const int overviewWidth = overviewTools_->sizeHint().width();
+    const bool compact = side < (overviewTools_->isHidden() ? (overviewSwitch_->isHidden() ? 405 : 455) : overviewWidth);
     const int toolsWidth = compact ? std::max(0, width() - 24) : std::min(520, side);
     const int summaryWidth = ready ? side : (compact ? width() - 24 : width() - toolsWidth - 32);
     count_->setGeometry(12, top, std::max(0, summaryWidth), 42);
     controls_->setGeometry(width() - toolsWidth - 12, top + (compact ? 41 : 4), toolsWidth, 34);
+    overviewTools_->setGeometry(width() - overviewWidth - 12, top + (compact ? 45 : 8), overviewWidth, 26);
     const int listTop = top + (compact ? 80 : 42);
     plugins_->setGeometry(0, listTop, width(), std::max(0, height() - listTop));
 }
@@ -759,10 +992,12 @@ void HomePage::setExtensions(std::vector<ExtensionItem> inventory, bool canResta
     add_->setVisible(!showDetails_);
     category_->setVisible(bool(showDetails_));
     search_->setVisible(bool(showDetails_));
+    selectExtensionView(detailed_);
 }
 
 void HomePage::focusExtensions(const QString& category)
 {
+    detailed_ = true;
     showPlugins(false);
     if (!category.isEmpty()) {
         category_->setCurrentIndex(InstalledExtensions);
@@ -779,6 +1014,7 @@ void HomePage::focusExtensions(const QString& category)
 
 void HomePage::focusInstance(const QString& key)
 {
+    detailed_ = true;
     showPlugins(false);
     category_->setCurrentIndex(InstalledExtensions);
     QPointer<QWidget> target = items_.value(key).data();
@@ -903,7 +1139,7 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
                 const auto extension = item->property("PluginRuntimeExtensionId").toString();
                 openCard(extension, extension.isEmpty() ? id : QString{});
             });
-            auto body = new QVBoxLayout(item);
+            auto body = new QVBoxLayout(area->details());
             body->setContentsMargins(cardPadding, cardPadding, cardPadding, cardPadding);
             body->setSpacing(5);
             body->setSizeConstraint(QLayout::SetNoConstraint);
@@ -1046,6 +1282,7 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
         const bool standalone = card.extensionId.isEmpty();
         const bool canOpen = !standalone ? bool(showDetails_) : plugin.canInspect && bool(manage_);
         item->setProperty("PluginRuntimeExtensionId", card.extensionId);
+        layoutChanged |= static_cast<PluginCard*>(item.data())->setOverview(!detailed_ && offersOverview());
         item->setProperty("PluginRuntimeExtensionSearchText", card.searchText());
         item->setProperty("PluginRuntimeExtensionCategories", card.categories);
         const auto changelogVersion = unreadChangelogs_.value(card.extensionId);
@@ -1084,6 +1321,8 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
         button->setVisible(standalone);
         auto icon = item->findChild<PluginCardIcon*>("PluginRuntimePluginIcon");
         icon->setArtwork(plugin.id, card.icon);
+        static_cast<PluginCard*>(item.data())->setIndicator(icon->pixmap(Qt::ReturnByValue),
+            card.actions.enabled, plugin.needsAttention || plugin.busy, hasChangelog);
         button->setProperty("PluginRuntimeConfigurationRevision", QVariant::fromValue<qulonglong>(plugin.revision));
         auto identity = item->findChild<ElaText*>("PluginRuntimePluginIdentity");
         const auto identityText =
