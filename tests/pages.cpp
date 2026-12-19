@@ -4,10 +4,12 @@
 #include "ela_shell_p.hpp"
 #include <plugin_runtime/kernel.hpp>
 #include <ElaWindow.h>
+#include <ElaStatusBarStyle.h>
 #include <ElaMenu.h>
 #include <QAction>
 #include <QApplication>
 #include <QEventLoop>
+#include <QFontDatabase>
 #include <QLabel>
 #include <QInputMethodEvent>
 #include <QLineEdit>
@@ -92,6 +94,27 @@ struct Scenario {
         CHECK(scheduler->close().hasValue());
     }
 };
+/** @brief 在没有额外应用字体的独立进程内反复开关桌面，检查字体槽与状态栏样式的存活期。 */
+void applicationLifetime()
+{
+    CHECK(QFontDatabase::applicationFontFamilies(0).isEmpty());
+    for (int round = 0; round < 6; ++round) {
+        Scenario scene;
+        scene.shell.show().value();
+        QPointer<ElaWindow> window;
+        for (auto widget : QApplication::topLevelWidgets())
+            if (auto host = qobject_cast<ElaWindow*>(widget)) window = host;
+        CHECK(window && window->isVisible());
+        auto* bar = window->findChild<QWidget*>("PluginRuntimeStatusBar");
+        CHECK(bar);
+        QPointer<ElaStatusBarStyle> style = bar->findChild<ElaStatusBarStyle*>(QString(), Qt::FindDirectChildrenOnly);
+        CHECK(style);
+        scene.close();
+        CHECK(!window && !style);
+        CHECK(QFontDatabase::applicationFontFamilies(0).contains("ElaAwesome"));
+        CHECK(QFontDatabase::applicationFontFamilies(1).isEmpty());
+    }
+}
 /** @brief 当前/非当前页撤销、工厂保留、分类子页和重复关闭。 */
 void lifetime()
 {
@@ -530,7 +553,8 @@ int main(int argc, char** argv)
         QApplication app(argc, argv);
         app.setQuitOnLastWindowClosed(false);
         const std::string name = argv[1];
-        if (name == "lifetime") lifetime();
+        if (name == "application_lifetime") applicationLifetime();
+        else if (name == "lifetime") lifetime();
         else if (name == "namespaces") namespaces();
         else if (name == "recovery") recovery();
         else if (name == "factories") factories();

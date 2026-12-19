@@ -1119,12 +1119,22 @@ ElaShell detail::createDesktopShell(std::shared_ptr<qt::QtScheduler> scheduler, 
 
 ElaShell::ElaShell(std::shared_ptr<qt::QtScheduler> scheduler, std::string preferencesFile, const QJsonObject& translations)
 {
-    if (!qobject_cast<QApplication*>(QCoreApplication::instance()) || !scheduler || !scheduler->isCurrentThread() || !scheduler->isOpen())
+    auto* application = qobject_cast<QApplication*>(QCoreApplication::instance());
+    if (!application || !scheduler || !scheduler->isCurrentThread() || !scheduler->isOpen())
         throw std::invalid_argument("ElaShell requires QApplication and open owner scheduler");
     const auto settingsFile = QString::fromStdString(preferencesFile);
     auto translator = detail::acquireDesktopTranslator(translations);
-    // Initialize the statically linked Ela resources before constructing the widgets.
-    eApp->init();
+    // 字体和 Windows 库属于应用。设置全局字体可能同步派发事件，须先标记当前应用。
+    static QPointer<QApplication> initialized;
+    if (initialized != application) {
+        initialized = application;
+        try {
+            eApp->init();
+        } catch (...) {
+            initialized.clear();
+            throw;
+        }
+    }
     control_ = std::make_shared<detail::ShellControl>();
     control_->scheduler = std::move(scheduler);
     if (!settingsFile.isEmpty())
