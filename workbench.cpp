@@ -2,6 +2,7 @@
  * @brief 以 Ela 原生控件实现 VS Code 分区中的命令中心、菜单、设置与有界稳定键导航。
  */
 #include "workbench_p.hpp"
+#include "workbench_styled_controls_p.hpp"
 #include "about_dialog_p.hpp"
 #include "desktop_text.hpp"
 #include "brand_p.hpp"
@@ -19,9 +20,7 @@
 #include <ElaApplication.h>
 #include <ElaPushButton.h>
 #include <ElaComboBox.h>
-#include <ElaLineEdit.h>
 #include <ElaMenu.h>
-#include <ElaMenuBar.h>
 #include <ElaNavigationBar.h>
 #include <ElaSpinBox.h>
 #include <ElaText.h>
@@ -610,7 +609,7 @@ std::shared_ptr<WorkbenchControl> createWorkbench(ElaWindow* window, ElaNavigati
         if (auto state = weak.lock(); state && state->open)
             state->withWindowAccess(operation);
     });
-    auto bar = new ElaMenuBar(window);
+    auto bar = createWorkbenchMenuBar(window);
     self->menuBar = bar;
     bar->setObjectName("PluginRuntimeMenuBar");
     bar->setFixedHeight(30);

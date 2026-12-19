@@ -317,7 +317,19 @@ void desktopBrand()
     CHECK(textOnly.find<QLabel>("PluginRuntimeAboutVersion")->isHidden());
     CHECK(textOnly.find<QLabel>("PluginRuntimeAboutProduct")->text() == QApplication::applicationDisplayName());
     textOnly.find<QDialog>("PluginRuntimeAboutDialog")->reject();
+    const auto first = update->icon().pixmap(64, 64);
+    CHECK(!first.isNull());
     textOnly.close();
+
+    Scene remounted(directory.filePath("text-only.json"));
+    auto button = remounted.find<QToolButton>("PluginRuntimePlatformUpdate");
+    CHECK(button->icon().pixmap(64, 64).cacheKey() == first.cacheKey());
+    QApplication::setWindowIcon(system);
+    eTheme->setThemeMode(eTheme->getThemeMode() == ElaThemeType::Light ? ElaThemeType::Dark : ElaThemeType::Light);
+    const auto replaced = button->icon().pixmap(16, 16, QIcon::Disabled).toImage();
+    CHECK(!replaced.isNull() && replaced.pixelColor(replaced.rect().center()) == Qt::green);
+    remounted.close();
+    QApplication::setWindowIcon({});
 }
 
 void desktopLanguagePack()

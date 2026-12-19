@@ -50,8 +50,10 @@ plugin_runtime_desktop_suite(plugin_runtime_ui_services_tests p3.ui_services SOU
     CASES namespaces inflight queued_cancel failures predicate_reentry recovery notifications guards shutdown
         interaction blocked registration_reentry row_reentry)
 plugin_runtime_desktop_suite(plugin_runtime_ui_pages_tests p3.ui_pages SOURCES pages.cpp
-    CASES lifetime namespaces recovery factories reentrant guards shutdown input_gate keyboard_navigation
+    CASES lifetime scrollbar_lifetime animation_lifetime symbol_lifetime editor_lifetime namespaces recovery factories reentrant guards shutdown input_gate keyboard_navigation
         shortcut_gate deferred_removal native_modes animation_cleanup compact_removal removed_expanded_group native_close_reentry)
+
+plugin_runtime_desktop_hidpi(plugin_runtime_ui_pages_tests p3.ui_pages_symbol_lifetime_hidpi symbol_lifetime)
 
 plugin_runtime_desktop_suite(plugin_runtime_panel_tests p3.panel SOURCES panel.cpp
     CASES commands identity outputs limits problems reentry clear_reentry output_history problem_updates
@@ -100,6 +102,9 @@ if(WIN32)
     plugin_runtime_desktop_case(plugin_runtime_p3_acceptance_tests p3.acceptance_partial partial)
     plugin_runtime_desktop_case(plugin_runtime_p3_acceptance_tests p3.acceptance_shutdown shutdown)
     if(NOT CMAKE_CROSSCOMPILING)
+        plugin_runtime_desktop_case(plugin_runtime_ui_pages_tests p3.ui_pages_application_lifetime application_lifetime)
+        set_property(TEST p3.ui_pages_application_lifetime APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=windows")
+        set_tests_properties(p3.ui_pages_application_lifetime PROPERTIES RUN_SERIAL TRUE)
         plugin_runtime_desktop_case(plugin_runtime_ui_optimization_tests ui.optimization_settings_ela_mica_lifecycle settings_ela_mica_lifecycle)
         set_property(TEST ui.optimization_settings_ela_mica_lifecycle APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=windows")
         set_tests_properties(ui.optimization_settings_ela_mica_lifecycle PROPERTIES RUN_SERIAL TRUE)

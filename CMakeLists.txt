@@ -18,6 +18,14 @@ set(QT_VERSION_MAJOR 5)
 set(ela_directory "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ela")
 set(ELAWIDGETTOOLS_BUILD_STATIC_LIB ON CACHE BOOL "Embed ElaWidgetTools in the desktop plugin" FORCE)
 add_subdirectory("${ela_directory}/ElaWidgetTools" EXCLUDE_FROM_ALL)
+# 这些动画在控件内部创建。保留原头文件和 moc，每个类只选择一份实现。
+set_source_files_properties("${ela_directory}/ElaWidgetTools/ElaScrollBar.cpp"
+    "${ela_directory}/ElaWidgetTools/private/ElaTabBarPrivate.cpp"
+    "${ela_directory}/ElaWidgetTools/private/ElaProgressBarPrivate.cpp"
+    "${ela_directory}/ElaWidgetTools/private/ElaProgressRingPrivate.cpp"
+    TARGET_DIRECTORY ElaWidgetTools PROPERTIES HEADER_FILE_ONLY ON)
+target_sources(ElaWidgetTools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/workbench_scrollbar.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/workbench_animations.cpp")
 set_target_properties(ElaWidgetTools PROPERTIES AUTOMOC ON AUTORCC ON AUTOUIC ON)
 if(MSVC)
     target_compile_options(ElaWidgetTools PRIVATE /utf-8)
@@ -27,7 +35,7 @@ add_library(plugin_runtime_desktop_impl STATIC
     pages.cpp services.cpp notifications.cpp management.cpp workbench.cpp workbench_titlebar.cpp workbench_dividers.cpp workbench_updates.cpp workbench_github_account.cpp
     home.cpp start_backdrop.cpp preferences.cpp desktop_language.cpp brand.cpp output.cpp panel.cpp settings_page.cpp settings_controls.cpp about_dialog.cpp
     extension_dialog.cpp extension_readme.cpp extension_features.cpp extension_facts.cpp
-    accessible_toggle.cpp output_view.cpp workbench_status.cpp status_contributions.cpp)
+    accessible_toggle.cpp output_view.cpp workbench_status.cpp workbench_styled_controls.cpp status_contributions.cpp)
 target_include_directories(plugin_runtime_desktop_impl PRIVATE "${WorkbenchHost_PRIVATE_INCLUDE_DIR}")
 target_link_libraries(plugin_runtime_desktop_impl PUBLIC PluginRuntime::Ui PRIVATE Ela::WidgetTools)
 target_compile_options(plugin_runtime_desktop_impl PRIVATE /W4 /permissive- /utf-8)

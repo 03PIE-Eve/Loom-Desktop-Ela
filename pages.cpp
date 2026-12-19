@@ -22,6 +22,7 @@
 #include "workbench_status_p.hpp"
 #include "workbench_dialog_p.hpp"
 #include <ElaActionCommander.h>
+#include <ElaAppBar.h>
 #include <ElaApplication.h>
 #include <ElaDialog.h>
 #include <ElaIcon.h>
@@ -32,6 +33,7 @@
 #include <ElaText.h>
 #include <ElaTheme.h>
 #include <ElaWindow.h>
+#include <private/ElaWindowPrivate.h>
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
@@ -46,6 +48,7 @@
 #include <QPainter>
 #include <QPointer>
 #include <QScopedValueRollback>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -578,6 +581,20 @@ HostWindow::~HostWindow()
     // parent from QDialog's destructor, including dialogs never shown.
     const auto dialogs = findChildren<ElaDialog*>(QString(), Qt::FindDirectChildrenOnly);
     for (auto dialog : dialogs) delete dialog;
+    // Qt 5 在接收者销毁后仍可能把失效连接留在长驻发送者上。仅断开本窗口的订阅。
+#ifdef Q_OS_WIN
+    if (auto* bar = findChild<ElaAppBar*>("ElaAppBar", Qt::FindDirectChildrenOnly)) {
+        for (auto* screen : QApplication::screens())
+            QObject::disconnect(screen, &QScreen::logicalDotsPerInchChanged, bar, nullptr);
+        QObject::disconnect(qApp, &QApplication::primaryScreenChanged, bar, nullptr);
+    }
+#endif
+    QObject::disconnect(eApp, &ElaApplication::windowSurfaceChanged, this, nullptr);
+    // 导航状态由当前 ElaWindow 的私有对象接收，仅撤回这一条订阅。
+    if (d_ptr)
+        QObject::disconnect(ElaActionCommander::getInstance(), &ElaActionCommander::commanderStateChanged,
+                            d_ptr.data(), &ElaWindowPrivate::onNavigationRouterStateChanged);
+    QObject::disconnect(eTheme, &ElaTheme::themeModeChanged, this, nullptr);
 }
 /** @brief Qt close 只触发宿主请求，不将隐藏窗口当成异步退出完成。 */
 void HostWindow::closeEvent(QCloseEvent* event) { event->ignore(); state_->requestClose(); }
@@ -1119,12 +1136,22 @@ ElaShell detail::createDesktopShell(std::shared_ptr<qt::QtScheduler> scheduler, 
 
 ElaShell::ElaShell(std::shared_ptr<qt::QtScheduler> scheduler, std::string preferencesFile, const QJsonObject& translations)
 {
-    if (!qobject_cast<QApplication*>(QCoreApplication::instance()) || !scheduler || !scheduler->isCurrentThread() || !scheduler->isOpen())
+    auto* application = qobject_cast<QApplication*>(QCoreApplication::instance());
+    if (!application || !scheduler || !scheduler->isCurrentThread() || !scheduler->isOpen())
         throw std::invalid_argument("ElaShell requires QApplication and open owner scheduler");
     const auto settingsFile = QString::fromStdString(preferencesFile);
     auto translator = detail::acquireDesktopTranslator(translations);
-    // Initialize the statically linked Ela resources before constructing the widgets.
-    eApp->init();
+    // 字体和 Windows 库属于应用。设置全局字体可能同步派发事件，须先标记当前应用。
+    static QPointer<QApplication> initialized;
+    if (initialized != application) {
+        initialized = application;
+        try {
+            eApp->init();
+        } catch (...) {
+            initialized.clear();
+            throw;
+        }
+    }
     control_ = std::make_shared<detail::ShellControl>();
     control_->scheduler = std::move(scheduler);
     if (!settingsFile.isEmpty())

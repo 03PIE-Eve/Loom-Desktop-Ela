@@ -3,6 +3,7 @@
 #include "brand_p.hpp"
 #include <QApplication>
 #include <QStyle>
+#include <QVariant>
 
 #include <ElaAppBar.h>
 #include <ElaMenu.h>
@@ -96,6 +97,22 @@ auto hideNativeCaption(ElaAppBar* bar, QWidget* caption)
         // Ela reserves a horizontal margin even after its label is hidden.
         if (captionLayout) captionLayout->setContentsMargins(0, 0, 0, 0);
     };
+}
+
+/** @brief 按应用样式复用缺省原图，避免每次重挂都用新图像键缓存同一张图。 */
+QIcon reloadIcon(const QWidget* button)
+{
+    auto* owner = QApplication::style();
+    constexpr auto property = "Loom/Workbench/Reload";
+    const auto revision = QStringLiteral("%1/%2/%3/%4/%5")
+                              .arg(QApplication::palette().cacheKey()).arg(int(eTheme->getThemeMode()))
+                              .arg(button->devicePixelRatioF()).arg(int(button->layoutDirection())).arg(QIcon::themeName());
+    auto art = owner->property(property).toMap().value(revision).value<QIcon>();
+    if (art.isNull()) {
+        art = button->style()->standardIcon(QStyle::SP_BrowserReload);
+        owner->setProperty(property, QVariantMap{{revision, art}});
+    }
+    return art;
 }
 
 class WorkbenchTitlebar final : public QObject {
@@ -210,7 +227,7 @@ private:
     void syncBrand()
     {
         auto art = themedProductIcon();
-        if (art.isNull()) art = update_->style()->standardIcon(QStyle::SP_BrowserReload);
+        if (art.isNull()) art = reloadIcon(update_);
         // Match the visible menu capitals, with a small optical allowance for the mark.
         const int height = std::min(controlHeight - 6, menus_->fontMetrics().capHeight() + 2);
         // Ela paints QIcon into iconSize verbatim, so preserve the artwork's aspect ratio.

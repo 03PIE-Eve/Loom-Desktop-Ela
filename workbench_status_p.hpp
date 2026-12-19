@@ -1,6 +1,6 @@
 #pragma once
 
-#include <ElaStatusBar.h>
+#include <QStatusBar>
 #include <ElaWidgetToolsDef.h>
 #include <QHash>
 #include <QPointer>
@@ -32,7 +32,7 @@ struct StatusBarEntry {
 };
 
 /** Projects workbench actions and plugin contributions into a single status bar. */
-class WorkbenchStatusBar final : public ElaStatusBar {
+class WorkbenchStatusBar final : public QStatusBar {
 public:
     explicit WorkbenchStatusBar(QWidget* parent);
     void bindActions(QAction* page, std::function<void(ProblemSeverity)> showProblems);

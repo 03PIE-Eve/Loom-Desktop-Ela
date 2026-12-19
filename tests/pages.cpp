@@ -3,11 +3,28 @@
  */
 #include "ela_shell_p.hpp"
 #include <plugin_runtime/kernel.hpp>
+#include "appearance_p.hpp"
+#include "workbench_styled_controls_p.hpp"
+#include "workbench_symbol_p.hpp"
+#include "workbench_editor_p.hpp"
+#include <ElaApplication.h>
+#include <ElaCheckBoxStyle.h>
+#include <ElaProgressBar.h>
+#include <ElaProgressRing.h>
+#include <ElaTabBar.h>
 #include <ElaWindow.h>
+#include <ElaLineEditStyle.h>
+#include <ElaMenuBarStyle.h>
+#include <ElaScrollBar.h>
+#include <QAbstractScrollArea>
+#include <QMouseEvent>
+#include <QWheelEvent>
+#include <ElaStatusBarStyle.h>
 #include <ElaMenu.h>
 #include <QAction>
 #include <QApplication>
 #include <QEventLoop>
+#include <QFontDatabase>
 #include <QLabel>
 #include <QInputMethodEvent>
 #include <QLineEdit>
@@ -92,6 +109,197 @@ struct Scenario {
         CHECK(scheduler->close().hasValue());
     }
 };
+/** @brief 在没有额外应用字体的独立进程内反复开关桌面，检查字体槽与状态栏样式的存活期。 */
+void applicationLifetime()
+{
+    CHECK(QFontDatabase::applicationFontFamilies(0).isEmpty());
+    int changes = 0;
+    QObject other;
+    QObject::connect(eTheme, &ElaTheme::themeModeChanged, &other, [&changes] { ++changes; });
+    for (int round = 0; round < 6; ++round) {
+        Scenario scene;
+        scene.shell.show().value();
+        QPointer<ElaWindow> window;
+        for (auto widget : QApplication::topLevelWidgets())
+            if (auto host = qobject_cast<ElaWindow*>(widget)) window = host;
+        CHECK(window && window->isVisible());
+        auto* bar = window->findChild<QWidget*>("PluginRuntimeStatusBar");
+        CHECK(bar);
+        QPointer<ElaStatusBarStyle> style = bar->findChild<ElaStatusBarStyle*>(QString(), Qt::FindDirectChildrenOnly);
+        QPointer<ElaLineEditStyle> field = window->findChild<ElaLineEditStyle*>();
+        QPointer<ElaMenuBarStyle> menu = window->findChild<ElaMenuBarStyle*>();
+        CHECK(style && field && menu);
+        const int beforeClose = changes;
+        scene.close();
+        CHECK(changes == beforeClose);
+        CHECK(!window && !style && !field && !menu);
+        CHECK(QFontDatabase::applicationFontFamilies(0).contains("ElaAwesome"));
+        CHECK(QFontDatabase::applicationFontFamilies(1).isEmpty());
+    }
+    const int beforeChange = changes;
+    eTheme->setThemeMode(eTheme->getThemeMode() == ElaThemeType::Dark ? ElaThemeType::Light : ElaThemeType::Dark);
+    CHECK(changes == beforeChange + 1);
+}
+/** @brief 原图复用不改变 Ela 的颜色、字形和分辨率，缓存被回收后可重绘。 */
+void symbolLifetime()
+{
+    eApp->init();
+    using namespace plugin_runtime::ui::detail;
+    const QColor dark(15, 28, 60);
+    const auto sample = [](ElaIconType::IconName icon, int pixels, QColor ink) {
+        const auto symbol = workbenchSymbol(icon, pixels, ink).pixmap(pixels + 2, pixels + 2);
+        const auto expected = ElaIcon::getInstance()->getElaIcon(icon, pixels, ink).pixmap(pixels + 2, pixels + 2);
+        CHECK(!symbol.isNull() && symbol.devicePixelRatio() == expected.devicePixelRatio());
+        CHECK(symbol.toImage() == expected.toImage());
+        return symbol;
+    };
+    const auto first = sample(ElaIconType::CircleCheck, 14, dark);
+    for (int i = 0; i < 100; ++i)
+        CHECK(workbenchSymbol(ElaIconType::CircleCheck, 14, dark).pixmap(16, 16).cacheKey() == first.cacheKey());
+    sample(ElaIconType::CircleCheck, 14, QColor(15, 28, 60, 80));
+    sample(ElaIconType::CircleCheck, 14, Qt::white);
+    sample(ElaIconType::CircleCheck, 28, dark);
+    sample(ElaIconType::CircleStop, 14, dark);
+    sample(ElaIconType::CircleUser, 54, dark);
+    sample(ElaIconType::PuzzlePiece, 42, Qt::white);
+    QPixmapCache::clear();
+    CHECK(sample(ElaIconType::CircleCheck, 14, dark).toImage() == first.toImage());
+}
+/** @brief 带样式表的可见父页退出时，聚焦及失焦的编辑器都不应重新套用样式。 */
+void editorLifetime()
+{
+    eApp->init();
+    struct Observer final : QObject {
+        int styleChanges = 0;
+        bool eventFilter(QObject*, QEvent* event) override
+        {
+            if (event->type() == QEvent::StyleChange) ++styleChanges;
+            return false;
+        }
+    };
+    QWidget window;
+    QPushButton other(&window);
+    window.resize(420, 300);
+    window.show();
+    window.activateWindow();
+    until([&] { return window.isActiveWindow(); });
+
+    const auto closeEditor = [&](bool focused, bool viaPage, bool reenter) {
+        Observer observer;
+        QPointer<QWidget> page = new QWidget(&window);
+        page->setStyleSheet(QStringLiteral("QWidget { background: transparent; }"));
+        QPointer<QWidget> editor = new plugin_runtime::ui::detail::WorkbenchEditor(page);
+        page->show();
+        other.setFocus();
+        until([&] { return other.hasFocus(); });
+        editor->setFocus(Qt::MouseFocusReason);
+        until([&] { return editor->hasFocus(); });
+        if (!focused) {
+            other.setFocus();
+            until([&] { return other.hasFocus(); });
+        }
+        bool returned = false;
+        if (reenter) {
+            QObject::connect(qApp, &QApplication::focusChanged, &observer, [&](QWidget* old, QWidget* now) {
+                if (!returned && old == editor && !now) {
+                    returned = true;
+                    editor->setFocus();
+                }
+            });
+        }
+        editor->installEventFilter(&observer);
+        if (viaPage) {
+            page->deleteLater();
+            QCoreApplication::sendPostedEvents(page, QEvent::DeferredDelete);
+        } else {
+            delete editor.data();
+            CHECK(!editor && page);
+            delete page.data();
+        }
+        CHECK(!page && !editor && returned == reenter);
+        if (!reenter) CHECK(observer.styleChanges == 0);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    };
+    for (bool viaPage : {false, true}) {
+        closeEditor(false, viaPage, false);
+        closeEditor(true, viaPage, false);
+        closeEditor(true, viaPage, true);
+    }
+}
+/** @brief 带样式表的对话框在忙碌和标签滚动期间关闭，并立即重建。 */
+void animationLifetime()
+{
+    for (int round = 0; round < 4; ++round) {
+        auto root = std::make_unique<QWidget>();
+        root->setStyleSheet(QStringLiteral("QWidget { background: transparent; }"));
+        auto* layout = new QVBoxLayout(root.get());
+        auto* check = plugin_runtime::ui::detail::createWorkbenchCheckBox("Updates", root.get());
+        QPointer<ElaCheckBoxStyle> style = check->findChild<ElaCheckBoxStyle*>();
+        CHECK(style && style->parent() == check && check->text() == "Updates");
+        layout->addWidget(check);
+        auto* bar = new ElaProgressBar(root.get());
+        bar->setRange(0, 0);
+        layout->addWidget(bar);
+        auto* ring = new ElaProgressRing(root.get());
+        ring->setIsBusying(true);
+        layout->addWidget(ring);
+        auto* tabs = new ElaTabBar(root.get());
+        tabs->setFixedWidth(160);
+        for (int i = 0; i < 8; ++i) tabs->addTab(QString::number(i));
+        layout->addWidget(tabs);
+        root->show();
+        CHECK(QTest::qWaitForWindowExposed(root.get()));
+        tabs->setCurrentIndex(7);
+        tabs->locateCurrentTab();
+        QTest::qWait(40);
+        CHECK(ring->getIsBusying() && tabs->currentIndex() == 7);
+        root.reset();
+        CHECK(!style);
+        QApplication::processEvents();
+    }
+}
+/** @brief 悬浮条在父样式表下仍拥有实际样式和动画，拖动和销毁都能中止滚动。 */
+void scrollBarLifetime()
+{
+    auto area = std::make_unique<QAbstractScrollArea>();
+    area->setStyleSheet(QStringLiteral("QAbstractScrollArea { background: transparent; }"));
+    area->resize(240, 320);
+    auto* source = area->verticalScrollBar();
+    auto* bar = new ElaScrollBar(source, area.get());
+    source->setPageStep(20);
+    source->setRange(0, 100);
+    area->show();
+    until([&] { return bar->isVisible() && bar->maximum() == 100; });
+    QPointer<QStyle> style = bar->findChild<QStyle*>(QString(), Qt::FindDirectChildrenOnly);
+    QPointer<QPropertyAnimation> slide = bar->findChild<QPropertyAnimation*>(QString(), Qt::FindDirectChildrenOnly);
+    CHECK(style && style->inherits("ElaScrollBarStyle"));
+    CHECK(slide && slide->targetObject() == bar && slide->propertyName() == "value");
+    bar->setValue(30);
+    CHECK(source->value() == 30);
+    source->setValue(40);
+    CHECK(bar->value() == 40);
+    const auto center = bar->rect().center();
+    auto wheel = [&] {
+        QWheelEvent event(center, bar->mapToGlobal(center), {}, QPoint(0, -120),
+                          Qt::NoButton, Qt::ControlModifier, Qt::ScrollUpdate, false);
+        QApplication::sendEvent(bar, &event);
+        CHECK(event.isAccepted() && slide->state() == QAbstractAnimation::Running);
+    };
+    wheel();
+    until([&] { return slide->state() == QAbstractAnimation::Stopped; });
+    CHECK(source->value() == 50 && bar->value() == 50);
+    wheel();
+    QTest::mousePress(bar, Qt::LeftButton, Qt::NoModifier, center);
+    CHECK(slide->state() == QAbstractAnimation::Stopped && bar->isSliderDown());
+    const auto end = center + QPoint(0, 20);
+    QMouseEvent drag(QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(bar, &drag);
+    QTest::mouseRelease(bar, Qt::LeftButton, Qt::NoModifier, end);
+    CHECK(!bar->isSliderDown() && bar->value() > 50 && source->value() == bar->value());
+    wheel();
+    area.reset();
+    CHECK(style.isNull() && slide.isNull());
+}
 /** @brief 当前/非当前页撤销、工厂保留、分类子页和重复关闭。 */
 void lifetime()
 {
@@ -530,7 +738,12 @@ int main(int argc, char** argv)
         QApplication app(argc, argv);
         app.setQuitOnLastWindowClosed(false);
         const std::string name = argv[1];
-        if (name == "lifetime") lifetime();
+        if (name == "application_lifetime") applicationLifetime();
+        else if (name == "symbol_lifetime") symbolLifetime();
+        else if (name == "editor_lifetime") editorLifetime();
+        else if (name == "animation_lifetime") animationLifetime();
+        else if (name == "scrollbar_lifetime") scrollBarLifetime();
+        else if (name == "lifetime") lifetime();
         else if (name == "namespaces") namespaces();
         else if (name == "recovery") recovery();
         else if (name == "factories") factories();

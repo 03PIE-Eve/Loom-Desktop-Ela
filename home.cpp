@@ -2,6 +2,7 @@
  * @brief 首页卡片展示扩展与工作区实例，打开详情仍留在当前页面。
  */
 #include "appearance_p.hpp"
+#include "workbench_styled_controls_p.hpp"
 #include "desktop_text.hpp"
 #include "brand_p.hpp"
 #include "extension_actions_p.hpp"
@@ -10,8 +11,7 @@
 #include "theme_palette_p.hpp"
 #include <ElaComboBox.h>
 #include <ElaFlowLayout.h>
-#include <ElaIcon.h>
-#include <ElaLineEdit.h>
+#include "workbench_symbol_p.hpp"
 #include <ElaPushButton.h>
 #include <ElaScrollArea.h>
 #include <ElaScrollPageArea.h>
@@ -28,6 +28,7 @@
 #include <QMouseEvent>
 #include <QMetaObject>
 #include <QPainter>
+#include <QPixmapCache>
 #include <QPen>
 #include <QPixmap>
 #include <QScrollArea>
@@ -61,6 +62,20 @@ constexpr int lampDotDiameter = 10;
 constexpr int lampViewportWidth = 80;
 constexpr int lampRowHeight = 24;
 enum ExtensionView { InstalledExtensions, NotInstalledExtensions };
+
+/** @brief ElaFlowLayout 即使关闭动画也会缓存已移除项的地址。批量撤卡后只迁移仍在的布局项，保留控件和顺序。 */
+ElaFlowLayout* installCardLayout(QWidget* cards, ElaFlowLayout* previous = nullptr)
+{
+    auto* flow = new ElaFlowLayout(0, 12, 12);
+    flow->setIsAnimation(false);
+    if (previous) {
+        while (auto* item = previous->takeAt(0))
+            flow->addItem(item);
+        delete previous;
+    }
+    cards->setLayout(flow);
+    return flow;
+}
 
 struct CardActions {
     bool enabled = false;
@@ -229,6 +244,12 @@ public:
         connect(eTheme, &ElaTheme::themeModeChanged, this, [this] { updateIcon(); });
     }
 
+    /** @brief 管理器可在窗口存活时反复重建卡片，只解除当前实例灯的主题连接。 */
+    ~InstanceLamp() override
+    {
+        QObject::disconnect(eTheme, &ElaTheme::themeModeChanged, this, nullptr);
+    }
+
     void updateInstance(const HomePlugin& instance, bool openable)
     {
         const auto key = instance.configuration ? instance.id.mid(QStringLiteral("configuration:").size())
@@ -280,16 +301,21 @@ private:
 
         iconScale_ = devicePixelRatioF();
         const auto pixels = qRound(lampDotDiameter * iconScale_);
-        QPixmap dot(pixels, pixels);
-        dot.fill(Qt::transparent);
-        {
+        const auto key = QStringLiteral("Loom/Lamp/%1/%2/%3")
+                             .arg(tint.rgba()).arg(pixels).arg(iconScale_, 0, 'g', 17);
+        QPixmap dot;
+        if (!QPixmapCache::find(key, &dot)) {
+            dot = QPixmap(pixels, pixels);
+            dot.fill(Qt::transparent);
             QPainter painter(&dot);
             painter.setRenderHint(QPainter::Antialiasing);
             painter.setPen(Qt::NoPen);
             painter.setBrush(tint);
             painter.drawEllipse(dot.rect());
+            painter.end();
+            dot.setDevicePixelRatio(iconScale_);
+            QPixmapCache::insert(key, dot);
         }
-        dot.setDevicePixelRatio(iconScale_);
         setIcon(QIcon(dot));
     }
 
@@ -480,7 +506,7 @@ QPixmap pluginIcon(const QString& id, int pixels)
     painter.drawRoundedRect(pixmap.rect(), 20 * scale, 20 * scale);
     const auto inset = qRound(24 * scale);
     const auto glyphSize = qRound(48 * scale);
-    const auto glyph = ElaIcon::getInstance()->getElaIcon(ElaIconType::PuzzlePiece, qRound(42 * scale), Qt::white);
+    const auto glyph = workbenchSymbol(ElaIconType::PuzzlePiece, qRound(42 * scale), Qt::white);
     painter.drawPixmap(inset, inset, glyph.pixmap(glyphSize, glyphSize));
     return pixmap;
 }
@@ -593,7 +619,7 @@ HomePage::HomePage()
     checkUpdates->setFocusPolicy(Qt::StrongFocus);
     checkUpdates->hide();
     bannerRow_->addWidget(checkUpdates);
-    search_ = new ElaLineEdit(controls_);
+    search_ = createWorkbenchLineEdit(controls_);
     search_->setProperty("ElaTranslucentFill", true);
     search_->setObjectName("PluginRuntimeHomeExtensionSearch");
     search_->setAccessibleName(plugin_runtime::desktopText("home.searchPlugins"));
@@ -612,8 +638,7 @@ HomePage::HomePage()
     layout->addWidget(error_);
     cards_ = new QWidget(content);
     cards_->setObjectName("PluginRuntimePluginCards");
-    flow_ = new ElaFlowLayout(cards_, 0, 12, 12);
-    flow_->setIsAnimation(false);
+    flow_ = installCardLayout(cards_);
     installCard_ = new InstallCard(cards_);
     flow_->addWidget(installCard_);
     installCard_->hide();
@@ -1102,6 +1127,7 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
         if (hasChangelog) tooltip += QStringLiteral("<br>") + changelogCaption.toHtmlEscaped();
         item->setToolTip(tooltip);
     }
+    const auto beforeRemoval = items_.size();
     for (auto it = items_.begin(); it != items_.end();) {
         if (retained.contains(it.key())) {
             ++it;
@@ -1117,6 +1143,8 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
             item->deleteLater();
         }
     }
+    if (items_.size() != beforeRemoval)
+        flow_ = installCardLayout(cards_, flow_);
     const auto instanceCount = std::count_if(plugins.begin(), plugins.end(),
         [](const auto& plugin) { return !plugin.catalogOnly && plugin.canInspect; });
     const auto running = std::count_if(plugins.begin(), plugins.end(),

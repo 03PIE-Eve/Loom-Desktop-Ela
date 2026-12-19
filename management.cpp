@@ -2,6 +2,7 @@
  * @brief 以宿主值快照驱动管理页，排队校验停止/重试，不把管理能力交给普通插件。
  */
 #include "desktop_text.hpp"
+#include "workbench_styled_controls_p.hpp"
 #include "contribution_backend_p.hpp"
 #include "appearance_p.hpp"
 #include "fixed_tabs_p.hpp"
@@ -14,7 +15,6 @@
 #include "workbench_editor_p.hpp"
 #include <ElaComboBox.h>
 #include <ElaDialog.h>
-#include <ElaLineEdit.h>
 #include <ElaPushButton.h>
 #include <ElaTableView.h>
 #include <ElaText.h>
@@ -1751,7 +1751,7 @@ Result<void> showAddPluginDialog(const std::shared_ptr<ManagementControl>& contr
         control->addType->setAccessibleName(plugin_runtime::desktopText("management.registeredPluginType"));
         layout->addWidget(control->addType);
         layout->addWidget(new ElaText(plugin_runtime::desktopText("management.instanceIDUniqueInThisConfiguration"), 14, dialog));
-        control->addId = new ElaLineEdit(dialog);
+        control->addId = createWorkbenchLineEdit(dialog);
         control->addId->setObjectName("PluginRuntimeAddPluginId");
         control->addId->setAccessibleName(plugin_runtime::desktopText("management.configuredPluginInstanceID"));
         layout->addWidget(control->addId);

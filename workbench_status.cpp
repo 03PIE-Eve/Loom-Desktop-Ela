@@ -3,6 +3,7 @@
 #include "desktop_text.hpp"
 #include "output_p.hpp"
 #include <ElaMenu.h>
+#include <ElaStatusBarStyle.h>
 #include <ElaToolButton.h>
 #include <QAction>
 #include <QEvent>
@@ -96,7 +97,7 @@ void bindAction(ElaToolButton* button, QAction* action)
 }
 
 WorkbenchStatusBar::WorkbenchStatusBar(QWidget* parent)
-    : ElaStatusBar(parent), strip_(new QWidget(this)), left_(new QHBoxLayout), right_(new QHBoxLayout),
+    : QStatusBar(parent), strip_(new QWidget(this)), left_(new QHBoxLayout), right_(new QHBoxLayout),
       errors_(statusButton(strip_, "PluginRuntimeStatusErrors", ElaIconType::CircleXmark)),
       warnings_(statusButton(strip_, "PluginRuntimeStatusWarnings", ElaIconType::TriangleExclamation)),
       page_(statusButton(strip_, "PluginRuntimeCurrentPage")),
@@ -107,6 +108,11 @@ WorkbenchStatusBar::WorkbenchStatusBar(QWidget* parent)
       feedback_(new StatusBarText({}, messageStack_)), feedbackTimer_(new QTimer(this))
 {
     setObjectName("PluginRuntimeStatusBar");
+    setFixedHeight(28);
+    // setStyle 不接管所有权，样式表还可能包装当前样式。
+    auto* statusStyle = new ElaStatusBarStyle;
+    statusStyle->setParent(this);
+    setStyle(statusStyle);
     setProperty("ElaRoundPanelCorners", true);
     setStyleSheet(QStringLiteral("#PluginRuntimeStatusBar{background:transparent;}"));
     setSizeGripEnabled(false);
@@ -305,7 +311,7 @@ void WorkbenchStatusBar::showOverflow()
 
 void WorkbenchStatusBar::resizeEvent(QResizeEvent* event)
 {
-    ElaStatusBar::resizeEvent(event);
+    QStatusBar::resizeEvent(event);
     fitEntries();
 }
 
@@ -313,6 +319,6 @@ bool WorkbenchStatusBar::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == strip_ && (event->type() == QEvent::LayoutRequest || event->type() == QEvent::Resize))
         fitEntries();
-    return ElaStatusBar::eventFilter(watched, event);
+    return QStatusBar::eventFilter(watched, event);
 }
 }

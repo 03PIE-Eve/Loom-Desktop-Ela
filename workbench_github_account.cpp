@@ -5,7 +5,7 @@
 #include "brand_p.hpp"
 #include "workbench_dialog_p.hpp"
 #include <ElaDialog.h>
-#include <ElaIcon.h>
+#include "workbench_symbol_p.hpp"
 #include <ElaText.h>
 #include <ElaTheme.h>
 #include <ElaWindow.h>
@@ -28,7 +28,7 @@ constexpr int avatarSize = 64;
 QPixmap genericAvatar()
 {
     const auto color = eTheme->getThemeColor(eTheme->getThemeMode(), ElaThemeType::BasicText);
-    return ElaIcon::getInstance()->getElaIcon(ElaIconType::CircleUser, 54, color).pixmap(avatarSize, avatarSize);
+    return workbenchSymbol(ElaIconType::CircleUser, 54, color).pixmap(avatarSize, avatarSize);
 }
 
 QPixmap decodeAvatar(const QByteArray& bytes)

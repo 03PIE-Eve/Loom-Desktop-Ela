@@ -2,6 +2,7 @@
  * @brief 扩展目录、在线更新及受影响实例的安装确认。
  */
 #include "desktop_text.hpp"
+#include "workbench_styled_controls_p.hpp"
 #include "brand_p.hpp"
 #include "extension_dialog_p.hpp"
 #include "appearance_p.hpp"
@@ -15,9 +16,8 @@
 #include <ElaDialog.h>
 #include <ElaComboBox.h>
 #include <ElaFlowLayout.h>
-#include <ElaIcon.h>
+#include "workbench_symbol_p.hpp"
 #include <ElaMenu.h>
-#include <ElaLineEdit.h>
 #include <ElaProgressBar.h>
 #include <ElaScrollArea.h>
 #include <ElaToolButton.h>
@@ -153,7 +153,7 @@ QPixmap packageIcon(const ExtensionItem& item, const QSize& size, qreal scale)
     } else {
         const auto tint = eTheme->getThemeColor(eTheme->getThemeMode(), ElaThemeType::PrimaryNormal);
         const auto icon = item.kind == ExtensionKind::Language ? ElaIconType::Language : ElaIconType::PuzzlePiece;
-        image = ElaIcon::getInstance()->getElaIcon(icon, pixels.width(), tint).pixmap(pixels);
+        image = workbenchSymbol(icon, pixels.width(), tint).pixmap(pixels);
     }
     image.setDevicePixelRatio(scale);
     return image;
@@ -365,7 +365,7 @@ ExtensionDialog::ExtensionDialog(std::shared_ptr<qt::QtScheduler> scheduler, std
     packageOptions_->setMenu(packageMenu_);
     actions->addWidget(actionGroup(window_, packageControl_, packageOptions_));
 
-    autoUpdate_ = new ActionCheckBox(plugin_runtime::desktopText("extensions.autoUpdate"), window_);
+    autoUpdate_ = createWorkbenchCheckBox(plugin_runtime::desktopText("extensions.autoUpdate"), window_);
     autoUpdate_->setObjectName("PluginRuntimeExtensionAutoUpdate");
     autoUpdate_->setFixedHeight(package_->height());
     bindWorkbenchContentPalette(autoUpdate_);
@@ -1161,7 +1161,7 @@ void ExtensionDialog::chooseGitHub()
     QPointer<ElaDialog> picker(createWorkbenchDialog(window_->isVisible() ? window_ : window_->parentWidget()));
     picker->setObjectName("PluginRuntimeGitHubPackagePicker");
     picker->setWindowTitle(plugin_runtime::desktopText("workbench.installExtensionFromGitHub"));
-    auto field = new ElaLineEdit(picker);
+    auto field = createWorkbenchLineEdit(picker);
     field->setObjectName("PluginRuntimeGitHubPackageUrl");
     field->setAccessibleName(plugin_runtime::desktopText("extensions.githubPackageUrl"));
     field->setPlaceholderText(QStringLiteral("https://github.com/owner/repository"));
@@ -1548,7 +1548,7 @@ void ExtensionDialog::showCompanions()
         const bool available = !row.sha256.isEmpty();
         const auto status = plugin_runtime::desktopText(!available ? "extensions.companionUnavailable" :
             row.reuse ? "extensions.companionReuse" : row.optional ? "extensions.companionOptional" : "extensions.companionRequired");
-        auto option = new ActionCheckBox(status, page);
+        auto option = createWorkbenchCheckBox(status, page);
         option->setObjectName("PluginRuntimeExtensionCompanion");
         option->setProperty("PluginRuntimeExtensionId", row.item.id);
         option->setChecked(row.selected);

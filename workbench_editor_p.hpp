@@ -15,7 +15,13 @@ public:
         bindWorkbenchContentPalette(this);
     }
 
-    /** @brief Ela 先于 QWidget 清除焦点释放样式，提前解除 Qt 对该样式的引用。 */
-    ~WorkbenchEditor() override { setStyle(nullptr); }
+    /** @brief 在 Ela 释放样式前清除焦点，避免父页析构后再次解析其样式表。 */
+    ~WorkbenchEditor() override
+    {
+        if (!hasFocus()) return;
+        clearFocus();
+        // 焦点回调可能同步将焦点交还给当前控件。此时仍须解除样式引用。
+        if (hasFocus()) setStyle(nullptr);
+    }
 };
 } // namespace plugin_runtime::ui::detail
