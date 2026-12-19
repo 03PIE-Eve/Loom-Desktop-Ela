@@ -32,6 +32,11 @@ function(plugin_runtime_desktop_hidpi target name case)
     set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "QT_SCALE_FACTOR=1.5")
 endfunction()
 
+plugin_runtime_desktop_suite(plugin_runtime_backdrop_tests p3.backdrop
+    SOURCES start_backdrop.cpp CASES phases pixels views)
+set_target_properties(plugin_runtime_backdrop_tests PROPERTIES AUTOMOC ON)
+plugin_runtime_desktop_hidpi(plugin_runtime_backdrop_tests p3.backdrop_views_hidpi views)
+
 plugin_runtime_desktop_suite(plugin_runtime_workbench_tests p3.workbench
     SOURCES workbench.cpp extension_details.cpp extension_features.cpp extension_online.cpp
     CASES history tabs search menus compact_menu status isolation suggestion_reentry navigation_reentry layout dividers extensions extension_changelog
