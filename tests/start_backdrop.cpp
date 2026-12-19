@@ -338,6 +338,27 @@ private Q_SLOTS:
         QVERIFY(!renderer.render(work, motion, viewport, 1, true, 524));
         QCOMPARE(work, expected);
     }
+    /** @brief 在支持 EGL 的图形会话显式请求 ES，验证展开时不会因可选浮点缓存而回退。 */
+    void openGLES()
+    {
+        QSurfaceFormat format;
+        format.setRenderableType(QSurfaceFormat::OpenGLES);
+        format.setVersion(3, 0);
+        QOffscreenSurface surface;
+        surface.setFormat(format);
+        surface.create();
+        QVERIFY(surface.isValid());
+        StartRenderer renderer(&surface);
+        StartMotion motion;
+        QImage idle, work;
+        const QSize viewport(920, 640);
+        QVERIFY(renderer.render(idle, motion, viewport, 2, true, 524));
+        QVERIFY(QOpenGLContext::currentContext()->isOpenGLES());
+        motion.advance(4.8, StartActivity::Work, false);
+        QVERIFY(renderer.render(work, motion, viewport, 2, true, 524));
+        QCOMPARE(work.size(), QSize(1840, 1280));
+        QVERIFY(coverage(idle) > 1000 && coverage(work) > 4 * coverage(idle));
+    }
     /** @brief 独立测量整条显示路径。正常运行要求实际使用 GL，不能用 CPU 兜底通过。 */
     void cadence()
     {

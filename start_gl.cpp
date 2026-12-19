@@ -29,8 +29,6 @@ bool StartGl::initialize()
         || !buildProgram(dots_, dotSource) || !guide_.create()) return false;
     auto* gl = QOpenGLContext::currentContext()->functions();
     gl->glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize_);
-    auto* context = QOpenGLContext::currentContext();
-    floatTarget_ = !context->isOpenGLES() || context->hasExtension("GL_EXT_color_buffer_float");
     gl->glActiveTexture(GL_TEXTURE0);
     gl->glBindTexture(GL_TEXTURE_2D, flow_.texture());
     gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -72,20 +70,14 @@ bool StartGl::draw(QImage& image, const StartMotion& motion, QSize viewport, dou
     const int nx = 1 + int(std::ceil((w * .5 * c + halfHeight * s) * 180. / layout.artHeight));
     const int ny = 1 + int(std::ceil((w * .5 * s + halfHeight * c) * 180. / layout.artHeight));
     // 只有多个物理像素共享一个圆点时才预计算色散。固定上限 4 MiB，超宽或不支持浮点附件时直接绘制。
-    const bool cache = floatTarget_ && motion.openness > .05 && nx <= 256 && ny <= 256
+    // Qt 5.15 的浮点附件分配在 ES 上可能因上传类型不匹配而失败，即便驱动声明支持扩展。
+    // ES 始终在最终着色器直接计算色散，保留硬件渲染。
+    const bool cache = !QOpenGLContext::currentContext()->isOpenGLES() && motion.openness > .05 && nx <= 256 && ny <= 256
         && pixels.width() * pixels.height() >= nx * ny * 24;
     if (cache && !cells_) {
         cells_ = std::make_unique<QOpenGLFramebufferObject>(512, 512, QOpenGLFramebufferObject::NoAttachment,
                                                             GL_TEXTURE_2D, QOpenGLTexture::RGBA32F);
-        if (!cells_->isValid()) {
-            cells_.reset();
-            floatTarget_ = false;
-        } else {
-            gl->glBindTexture(GL_TEXTURE_2D, cells_->texture());
-            gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-            gl->glBindTexture(GL_TEXTURE_2D, 0);
-        }
+        if (!cells_->isValid()) return false;
     }
     QOpenGLVertexArrayObject::Binder vao(&triangle_);
     gl->glDisable(GL_BLEND);
@@ -118,9 +110,8 @@ bool StartGl::draw(QImage& image, const StartMotion& motion, QSize viewport, dou
     dots_.setUniformValue("uWeave", layout.weave);
     dots_.setUniformValue("uChromatic", float(motion.chromatic));
     dots_.setUniformValue("uDark", int(dark));
-    const bool cached = cache && cells_;
-    dots_.setUniformValue("uCellOrigin", cached ? float(nx) : 0.f, cached ? float(ny) : 0.f);
-    if (cached) {
+    dots_.setUniformValue("uCellOrigin", cache ? float(nx) : 0.f, cache ? float(ny) : 0.f);
+    if (cache) {
         if (!cells_->bind()) return false;
         gl->glViewport(0, 0, 2 * nx, 2 * ny);
         dots_.setUniformValue("uCellPass", 1);

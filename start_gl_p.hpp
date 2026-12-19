@@ -29,7 +29,6 @@ private:
                                    QOpenGLTexture::RGBA8_UNorm};
     std::unique_ptr<QOpenGLFramebufferObject> target_;
     std::unique_ptr<QOpenGLFramebufferObject> cells_;
-    bool floatTarget_ = false;
     int maxSize_ = 0;
 };
 
