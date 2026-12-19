@@ -112,6 +112,9 @@ struct Scenario {
 void applicationLifetime()
 {
     CHECK(QFontDatabase::applicationFontFamilies(0).isEmpty());
+    int changes = 0;
+    QObject other;
+    QObject::connect(eTheme, &ElaTheme::themeModeChanged, &other, [&changes] { ++changes; });
     for (int round = 0; round < 6; ++round) {
         Scenario scene;
         scene.shell.show().value();
@@ -125,11 +128,16 @@ void applicationLifetime()
         QPointer<ElaLineEditStyle> field = window->findChild<ElaLineEditStyle*>();
         QPointer<ElaMenuBarStyle> menu = window->findChild<ElaMenuBarStyle*>();
         CHECK(style && field && menu);
+        const int beforeClose = changes;
         scene.close();
+        CHECK(changes == beforeClose);
         CHECK(!window && !style && !field && !menu);
         CHECK(QFontDatabase::applicationFontFamilies(0).contains("ElaAwesome"));
         CHECK(QFontDatabase::applicationFontFamilies(1).isEmpty());
     }
+    const int beforeChange = changes;
+    eTheme->setThemeMode(eTheme->getThemeMode() == ElaThemeType::Dark ? ElaThemeType::Light : ElaThemeType::Dark);
+    CHECK(changes == beforeChange + 1);
 }
 /** @brief 原图复用不改变 Ela 的颜色、字形和分辨率，缓存被回收后可重绘。 */
 void symbolLifetime()

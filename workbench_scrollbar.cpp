@@ -78,13 +78,12 @@ ElaScrollBar::ElaScrollBar(QScrollBar* source, QAbstractScrollArea* area) : ElaS
     });
 }
 
-/** @brief 先断开样式借用，避免删除样式表代理或把可复用动画留到目标销毁后。 */
+/** @brief 停止正在使用的资源，让 QWidget 回收样式，避免在父控件析构期间重新计算样式表。 */
 ElaScrollBar::~ElaScrollBar()
 {
     Q_D(ElaScrollBar);
     d->_slideSmoothAnimation->stop();
     d->_expandTimer->stop();
-    setStyle(nullptr);
 }
 
 bool ElaScrollBar::event(QEvent* event)

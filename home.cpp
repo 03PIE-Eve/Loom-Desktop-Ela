@@ -28,6 +28,7 @@
 #include <QMouseEvent>
 #include <QMetaObject>
 #include <QPainter>
+#include <QPixmapCache>
 #include <QPen>
 #include <QPixmap>
 #include <QScrollArea>
@@ -229,6 +230,12 @@ public:
         connect(eTheme, &ElaTheme::themeModeChanged, this, [this] { updateIcon(); });
     }
 
+    /** @brief 管理器可在窗口存活时反复重建卡片，只解除当前实例灯的主题连接。 */
+    ~InstanceLamp() override
+    {
+        QObject::disconnect(eTheme, &ElaTheme::themeModeChanged, this, nullptr);
+    }
+
     void updateInstance(const HomePlugin& instance, bool openable)
     {
         const auto key = instance.configuration ? instance.id.mid(QStringLiteral("configuration:").size())
@@ -280,16 +287,21 @@ private:
 
         iconScale_ = devicePixelRatioF();
         const auto pixels = qRound(lampDotDiameter * iconScale_);
-        QPixmap dot(pixels, pixels);
-        dot.fill(Qt::transparent);
-        {
+        const auto key = QStringLiteral("Loom/Lamp/%1/%2/%3")
+                             .arg(tint.rgba()).arg(pixels).arg(iconScale_, 0, 'g', 17);
+        QPixmap dot;
+        if (!QPixmapCache::find(key, &dot)) {
+            dot = QPixmap(pixels, pixels);
+            dot.fill(Qt::transparent);
             QPainter painter(&dot);
             painter.setRenderHint(QPainter::Antialiasing);
             painter.setPen(Qt::NoPen);
             painter.setBrush(tint);
             painter.drawEllipse(dot.rect());
+            painter.end();
+            dot.setDevicePixelRatio(iconScale_);
+            QPixmapCache::insert(key, dot);
         }
-        dot.setDevicePixelRatio(iconScale_);
         setIcon(QIcon(dot));
     }
 
