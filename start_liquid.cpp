@@ -269,6 +269,21 @@ void StartMotion::settle(StartActivity activity, bool browsing)
     opacity = activity == StartActivity::Work ? .22 : .44;
 }
 
+StartLayout::StartLayout(const StartMotion& motion, QSize viewport, int readingBottom)
+{
+    const double w = viewport.width(), h = viewport.height();
+    weave = smooth(0, 1, float(1. - motion.openness));
+    const float room = smooth(500, 580, float(w));
+    const double idleHeight = std::max(245. + 85. * room, std::min(390. + 160. * room, h * (.90 - .02 * room)));
+    virtualHeight = h + (idleHeight - h) * weave;
+    artHeight = std::min(virtualHeight, w * 1.12);
+    // 空闲绳结居中于阅读区，展开后流体仍以完整画布定位。
+    const double readingHeight = readingBottom > 0 && readingBottom < h ? readingBottom : h;
+    const double idleY = .5 * readingHeight + .05 * idleHeight;
+    centerY = h * .53 + (idleY - h * .53) * weave;
+    spread = 1. + (std::max(1., w / artHeight) - 1.) * (1. - weave) * .88;
+}
+
 void StartLiquid::render(QImage& image, const StartMotion& motion, QSize viewport, double pixelRatio,
                          bool dark, int readingBottom)
 {
@@ -277,21 +292,15 @@ void StartLiquid::render(QImage& image, const StartMotion& motion, QSize viewpor
     // 按实际像素计算圆点和抗锯齿，限制超大窗口的图像容量。
     const double ratio = std::min(pixelRatio, std::sqrt(960000. / (w * h)));
     const QSize size(std::max(1, qRound(w * ratio)), std::max(1, qRound(h * ratio)));
-    if (image.size() != size) image = QImage(size, QImage::Format_ARGB32_Premultiplied);
-    const float weave = smooth(0, 1, float(1. - motion.openness));
-    const float room = smooth(500, 580, float(w));
-    const double idleHeight = std::max(245. + 85. * room, std::min(390. + 160. * room, h * (.90 - .02 * room)));
-    const double virtualHeight = h + (idleHeight - h) * weave;
-    const double artHeight = std::min(virtualHeight, w * 1.12);
-    // 空闲绳结居中于阅读区，展开后流体仍以完整画布定位。
-    const double readingHeight = readingBottom > 0 && readingBottom < h ? readingBottom : h;
-    const double idleY = .5 * readingHeight + .05 * idleHeight;
-    const double centerY = h * .53 + (idleY - h * .53) * weave;
-    const double spread = 1. + (std::max(1., w / artHeight) - 1.) * (1. - weave) * .88;
-    const auto* guide = weave > 0 ? &knot_.render(motion.weaveSeconds, w, virtualHeight, motion.chatMix) : nullptr;
+    if (image.size() != size || image.format() != QImage::Format_ARGB32_Premultiplied)
+        image = QImage(size, QImage::Format_ARGB32_Premultiplied);
+    if (image.isNull()) return;
+    const StartLayout layout(motion, viewport, readingBottom);
+    const auto* guide = layout.weave > 0
+        ? &knot_.render(motion.weaveSeconds, w, layout.virtualHeight, motion.chatMix) : nullptr;
     Field field;
-    field.fill(guide, motion.phase, weave, float(.1 * virtualHeight / artHeight));
-    paintDots(image, field, float(artHeight * ratio), float(centerY * ratio),
-              float(spread), float(motion.openness), weave, dark);
+    field.fill(guide, motion.phase, layout.weave, float(.1 * layout.virtualHeight / layout.artHeight));
+    paintDots(image, field, float(layout.artHeight * ratio), float(layout.centerY * ratio),
+              float(layout.spread), float(motion.openness), layout.weave, dark);
 }
 }

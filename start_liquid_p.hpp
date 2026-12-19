@@ -1,15 +1,19 @@
 /** @file start_liquid_p.hpp
- * @brief 开始页原生点阵。时间由页面提供，渲染不持有窗口或会话。
+ * @brief 开始页流体时钟、逻辑画布和 CPU 兼容渲染。
  */
 #pragma once
 #include "start_knot_p.hpp"
 #include <QImage>
 
 namespace plugin_runtime::ui::detail {
+/** @brief 仅当前挂载的视图可提供活动提示。 */
 enum class StartActivity { Idle, Work, Approval };
 
+/** @brief 时钟由界面线程推进，切换绘制后端时保留相位。 */
 struct StartMotion {
+    /** @brief 按实际经过的秒数推进，隐藏期间不补帧。 */
     void advance(double seconds, StartActivity activity, bool browsing);
+    /** @brief 减少动效时直接到达目标形态。 */
     void settle(StartActivity activity, bool browsing);
 
     double phase = .34;
@@ -20,8 +24,21 @@ struct StartMotion {
     double opacity = .44;
 };
 
+/** @brief 两个后端共享的逻辑布局，物理像素只参与最终点阵采样。 */
+struct StartLayout {
+    /** @brief 在非空画布中从阅读区的绳结过渡到整页流体。 */
+    StartLayout(const StartMotion& motion, QSize viewport, int readingBottom);
+    float weave;
+    double virtualHeight;
+    double artHeight;
+    double centerY;
+    double spread;
+};
+
+/** @brief CPU 工作线程独占的点阵渲染器。 */
 class StartLiquid {
 public:
+    /** @brief 渲染原始预乘图层，页面合成时再应用整体透明度。 */
     void render(QImage& image, const StartMotion& motion, QSize viewport, double pixelRatio,
                 bool dark, int readingBottom = 0);
 private:
