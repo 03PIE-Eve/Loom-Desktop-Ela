@@ -40,10 +40,20 @@ Qt 5.15.2 在接收者析构时会把连接节点放入发送者的待清理链�
 
 [受测修订 3f397687](https://github.com/03PIE-Eve/Loom-Desktop-Ela/commit/3f397687eeda4aaa390694ab5090be17bef23438) 通过 [198 项 Windows 回归](https://github.com/03PIE-Eve/Loom-Desktop-Ela/actions/runs/50426180692)。[六组对照](https://github.com/03PIE-Eve/Loom/actions/runs/50426187484)核对 180 个导出文件。常规组字体始终为 1 项，故意重新注册时增加到 31 项。[12 次桌面离线跟踪](https://github.com/03PIE-Eve/Loom/actions/runs/50426189877)从初装完成后记录到 46,198 次 GUI 线程的桌面相关 Qt 对象构造，销毁全部配对。这个范围以外的活动分配另行核对。
 
-[同进程五小时复验](https://github.com/03PIE-Eve/Loom/actions/runs/50428170023)完整采集 301 份快照，30 次停启、唯一导出和正常退出均通过。预热后四个小时的私有内存中位数为 28.23、28.47、28.76、30.94 MiB。首末差从原版的 17.67 降到 2.71 MiB，四个窗口仍严格递增，**资源验收未通过**。后续需在相同轮换间隔下区分活动分配、缓存和堆保留。工作台契约 9 保持不变。正式 25 小时与 LLM 测试暂缓。
+[同进程五小时复验](https://github.com/03PIE-Eve/Loom/actions/runs/50428170023)完整采集 301 份快照，30 次停启、唯一导出和正常退出均通过。预热后四个小时的私有内存中位数为 28.23、28.47、28.76、30.94 MiB。首末差从原版的 17.67 降到 2.71 MiB，四个窗口仍严格递增，**资源验收未通过**。该轮早于下述编辑器、布局与图标修复。工作台契约 9 保持不变。正式 25 小时与 LLM 测试暂缓。
 
 ## 重挂后的分配归属
 
 [上轮离线堆栈](https://github.com/03PIE-Eve/Loom/actions/runs/50426253830)显示编辑器析构期间重建父层样式，缺省图标按新图片键入缓存，长驻屏幕和应用保留失效连接。管理器撤卡时，关闭动画的流式布局也把已移除项的地址留在几何表中。上述分配有不同的持有者，不宜按窗口总数估算。
 
 在第一方控件边界处理。编辑器在样式有效时清焦，遇到同步夺回焦点时保留解除样式的保护。应用样式只保留一份可替换的缺省图标，产品图标始终优先。窗口只撤销自己的有效接收者。实际撤卡后按批次替换布局，迁移原布局项，保留卡片控件和顺序。仅刷新状态时不更换布局。保持第三方源码、契约和日志容量不变，不在生产路径清全局缓存或强制压缩堆。
+
+## 合并后的主线验证
+
+2026-12-19，[桌面 #14](https://github.com/03PIE-Eve/Loom-Desktop-Ela/pull/14) 合入 [5dadd5db](https://github.com/03PIE-Eve/Loom-Desktop-Ela/commit/5dadd5db7ff44d194f9a9b89989dc2a8fc5fc6a7)，文件树与 `ddc3fd71` 一致。随后 [Loom #136](https://github.com/03PIE-Eve/Loom/pull/136) 合入 [a0123e32](https://github.com/03PIE-Eve/Loom/commit/a0123e3223fd35ca427d8bb7476a7209c10ee5bc61504f799ca4dc19743980c1)，同步回收 Qt 资源守卫的退出订阅。契约 9 不变。
+
+[桌面主线 Windows 构建](https://github.com/03PIE-Eve/Loom-Desktop-Ela/actions/runs/50471761890)使用已发布的 Workbench SDK 2.2.0，199/199 项通过，清单与[合并前](https://github.com/03PIE-Eve/Loom-Desktop-Ela/actions/runs/50466431013)一致。覆盖[编辑器直接删除、父页延迟删除与焦点重入](editor-lifetime.md)、撤卡后保留控件顺序、标题栏图标重挂和高分屏。已核对归档及模块 DLL 摘要，未替换正式发行包。
+
+[合并前短时堆差分](https://github.com/03PIE-Eve/Loom/actions/runs/50466436814)中，第 4 至第 8 次离线之间，编辑器析构期间的样式解析、标题栏缺省图标、卡片几何表和失效连接均无净增长。管理器剩余的 142,272 B 增量中，日志和输出显示占 142,080 B，离线消息占 192 B。该结果只适用于本次观测的调用点。
+
+[同间隔对照](https://github.com/03PIE-Eve/Loom/actions/runs/50467555109)十组共同覆盖到第 28 分钟。[强化复跑](https://github.com/03PIE-Eve/Loom/actions/runs/50466610129)在第 25 分钟中断，尚未完成预热。未得到新版本的五小时结论，强化、正式长稳和 LLM 验收继续暂缓。
