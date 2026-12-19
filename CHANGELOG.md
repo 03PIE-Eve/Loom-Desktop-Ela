@@ -1,5 +1,11 @@
 # Ela Desktop
 
+## 2.2.1
+
+- Initialize Ela and register its fonts once per application. Reuse the fallback icon when reopening the desktop.
+- Release obsolete window subscriptions, layout records, styles and animations when the desktop or extension manager is reattached. Preserve editor focus handling during shutdown.
+- Built with Workbench SDK 2.2.0 and PluginRuntime SDK 1.0.0 for workbench contract 9.
+
 ## 2.2.0
 
 - Build Ela Desktop with Workbench SDK 2.2.0, PluginRuntime SDK 1.0.0 and bundle contract 9.
