@@ -80,6 +80,7 @@ ElaFlowLayout* installCardLayout(QWidget* cards, ElaFlowLayout* previous = nullp
 struct CardActions {
     bool enabled = false;
     bool canToggle = false;
+    MissingRemoval removal = MissingRemoval::None;
     ExtensionAction package = ExtensionAction::Uninstall;
     bool canManagePackage = false;
     std::optional<ExtensionUpdate> update;
@@ -90,7 +91,8 @@ CardActions cardActions(const ExtensionItem& item, bool canRestart)
     const bool enabled = extensionEnabled(&item);
     const auto package = extensionPackageAction(&item);
     const bool busy = item.update && item.update->downloading;
-    return {enabled, !busy && extensionOffers(&item, extensionActivationAction(!enabled)), package,
+    return {enabled, !busy && extensionOffers(&item, extensionActivationAction(!enabled)),
+            busy ? MissingRemoval::None : missingRemoval(&item), package,
             extensionOffers(&item, package) && (package != ExtensionAction::Restart || canRestart), item.update};
 }
 
@@ -1213,6 +1215,13 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
             extensionTools->setSpacing(cardInlineSpacing);
             auto activation = createExtensionSwitch(item, "PluginRuntimePluginActivation");
             extensionTools->addWidget(activation, 1, Qt::AlignCenter);
+            auto remove = new ActionButton({}, item);
+            remove->setObjectName("PluginRuntimePluginRemove");
+            remove->setAttribute(Qt::WA_NoMousePropagation);
+            remove->setAutoDefault(false);
+            remove->setBorderRadius(6);
+            remove->setFixedWidth(cardActionWidth);
+            extensionTools->addWidget(remove);
             auto packageControl = new ExtensionPackageControl(item, "PluginRuntimePluginPackage");
             packageControl->setObjectName("PluginRuntimePluginPackageControl");
             packageControl->setFixedWidth(cardActionWidth);
@@ -1228,6 +1237,11 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
                     if (control && control->isEnabled() && control->getIsToggled() != enabled)
                         requestCardAction(id, extensionActivationAction(enabled));
                 }, Qt::QueuedConnection);
+            });
+            // 详情页会重新读取目录，按最新的引用或安装摘要请求确认。
+            connect(remove, &QPushButton::clicked, this, [this, item, remove] {
+                if (item && remove->isEnabled())
+                    requestCardAction(item->property("PluginRuntimeExtensionId").toString(), ExtensionAction::Uninstall);
             });
             connect(package, &QPushButton::clicked, this, [this, item, package] {
                 if (item && package->isEnabled())
@@ -1310,6 +1324,15 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
             control->setToolTip(available ? description : unavailable);
             control->setAccessibleDescription(control->toolTip());
         };
+        auto remove = item->findChild<QPushButton*>("PluginRuntimePluginRemove");
+        const bool showRemoval = card.actions.removal != MissingRemoval::None;
+        const bool reference = card.actions.removal == MissingRemoval::Reference;
+        remove->setVisible(showRemoval);
+        remove->setText(reference ? plugin_runtime::desktopText("configuration.remove")
+                                  : extensionPackageCaption(ExtensionAction::Uninstall));
+        const auto removal = reference ? plugin_runtime::desktopText("extensions.removeWorkspaceReference") : remove->text();
+        describe(remove, removal, removal, canManage && showRemoval);
+        activation->setVisible(!showRemoval);
         activation->setProperty("PluginRuntimeExtensionEnabled", card.actions.enabled);
         activation->syncChecked(card.actions.enabled);
         describe(activation, activationCaption, card.actions.enabled ? plugin_runtime::desktopText("configuration.disable") : activationCaption,

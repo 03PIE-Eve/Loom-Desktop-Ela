@@ -78,10 +78,7 @@ const QImage& StartKnot::render(double seconds, double width, double virtualHeig
     const auto boost = 1.50 * (1. + .20 * chatMix);
     const auto scale = side * std::min(.48 * width, boost * std::min(.24 * width, .35 * height)) / (859. * height);
     const auto offset = .05 * virtualHeight * side / height;
-    const auto tick = std::floor(seconds * 1000. / 33.);
     if (scale != scale_ || offset != offset_) place(scale, offset);
-    else if (tick == tick_) return guide_;
-    tick_ = tick;
 
     QPainter painter(&guide_);
     painter.setCompositionMode(QPainter::CompositionMode_Source);

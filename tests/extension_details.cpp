@@ -599,7 +599,8 @@ void extensionDetails()
                 return report(pendingPurge.task());
             }
             if (action == ExtensionAction::UninstallAndRemoveWorkspaceConfig) {
-                require(!hash.isEmpty() && !inventory.back().missing, "only an installed package can clear workspace settings");
+                require(!hash.isEmpty() && !inventory.back().builtin,
+                        "clearing settings requires a reviewed, installed package");
                 if (failClearSettings)
                     return report(failedTask(makeError(ErrorCode::ConfigIo, "Could not write workspace configuration.")));
                 ++clearedSettings;
@@ -1170,6 +1171,15 @@ void extensionDetails()
     inventory.push_back(reference);
     if (const auto changed = observer.lock()) (*changed)();
     expect("missing reference is shown on home", [&] { return card(home, business.id); });
+    const auto directRemove = child<QPushButton>(card(home, business.id), "PluginRuntimePluginRemove");
+    require(directRemove->isVisible() && directRemove->isEnabled() && directRemove->text() == QStringLiteral("Remove"),
+            "the missing card offers removal beside install");
+    QTest::mouseClick(directRemove, Qt::LeftButton);
+    expect("card removal opens a confirmation", [&] { return visibleDetails() && confirm->isVisible(); });
+    checkConfirmation(visibleDetails(), QStringLiteral("Confirm Remove Workspace Reference"));
+    child<QPushButton>(visibleDetails(), "PluginRuntimeExtensionCancel")->click();
+    require(removals == 1 && card(home, business.id), "cancel keeps the reference");
+    visibleDetails()->close();
     QTest::mouseClick(card(home, business.id), Qt::LeftButton);
     expect("missing reference details open", [] { return visibleDetails() != nullptr; });
     const auto missingDetails = visibleDetails();
@@ -1214,6 +1224,7 @@ void extensionDetails()
                                                 : QStringLiteral("Uninstall and Clear Settings")),
                 "capable providers offer a distinct, non-default clear action");
         const auto message = child<QLabel>(details, "PluginRuntimeExtensionStatus")->text();
+        require(message.contains(QStringLiteral("card for reinstallation")), "explain why retained settings leave a card");
         if (purgeAvailable) {
             require(purge->isVisible() && purge->isEnabled() && !purge->isDefault() && !purge->autoDefault() &&
                     purge->text() == QStringLiteral("Uninstall and Delete Plugin Data"),
@@ -1292,6 +1303,29 @@ void extensionDetails()
     expect("successful full removal refreshes the installed card and reports completion", [&] {
         return !card(home, business.id) && child<QLabel>(visibleDetails(), "PluginRuntimeExtensionStatus")->text() ==
             QStringLiteral("Extension uninstalled and plugin data deleted.");
+    });
+    visibleDetails()->close();
+    // 文件损坏时只允许按原安装记录撤销，绝不能调用该插件的私有数据入口。
+    auto broken = business;
+    broken.missing = true;
+    broken.actions = {ExtensionAction::Install, ExtensionAction::Uninstall, ExtensionAction::UninstallAndRemoveWorkspaceConfig,
+                      ExtensionAction::UninstallAndDeleteData};
+    inventory.push_back(broken);
+    if (const auto changed = observer.lock()) (*changed)();
+    expect("damaged package is shown on home", [&] { return card(home, business.id); });
+    auto* uninstallBroken = child<QPushButton>(card(home, business.id), "PluginRuntimePluginRemove");
+    require(uninstallBroken->isVisible() && uninstallBroken->isEnabled() &&
+            uninstallBroken->text() == QStringLiteral("Uninstall"), "damaged packages remain uninstallable");
+    QTest::mouseClick(uninstallBroken, Qt::LeftButton);
+    expect("damaged uninstall opens its review", [&] { return visibleDetails() && confirm->isVisible(); });
+    checkConfirmation(visibleDetails(), QStringLiteral("Uninstall and Keep Settings"));
+    auto* clearBroken = child<QPushButton>(visibleDetails(), "PluginRuntimeExtensionUninstallAndClearSettings");
+    require(clearBroken->isVisible() && clearBroken->isEnabled() &&
+            !child<QPushButton>(visibleDetails(), "PluginRuntimeExtensionUninstallAndDeleteData")->isVisible(),
+            "only the reviewed settings can be cleared when the module is missing");
+    clearBroken->click();
+    expect("clearing a damaged package removes the card without requesting private data deletion", [&] {
+        return removals == 5 && clearedSettings == 2 && purgeRequests == 2 && !card(home, business.id);
     });
     visibleDetails()->close();
     require(tabs->count() == homeTabs && home->isVisible(), "details do not leave navigation tabs");

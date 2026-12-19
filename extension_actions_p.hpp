@@ -15,10 +15,21 @@ inline bool extensionOffers(const ExtensionItem* item, ExtensionAction action)
     return std::find(item->actions.begin(), item->actions.end(), action) != item->actions.end();
 }
 
+/** @brief 区分没有安装记录的引用和仍能按包摘要卸载的损坏安装。 */
+enum class MissingRemoval { None, Reference, Package };
+
+/** @brief 管理器有权禁止冲突、受保护或等待重启的条目被移除。 */
+inline MissingRemoval missingRemoval(const ExtensionItem* item)
+{
+    if (!item || !item->missing || item->builtin || item->pending ||
+        !extensionOffers(item, ExtensionAction::Uninstall)) return MissingRemoval::None;
+    if (!item->packageHash.isEmpty()) return MissingRemoval::Package;
+    return item->version.isEmpty() ? MissingRemoval::Reference : MissingRemoval::None;
+}
+
 inline bool extensionRemovesWorkspaceReference(const ExtensionItem* item)
 {
-    return item && item->missing && !item->builtin && item->version.isEmpty() && item->packageHash.isEmpty() &&
-           extensionOffers(item, ExtensionAction::Uninstall);
+    return missingRemoval(item) == MissingRemoval::Reference;
 }
 
 inline bool extensionEnabled(const ExtensionItem* item)

@@ -23,6 +23,5 @@ private:
     double scale_ = 0;
     double offset_ = 0;
     double unit_ = 0;
-    double tick_ = -1;
 };
 }

@@ -1052,7 +1052,7 @@ void ExtensionDialog::renderActions()
         connect(entry, &QAction::triggered, this, [this, action] { dispatch(action); });
     };
     if (item) {
-        if (workspaceReference) {
+        if (workspaceReference || (missingRemoval(item) == MissingRemoval::Package && packageAction_ == Action::Install)) {
             contextAction_ = Action::Uninstall;
         } else if (packageAction_ != Action::Restart) {
             if (offers(Action::Restart)) contextAction_ = Action::Restart;
@@ -1680,9 +1680,11 @@ void ExtensionDialog::dispatch(Action action)
     case Action::UninstallAndDeleteData: {
         if (!offers(Action::Uninstall)) return;
         clearFeedback();
-        const bool installed = !item_->missing && !item_->packageHash.isEmpty();
+        // 缺少模块文件时仍可能有安装记录，可清除配置，但不得调用缺失模块的数据清理入口。
+        const bool installed = !item_->builtin && !item_->packageHash.isEmpty();
         removal_ = RemovalReview{item_->id, item_->packageHash,
-            installed && offers(Action::UninstallAndRemoveWorkspaceConfig), installed && offers(Action::UninstallAndDeleteData)};
+            installed && offers(Action::UninstallAndRemoveWorkspaceConfig),
+            installed && !item_->missing && !item_->pending && offers(Action::UninstallAndDeleteData)};
         const QPointer<ExtensionDialog> self(this);
         const auto ticket = presentation_;
         render();

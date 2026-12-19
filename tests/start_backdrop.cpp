@@ -182,6 +182,18 @@ class BackdropTests : public QObject {
 private Q_SLOTS:
     /** @brief 检查相位和过渡。 */
     void phases() { timing(); }
+    /** @brief 同一个 33 毫秒区间的两帧必须有不同的波峰，回到相同相位应逐像素一致。 */
+    void highlights()
+    {
+        StartKnot knot;
+        const auto read = [&](double seconds) { return knot.render(seconds, 1152., 550., 0.); };
+        const auto first = read(.001);
+        const auto next = read(.017);
+        QVERIFY(first != next);
+        QCOMPARE(read(.001), first);
+        QCOMPARE(read(.017), next);
+        QCOMPARE(read(0.), read(8.));
+    }
     /** @brief 检查兼容图像。 */
     void pixels() { raster(); }
     /** @brief 两种后端的同一颜色在磨砂区域保持预乘、亮度和边缘。 */

@@ -38,10 +38,8 @@ StartBackdrop::StartBackdrop(QWidget* parent) : QWidget(parent)
         update();
     });
     frame_.setTimerType(Qt::PreciseTimer);
-    frame_.setInterval(40);
+    frame_.setInterval(16);
     connect(&frame_, &QTimer::timeout, this, [this] {
-        const double dt = double(std::min<qint64>(clock_.restart(), 90)) / 1000.;
-        motion_.advance(dt, activity_, browsing_, dispersion_);
         if (rendering_) pendingTick_ = true;
         else requestFrame();
     });
@@ -239,6 +237,12 @@ void StartBackdrop::requestFrame()
     const bool messages = transparent && !glass_.messages.isEmpty();
     // StartLayout 以画布上边缘为原点。阅读区的上、下边缘都要加回页签高度。
     const int bottom = readingBottom_ > 0 && readingBottom_ < height() ? readingBottom_ + 2 * tabHeight : 0;
+    // 忙帧仅排一个请求。按实际提交时间采样，避免复用过时的定时器相位。
+    if (frame_.isActive()) {
+        const double dt = double(std::min<qint64>(clock_.nsecsElapsed(), 90000000)) * 1e-9;
+        clock_.restart();
+        motion_.advance(dt, activity_, browsing_, dispersion_);
+    }
     if (!renderer_) {
         worker_.start();
         if (!worker_.isRunning()) {
@@ -263,9 +267,9 @@ void StartBackdrop::requestFrame()
         back_.frost(size, panels, messages);
         QMetaObject::invokeMethod(this, [this, gpu] {
             rendering_ = false;
-            if (usingGl_ != gpu) {
+            if (front_.clear.isNull() || usingGl_ != gpu) {
                 usingGl_ = gpu;
-                frame_.setInterval(gpu ? 16 : 40);
+                setProperty("PluginRuntimeStartRenderer", gpu ? QStringLiteral("OpenGL") : QStringLiteral("CPU"));
             }
             if (refresh_) {
                 refresh_ = false;
