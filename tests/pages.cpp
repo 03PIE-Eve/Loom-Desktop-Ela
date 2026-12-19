@@ -6,6 +6,7 @@
 #include "appearance_p.hpp"
 #include "workbench_styled_controls_p.hpp"
 #include "workbench_symbol_p.hpp"
+#include "workbench_editor_p.hpp"
 #include <ElaApplication.h>
 #include <ElaCheckBoxStyle.h>
 #include <ElaProgressBar.h>
@@ -163,6 +164,67 @@ void symbolLifetime()
     sample(ElaIconType::PuzzlePiece, 42, Qt::white);
     QPixmapCache::clear();
     CHECK(sample(ElaIconType::CircleCheck, 14, dark).toImage() == first.toImage());
+}
+/** @brief 带样式表的可见父页退出时，聚焦及失焦的编辑器都不应重新套用样式。 */
+void editorLifetime()
+{
+    eApp->init();
+    struct Observer final : QObject {
+        int styleChanges = 0;
+        bool eventFilter(QObject*, QEvent* event) override
+        {
+            if (event->type() == QEvent::StyleChange) ++styleChanges;
+            return false;
+        }
+    };
+    QWidget window;
+    QPushButton other(&window);
+    window.resize(420, 300);
+    window.show();
+    window.activateWindow();
+    until([&] { return window.isActiveWindow(); });
+
+    const auto closeEditor = [&](bool focused, bool viaPage, bool reenter) {
+        Observer observer;
+        QPointer<QWidget> page = new QWidget(&window);
+        page->setStyleSheet(QStringLiteral("QWidget { background: transparent; }"));
+        QPointer<QWidget> editor = new plugin_runtime::ui::detail::WorkbenchEditor(page);
+        page->show();
+        other.setFocus();
+        until([&] { return other.hasFocus(); });
+        editor->setFocus(Qt::MouseFocusReason);
+        until([&] { return editor->hasFocus(); });
+        if (!focused) {
+            other.setFocus();
+            until([&] { return other.hasFocus(); });
+        }
+        bool returned = false;
+        if (reenter) {
+            QObject::connect(qApp, &QApplication::focusChanged, &observer, [&](QWidget* old, QWidget* now) {
+                if (!returned && old == editor && !now) {
+                    returned = true;
+                    editor->setFocus();
+                }
+            });
+        }
+        editor->installEventFilter(&observer);
+        if (viaPage) {
+            page->deleteLater();
+            QCoreApplication::sendPostedEvents(page, QEvent::DeferredDelete);
+        } else {
+            delete editor.data();
+            CHECK(!editor && page);
+            delete page.data();
+        }
+        CHECK(!page && !editor && returned == reenter);
+        if (!reenter) CHECK(observer.styleChanges == 0);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    };
+    for (bool viaPage : {false, true}) {
+        closeEditor(false, viaPage, false);
+        closeEditor(true, viaPage, false);
+        closeEditor(true, viaPage, true);
+    }
 }
 /** @brief 带样式表的对话框在忙碌和标签滚动期间关闭，并立即重建。 */
 void animationLifetime()
@@ -678,6 +740,7 @@ int main(int argc, char** argv)
         const std::string name = argv[1];
         if (name == "application_lifetime") applicationLifetime();
         else if (name == "symbol_lifetime") symbolLifetime();
+        else if (name == "editor_lifetime") editorLifetime();
         else if (name == "animation_lifetime") animationLifetime();
         else if (name == "scrollbar_lifetime") scrollBarLifetime();
         else if (name == "lifetime") lifetime();

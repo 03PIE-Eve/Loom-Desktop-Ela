@@ -63,6 +63,20 @@ constexpr int lampViewportWidth = 80;
 constexpr int lampRowHeight = 24;
 enum ExtensionView { InstalledExtensions, NotInstalledExtensions };
 
+/** @brief ElaFlowLayout 即使关闭动画也会缓存已移除项的地址。批量撤卡后只迁移仍在的布局项，保留控件和顺序。 */
+ElaFlowLayout* installCardLayout(QWidget* cards, ElaFlowLayout* previous = nullptr)
+{
+    auto* flow = new ElaFlowLayout(0, 12, 12);
+    flow->setIsAnimation(false);
+    if (previous) {
+        while (auto* item = previous->takeAt(0))
+            flow->addItem(item);
+        delete previous;
+    }
+    cards->setLayout(flow);
+    return flow;
+}
+
 struct CardActions {
     bool enabled = false;
     bool canToggle = false;
@@ -624,8 +638,7 @@ HomePage::HomePage()
     layout->addWidget(error_);
     cards_ = new QWidget(content);
     cards_->setObjectName("PluginRuntimePluginCards");
-    flow_ = new ElaFlowLayout(cards_, 0, 12, 12);
-    flow_->setIsAnimation(false);
+    flow_ = installCardLayout(cards_);
     installCard_ = new InstallCard(cards_);
     flow_->addWidget(installCard_);
     installCard_->hide();
@@ -1114,6 +1127,7 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
         if (hasChangelog) tooltip += QStringLiteral("<br>") + changelogCaption.toHtmlEscaped();
         item->setToolTip(tooltip);
     }
+    const auto beforeRemoval = items_.size();
     for (auto it = items_.begin(); it != items_.end();) {
         if (retained.contains(it.key())) {
             ++it;
@@ -1129,6 +1143,8 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
             item->deleteLater();
         }
     }
+    if (items_.size() != beforeRemoval)
+        flow_ = installCardLayout(cards_, flow_);
     const auto instanceCount = std::count_if(plugins.begin(), plugins.end(),
         [](const auto& plugin) { return !plugin.catalogOnly && plugin.canInspect; });
     const auto running = std::count_if(plugins.begin(), plugins.end(),

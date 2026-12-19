@@ -21,12 +21,14 @@
 #include <QFontDatabase>
 #include <QImage>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListView>
 #include <QLocale>
 #include <QMenu>
 #include <QPalette>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScreen>
@@ -1385,6 +1387,12 @@ void extensionDetails()
             child<QTextEdit>(dialog, "PluginRuntimeExtensionDefaultSelection")->toPlainText() == "Default" &&
             child<QTextEdit>(dialog, "PluginRuntimeExtensionCurrentSelection")->isHidden(),
             "selecting a user language changes the next launch while preserving this run");
+    auto* cardGrid = child<QWidget>(home, "PluginRuntimePluginCards");
+    const QPointer<QLayout> originalFlow = cardGrid->layout();
+    const QPointer<QWidget> retainedDesktop = card(home, desktop.id);
+    require(originalFlow && retainedDesktop, "the installed desktop shares the language card layout");
+    const int desktopIndex = originalFlow->indexOf(retainedDesktop);
+    const int initialCount = originalFlow->count();
     inventory.back().state = QStringLiteral("Changed by service");
     {
         const auto notify = observer.lock();
@@ -1396,6 +1404,7 @@ void extensionDetails()
         return languageCard && child<QLabel>(languageCard, "PluginRuntimePluginStatus")->text() == inventory.back().state &&
             child<QTextEdit>(dialog, "PluginRuntimeExtensionState")->toPlainText() == inventory.back().state;
     });
+    require(originalFlow && originalFlow == cardGrid->layout(), "a status refresh keeps the current layout");
     QTest::keyClick(primary, Qt::Key_Return);
     expect("language can be selected again", [&] {
         return primary->toolTip() == QStringLiteral("Enable") && !primary->getIsToggled();
@@ -1408,6 +1417,11 @@ void extensionDetails()
         return inventory.size() == 1 && !card(home, language.id) &&
             child<QLabel>(dialog, "PluginRuntimeExtensionStatus")->text().contains("Restart Loom");
     });
+
+    require(!originalFlow && cardGrid->layout() && cardGrid->layout()->count() == initialCount - 1,
+            "removing a card releases the old layout and its geometry cache");
+    require(retainedDesktop && retainedDesktop == card(home, desktop.id) && desktopIndex >= 0 &&
+            cardGrid->layout()->indexOf(retainedDesktop) == desktopIndex, "retained cards keep their widgets and order");
 
     dialog->close();
     auto userDesktop = desktop;

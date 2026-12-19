@@ -22,6 +22,7 @@
 #include "workbench_status_p.hpp"
 #include "workbench_dialog_p.hpp"
 #include <ElaActionCommander.h>
+#include <ElaAppBar.h>
 #include <ElaApplication.h>
 #include <ElaDialog.h>
 #include <ElaIcon.h>
@@ -46,6 +47,7 @@
 #include <QPainter>
 #include <QPointer>
 #include <QScopedValueRollback>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -578,7 +580,15 @@ HostWindow::~HostWindow()
     // parent from QDialog's destructor, including dialogs never shown.
     const auto dialogs = findChildren<ElaDialog*>(QString(), Qt::FindDirectChildrenOnly);
     for (auto dialog : dialogs) delete dialog;
-    // 长驻主题在两次切换之间不发信号。主动断开本窗口连接，回收已失效的订阅节点。
+    // Qt 5 在接收者销毁后仍可能把失效连接留在长驻发送者上。仅断开本窗口的订阅。
+#ifdef Q_OS_WIN
+    if (auto* bar = findChild<ElaAppBar*>("ElaAppBar", Qt::FindDirectChildrenOnly)) {
+        for (auto* screen : QApplication::screens())
+            QObject::disconnect(screen, &QScreen::logicalDotsPerInchChanged, bar, nullptr);
+        QObject::disconnect(qApp, &QApplication::primaryScreenChanged, bar, nullptr);
+    }
+#endif
+    QObject::disconnect(eApp, &ElaApplication::windowSurfaceChanged, this, nullptr);
     QObject::disconnect(eTheme, &ElaTheme::themeModeChanged, this, nullptr);
 }
 /** @brief Qt close 只触发宿主请求，不将隐藏窗口当成异步退出完成。 */
