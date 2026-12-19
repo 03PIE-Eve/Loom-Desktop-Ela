@@ -33,6 +33,7 @@
 #include <ElaText.h>
 #include <ElaTheme.h>
 #include <ElaWindow.h>
+#include <private/ElaWindowPrivate.h>
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
@@ -589,6 +590,10 @@ HostWindow::~HostWindow()
     }
 #endif
     QObject::disconnect(eApp, &ElaApplication::windowSurfaceChanged, this, nullptr);
+    // 导航状态由当前 ElaWindow 的私有对象接收，仅撤回这一条订阅。
+    if (d_ptr)
+        QObject::disconnect(ElaActionCommander::getInstance(), &ElaActionCommander::commanderStateChanged,
+                            d_ptr.data(), &ElaWindowPrivate::onNavigationRouterStateChanged);
     QObject::disconnect(eTheme, &ElaTheme::themeModeChanged, this, nullptr);
 }
 /** @brief Qt close 只触发宿主请求，不将隐藏窗口当成异步退出完成。 */
