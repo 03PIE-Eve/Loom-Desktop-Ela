@@ -3,7 +3,7 @@
  */
 #pragma once
 #include "desktop_text.hpp"
-#include <ElaIcon.h>
+#include "workbench_symbol_p.hpp"
 #include <ElaTheme.h>
 #include <QIcon>
 #include <QStandardItem>
@@ -39,8 +39,8 @@ inline StatusPresentation instanceStatus(InstanceState state, bool cleanupBlocke
 /** @brief 图标从 ElaAwesome 获取，使用当前主题正文色保证明暗可读。 */
 inline QIcon statusIcon(const StatusPresentation& value)
 {
-    return ElaIcon::getInstance()->getElaIcon(value.icon, 14,
-                                              eTheme->getThemeColor(eTheme->getThemeMode(), ElaThemeType::BasicText));
+    return workbenchSymbol(value.icon, 14,
+                           eTheme->getThemeColor(eTheme->getThemeMode(), ElaThemeType::BasicText));
 }
 /** @brief 表格保留可读文字及辅助描述，图标不是唯一的状态信息。 */
 inline void decorateStatus(QStandardItem* item, const StatusPresentation& value)

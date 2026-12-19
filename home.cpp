@@ -11,7 +11,7 @@
 #include "theme_palette_p.hpp"
 #include <ElaComboBox.h>
 #include <ElaFlowLayout.h>
-#include <ElaIcon.h>
+#include "workbench_symbol_p.hpp"
 #include <ElaPushButton.h>
 #include <ElaScrollArea.h>
 #include <ElaScrollPageArea.h>
@@ -480,7 +480,7 @@ QPixmap pluginIcon(const QString& id, int pixels)
     painter.drawRoundedRect(pixmap.rect(), 20 * scale, 20 * scale);
     const auto inset = qRound(24 * scale);
     const auto glyphSize = qRound(48 * scale);
-    const auto glyph = ElaIcon::getInstance()->getElaIcon(ElaIconType::PuzzlePiece, qRound(42 * scale), Qt::white);
+    const auto glyph = workbenchSymbol(ElaIconType::PuzzlePiece, qRound(42 * scale), Qt::white);
     painter.drawPixmap(inset, inset, glyph.pixmap(glyphSize, glyphSize));
     return pixmap;
 }

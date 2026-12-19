@@ -5,6 +5,8 @@
 #include <plugin_runtime/kernel.hpp>
 #include "appearance_p.hpp"
 #include "workbench_styled_controls_p.hpp"
+#include "workbench_symbol_p.hpp"
+#include <ElaApplication.h>
 #include <ElaCheckBoxStyle.h>
 #include <ElaProgressBar.h>
 #include <ElaProgressRing.h>
@@ -128,6 +130,31 @@ void applicationLifetime()
         CHECK(QFontDatabase::applicationFontFamilies(0).contains("ElaAwesome"));
         CHECK(QFontDatabase::applicationFontFamilies(1).isEmpty());
     }
+}
+/** @brief 原图复用不改变 Ela 的颜色、字形和分辨率，缓存被回收后可重绘。 */
+void symbolLifetime()
+{
+    eApp->init();
+    using namespace plugin_runtime::ui::detail;
+    const QColor dark(15, 28, 60);
+    const auto sample = [](ElaIconType::IconName icon, int pixels, QColor ink) {
+        const auto symbol = workbenchSymbol(icon, pixels, ink).pixmap(pixels + 2, pixels + 2);
+        const auto expected = ElaIcon::getInstance()->getElaIcon(icon, pixels, ink).pixmap(pixels + 2, pixels + 2);
+        CHECK(!symbol.isNull() && symbol.devicePixelRatio() == expected.devicePixelRatio());
+        CHECK(symbol.toImage() == expected.toImage());
+        return symbol;
+    };
+    const auto first = sample(ElaIconType::CircleCheck, 14, dark);
+    for (int i = 0; i < 100; ++i)
+        CHECK(workbenchSymbol(ElaIconType::CircleCheck, 14, dark).pixmap(16, 16).cacheKey() == first.cacheKey());
+    sample(ElaIconType::CircleCheck, 14, QColor(15, 28, 60, 80));
+    sample(ElaIconType::CircleCheck, 14, Qt::white);
+    sample(ElaIconType::CircleCheck, 28, dark);
+    sample(ElaIconType::CircleStop, 14, dark);
+    sample(ElaIconType::CircleUser, 54, dark);
+    sample(ElaIconType::PuzzlePiece, 42, Qt::white);
+    QPixmapCache::clear();
+    CHECK(sample(ElaIconType::CircleCheck, 14, dark).toImage() == first.toImage());
 }
 /** @brief 带样式表的对话框在忙碌和标签滚动期间关闭，并立即重建。 */
 void animationLifetime()
@@ -642,6 +669,7 @@ int main(int argc, char** argv)
         app.setQuitOnLastWindowClosed(false);
         const std::string name = argv[1];
         if (name == "application_lifetime") applicationLifetime();
+        else if (name == "symbol_lifetime") symbolLifetime();
         else if (name == "animation_lifetime") animationLifetime();
         else if (name == "scrollbar_lifetime") scrollBarLifetime();
         else if (name == "lifetime") lifetime();

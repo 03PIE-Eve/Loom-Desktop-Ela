@@ -16,7 +16,7 @@
 #include <ElaDialog.h>
 #include <ElaComboBox.h>
 #include <ElaFlowLayout.h>
-#include <ElaIcon.h>
+#include "workbench_symbol_p.hpp"
 #include <ElaMenu.h>
 #include <ElaProgressBar.h>
 #include <ElaScrollArea.h>
@@ -153,7 +153,7 @@ QPixmap packageIcon(const ExtensionItem& item, const QSize& size, qreal scale)
     } else {
         const auto tint = eTheme->getThemeColor(eTheme->getThemeMode(), ElaThemeType::PrimaryNormal);
         const auto icon = item.kind == ExtensionKind::Language ? ElaIconType::Language : ElaIconType::PuzzlePiece;
-        image = ElaIcon::getInstance()->getElaIcon(icon, pixels.width(), tint).pixmap(pixels);
+        image = workbenchSymbol(icon, pixels.width(), tint).pixmap(pixels);
     }
     image.setDevicePixelRatio(scale);
     return image;
