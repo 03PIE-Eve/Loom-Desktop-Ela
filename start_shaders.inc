@@ -1,0 +1,145 @@
+/** @file start_shaders.inc
+ * @brief 移植自 Loom v83 的 wl-preview-assets-overview-liquid.js。采用普通色散，去掉未启用的品牌贴图。
+ */
+constexpr char vertexSource[] = R"glsl(
+out vec2 vUv;
+void main(){
+ vec2 p=vec2(float((gl_VertexID << 1)&2),float(gl_VertexID&2));
+ vUv=p;gl_Position=vec4(2.*p-1.,0.,1.);
+}
+)glsl";
+
+constexpr char fieldSource[] = R"glsl(
+in vec2 vUv;out vec4 outColor;
+uniform vec2 uPhase,uFoldCenter;
+uniform sampler2D uGuide;
+uniform float uIdle;
+const float uSwirl=.61,uScale=.25,uSheen=1.3;
+uint hash4(ivec4 x) {
+ uvec4 k=uvec4(x)*uvec4(1597334677u,3812015801u,958689733u,2798796415u);
+ uint h=k.x^k.y^k.z^k.w;h^=h>>16;h*=2246822519u;h^=h>>13;h*=3266489917u;return h^(h>>16);
+}
+float vertex4(ivec4 i,vec4 x){
+ float t=max(.60-dot(x,x),0.);
+ uint h=hash4(i);vec4 g=vec4(float(h&1u),float((h>>1)&1u),float((h>>2)&1u),float((h>>3)&1u))*2.-1.;
+ g[int((h>>4)&3u)]=0.;
+ t*=t;return t*t*dot(g,x);
+}
+// 四维单纯形采样，沿相位圆推进时间。
+float simplex4(vec4 p){
+ const float F=.3090169944,G=.1381966011;
+ vec4 i=floor(p+dot(p,vec4(F))), x=p-i+dot(i,vec4(G));
+ vec4 r=vec4(0.);
+ for(int a=0;a<4;a++) for(int b=a+1;b<4;b++){
+   if(x[a]>x[b])r[a]+=1.;else r[b]+=1.;
+ }
+ vec4 a=step(vec4(3.),r), b=step(vec4(2.),r), c=step(vec4(1.),r);
+ ivec4 j=ivec4(i);
+ return 30.*(vertex4(j,x)+vertex4(j+ivec4(a),x-a+G)+vertex4(j+ivec4(b),x-b+2.*G)
+   +vertex4(j+ivec4(c),x-c+3.*G)+vertex4(j+ivec4(1),x-1.+4.*G));
+}
+float n(vec2 p,float shift){return simplex4(vec4(p,uPhase*.53+vec2(shift,shift*1.23)));}
+float island(vec2 q, vec2 center, vec2 width, float a){
+ vec2 b=q-center;
+ vec2 e=vec2(cos(a),sin(a));
+ vec2 v=vec2(dot(e,b),dot(vec2(-e.y,e.x),b))/width;
+ return exp(-dot(v,v));
+}
+void main(){
+ vec2 screen=(vUv-.5)*2.;
+
+ vec2 p=screen+(screen-uFoldCenter)*(.94*uIdle);
+ float c=uPhase.x,s=uPhase.y;
+ float d=1.12+uScale*1.18;
+ vec2 q=p*d;
+ vec2 flow=vec2(n(q,2.1),n(q+vec2(2.,-1.3),6.2));
+ vec2 w=p+(.17+.50*uSwirl)*flow;
+ vec2 curl=vec2(n(w*d*.82+vec2(-1.4,.6),3.2),n(w*d*.96+vec2(.8,3.1),5.7));
+ w+=(.09+.24*uSwirl)*curl;
+
+ float a=island(w,vec2(-.42+.29*c,.40+.25*s),vec2(.48,.29),.66+1.1*s);
+ float b=island(w,vec2(.46+.23*s,.24-.30*c),vec2(.37,.52),-.75+.72*c);
+ float k=island(w,vec2(-.34+.33*s,-.57+.22*c),vec2(.54,.28),-.46-1.05*s);
+ float e=island(w,vec2(.54-.33*c,-.56-.16*s),vec2(.33,.23),.9+s);
+ float relief=n(w*(1.55+uScale*.9),.21);
+ float fold=n(w*(2.8+uScale*.86)+vec2(.52,-.3),4.47);
+ a*=.71+.29*c;b*=.75+.23*s;k*=.71-.26*c;e*=.56-.33*s;
+ float body=1.-(1.-a)*(1.-b)*(1.-k)*(1.-e);
+ float dark=island(w,vec2(-.11+.21*s,.03-.13*c),vec2(.51,.33),-1.+.55*s);
+ float volume=max(0.,body*(1.-.67*dark)+(.19*relief+.08*fold)*sqrt(body));
+ if(uIdle>.0001){
+
+  vec2 drift=screen+.079*(w-p)+vec2(.022*relief,.0265*fold);
+  float guide=texture(uGuide,drift*.5+.5).a;
+  float ripples=.80+.39*smoothstep(-.27,.27,.77*relief+.51*fold);
+  float wake=guide*ripples;
+  float carried=volume*(1.-.91*smoothstep(.10,.96,uIdle));
+  float gathered=.98*wake*smoothstep(.02,.88,uIdle);
+  volume=carried+gathered;
+ }
+ float sheen=(.65+.47*relief+.25*fold);
+ float base=.015+.64*pow(volume,1.42);
+ float white=(.14+.56*uSheen)*pow(volume,2.7)*sheen;
+ outColor=vec4(clamp(base+white,0.,1.),.5+.5*flow,1.);
+
+}
+)glsl";
+
+constexpr char dotSource[] = R"glsl(
+in vec2 vUv;out vec4 outColor;
+uniform sampler2D uField;
+uniform vec2 uCss;
+uniform float uArtHeight,uCenterY,uSpreadX;
+uniform float uOpen;
+const float uDensity=180.,uRotation=-4.,uChromatic=.50,uDot=.56,uFeather=.17,uCorner=.26;
+uniform bool uDark;
+uniform float uWeave;
+float wave(vec2 p){return texture(uField,p*.5+.5).r;}
+float rounded(vec2 p,vec2 halfSize,float radius){
+ vec2 q=abs(p)-halfSize+radius;return min(max(q.x,q.y),0.)+length(max(q,0.))-radius;
+}
+void main(){
+ float artHeight=uArtHeight;
+ float aspect=uCss.x/artHeight;
+ vec2 mid=vec2(uCss.x*.5,uCenterY);
+ // 第一个读回的扫描行直接对应 Qt 图像的顶边。
+ vec2 coords=vUv*uCss;
+ vec2 p=(vec2(coords.x-mid.x,mid.y-coords.y))*2./artHeight;
+ // 以逻辑像素确定圆点间距，fwidth 根据物理像素计算抗锯齿。
+ float a=radians(uRotation),gridScale=.5*uDensity;
+ mat2 rot=mat2(cos(a),sin(a),-sin(a),cos(a));
+ vec2 grid=(rot*p)*gridScale;
+ vec2 cell=floor(grid)+.5,within=grid-cell,sampleP=cell/gridScale;
+ sampleP.x/=uSpreadX;
+ float d=length(within),aa=max(.018,length(fwidth(grid)));
+ vec3 values=texture(uField,sampleP*.5+.5).rgb;
+ float origin=values.r;
+ if(origin<=.014){outColor=vec4(0.);return;}
+ float release=smoothstep(.05,1.,uOpen);
+ vec2 frame=vec2(min(.86*aspect,1.04),.84);
+ float edge=1.-smoothstep(-uFeather,.012,rounded(vec2(p.x/uSpreadX,p.y),frame,uCorner));
+ float inBetween=4.*uWeave*(1.-uWeave);
+ float baseAlpha=min(.925,.89*release+.15*inBetween)*edge*smoothstep(.014,.19,origin);
+ float idleGlow=uWeave*.78*smoothstep(.055,.53,origin);
+ float alpha=baseAlpha+(1.-baseAlpha)*idleGlow;
+ // 低于半个量化级的预乘颜色和透明度均为零，跳过色散采样。
+ if(alpha<.00195){outColor=vec4(0.);return;}
+ vec2 flow=values.gb*2.-1.;
+ vec2 grad=vec2(wave(sampleP+vec2(.033,0.))-wave(sampleP-vec2(.033,0.)),
+                wave(sampleP+vec2(0.,.033))-wave(sampleP-vec2(0.,.033)));
+ float edgeColor=smoothstep(.008,.11,length(grad))*(1.-.80*smoothstep(.56,.92,origin));
+
+ float chromatic=uChromatic*mix(1.,.34,uWeave);
+ vec2 split=chromatic*edgeColor*(vec2(.092,-.074)+.126*flow);
+ vec3 bands=vec3(wave(sampleP+split)*.96,wave(sampleP+split*.06),wave(sampleP-split*1.20)*1.04);
+ bands=mix(vec3(origin),bands,smoothstep(0.,.24,chromatic)*(.51+.35*edgeColor));
+ float radius=uDot*clamp(.12+pow(origin,.68)*1.06,.10,1.);
+
+ float dotMask=1.-smoothstep(radius-aa*.5,radius+aa*.5,d);
+ vec3 pixel=vec3(.010,.012,.018)+.033*bands+pow(max(bands,0.),vec3(.93))*dotMask*1.46;
+ vec3 reflectRGB=clamp(vec3(.025,.027,.031)+pixel,0.,1.);
+ vec3 ink=uDark ? reflectRGB : 1.-reflectRGB;
+ // Qt 小端 ARGB32 的内存顺序为 BGRA，省去界面合成时的通道转换。
+ outColor=vec4(ink.bgr*alpha,alpha);
+}
+)glsl";

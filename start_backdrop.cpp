@@ -1,71 +1,42 @@
+/** @file start_backdrop.cpp
+ * @brief 从会话属性驱动绳结运动，在普通窗口中合成后台完成的图像。
+ */
+#include "start_gl_p.hpp"
 #include "start_backdrop_p.hpp"
 #include "desktop_text.hpp"
 #include <QApplication>
 #include <QDynamicPropertyChangeEvent>
 #include <QPainter>
 #include <QPaintEvent>
-#include <QVector>
+#include <QPlatformSurfaceEvent>
 #include <algorithm>
-#include <cmath>
 
 namespace plugin_runtime::ui::detail {
 namespace {
-#include "start_centerlines.inc"
-
-// The same fixed-resolution density field is used for the small and large mark.
-// Compute path progress and distance once. Frame cost is bounded by the mark itself.
-constexpr int columns = 142;
-constexpr int rows = 70;
-struct Sample {
-    int x, y;
-    double distance, progress;
-};
-template<std::size_t N>
-void nearest(const QPoint (&path)[N], QPointF p, bool reverse, Sample& sample)
-{
-    for (std::size_t i = 1; i < N; ++i) {
-        const QPointF a(path[i - 1]);
-        const auto delta = QPointF(path[i]) - a;
-        const auto length2 = QPointF::dotProduct(delta, delta);
-        if (length2 == 0) continue;
-        const auto t = std::clamp(QPointF::dotProduct(p - a, delta) / length2, 0., 1.);
-        const auto offset = p - a - t * delta;
-        const auto distance2 = QPointF::dotProduct(offset, offset);
-        if (distance2 < sample.distance) {
-            sample.distance = distance2;
-            const double progress = (double(i - 1) + t) / double(N - 1);
-            sample.progress = reverse ? 1.39 - progress : progress;
-        }
-    }
-}
-const QVector<Sample>& knot()
-{
-    static const auto pixels = [] {
-        QVector<Sample> points;
-        for (int y = 0; y < rows; ++y) {
-            for (int x = 0; x < columns; ++x) {
-                const QPointF p((x - columns / 2) * 7., (y - rows / 2) * 7.);
-                Sample value{x, y, 70.*70., 0.};
-                nearest(strandA, p, false, value);
-                nearest(strandB, p, true, value);
-                if (value.distance >= 70.*70.) continue;
-                value.distance = std::sqrt(value.distance);
-                points.append(value);
-            }
-        }
-        return points;
-    }();
-    return pixels;
-}
+constexpr char activityProperty[] = "PluginRuntimeStartPageActivity";
+constexpr char readingProperty[] = "PluginRuntimeStartPageReadingBottom";
 }
 
-StartBackdrop::StartBackdrop(QWidget* parent)
-    : QWidget(parent), stamp_(columns * 3, rows * 3, QImage::Format_ARGB32_Premultiplied)
+StartBackdrop::StartBackdrop(QWidget* parent) : QWidget(parent)
 {
     setObjectName("PluginRuntimeHomeBanner");
     setAttribute(Qt::WA_TransparentForMouseEvents);
+    frame_.setTimerType(Qt::PreciseTimer);
     frame_.setInterval(40);
-    connect(&frame_, &QTimer::timeout, this, [this] { update(knotArea()); });
+    connect(&frame_, &QTimer::timeout, this, [this] {
+        const double dt = double(std::min<qint64>(clock_.restart(), 90)) / 1000.;
+        motion_.advance(dt, activity_, browsing_);
+        if (rendering_) pendingTick_ = true;
+        else requestFrame();
+    });
+}
+
+StartBackdrop::~StartBackdrop()
+{
+    frame_.stop();
+    if (surface_) surface_->removeEventFilter(this);
+    worker_.quit();
+    worker_.wait();
 }
 
 void StartBackdrop::place(int divider, bool browsing)
@@ -73,7 +44,31 @@ void StartBackdrop::place(int divider, bool browsing)
     if (divider_ == divider && browsing_ == browsing) return;
     divider_ = divider;
     browsing_ = browsing;
+    front_ = {};
+    syncMotion();
     update();
+}
+
+void StartBackdrop::watch(QWidget* view)
+{
+    if (view_) view_->removeEventFilter(this);
+    view_ = view;
+    if (view_) view_->installEventFilter(this);
+    readViewHints();
+}
+
+void StartBackdrop::readViewHints()
+{
+    const auto hint = view_ ? view_->property(activityProperty) : QVariant{};
+    const auto value = hint.type() == QVariant::String ? hint.toString() : QString{};
+    const auto next = value == QStringLiteral("work") ? StartActivity::Work :
+                value == QStringLiteral("approval") ? StartActivity::Approval : StartActivity::Idle;
+    const auto bottom = view_ ? view_->property(readingProperty) : QVariant{};
+    const int readingBottom = bottom.type() == QVariant::Int ? bottom.toInt() : 0;
+    if (next == activity_ && readingBottom == readingBottom_) return;
+    activity_ = next;
+    readingBottom_ = readingBottom;
+    syncMotion();
 }
 
 void StartBackdrop::showEvent(QShowEvent*)
@@ -88,70 +83,118 @@ void StartBackdrop::showEvent(QShowEvent*)
 
 void StartBackdrop::hideEvent(QHideEvent*) { frame_.stop(); }
 
+void StartBackdrop::changeEvent(QEvent* event)
+{
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange) syncMotion();
+}
+
+void StartBackdrop::resizeEvent(QResizeEvent*) { syncMotion(); }
+
 bool StartBackdrop::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched == host_ && (event->type() == QEvent::WindowStateChange ||
-        (event->type() == QEvent::DynamicPropertyChange &&
-         static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == "PluginRuntimeReducedMotion")))
+    // Qt 可能在移除显示器时重建离屏表面。先让已提交的帧结束，再交还原生窗口。
+    if (watched == surface_.get() && event->type() == QEvent::PlatformSurface
+        && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
+        QMetaObject::invokeMethod(renderer_, &StartRenderer::release, Qt::BlockingQueuedConnection);
         syncMotion();
+    }
+    if (event->type() == QEvent::DynamicPropertyChange) {
+        const auto name = static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName();
+        if (watched == host_ && name == "PluginRuntimeReducedMotion") syncMotion();
+        if (watched == view_ && (name == activityProperty || name == readingProperty)) readViewHints();
+    }
+    if (watched == host_ && (event->type() == QEvent::WindowStateChange
+                             || event->type() == QEvent::ScreenChangeInternal)) syncMotion();
+    if (watched == view_ && event->type() == QEvent::Destroy) watch(nullptr);
     return false;
 }
 
 void StartBackdrop::syncMotion()
 {
-    if (!isVisible() || !host_ || host_->isMinimized() || host_->property("PluginRuntimeReducedMotion").toBool()) {
+    if (!isVisible() || !host_ || host_->isMinimized()) {
         frame_.stop();
+        return;
+    }
+    if (host_->property("PluginRuntimeReducedMotion").toBool()) {
+        frame_.stop();
+        motion_.settle(activity_, browsing_);
     } else if (!frame_.isActive()) {
         clock_.start();
         frame_.start();
     }
-    update();
+    requestFrame();
 }
 
-QRect StartBackdrop::knotArea() const
+QRect StartBackdrop::artArea() const
 {
-    const int span = browsing_ ? std::min({width() / 3, divider_ * 2 - 8, 248})
-                               : std::min({width() * 2 / 5, divider_, 480});
-    const int center = browsing_ ? std::max(width() / 2, width() - span / 2 - 18 -
-                                                     std::max(0, (width() - 620) / 2)) : width() / 2;
-    QRect box(0, 0, std::max(span, 1), std::max(1, span / 2));
-    box.moveCenter(QPoint(center, browsing_ ? divider_ / 2 : divider_ * 43 / 100));
-    return box;
+    if (!browsing_) return {0, 0, width(), divider_};
+    const int span = std::min({width() / 2, divider_ * 3, 480});
+    const int center = std::max(width() / 2, width() - span / 2 - std::max(0, (width() - 820) / 2));
+    return {center - span / 2, 0, span, divider_};
 }
 
-void StartBackdrop::renderKnot()
+void StartBackdrop::requestFrame()
 {
-    const double time = frame_.isActive() ? double(clock_.elapsed()) / 1000. : 2.26;
-    const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    stamp_.fill(Qt::transparent);
-    for (const auto& sample : knot()) {
-        const double pulse = 0.5 + 0.5 * std::cos(12.56637 * (sample.progress - time / 8.));
-        const double ripple = std::sin(sample.x * .24 + sample.y * .135 - time * 1.45);
-        const double edge = 22. + 13. * pulse + 7. * ripple;
-        const double gain = std::clamp((edge + 16. - sample.distance) / 32., 0., 1.);
-        if (gain == 0.) continue;
-        const double fringe = std::clamp((sample.distance - edge + 14.) / 21., 0., 1.);
-        const double shift = ripple * fringe;
-        const int alpha = int((browsing_ ? 250. : 112.) * gain * (.45 + .55 * pulse));
-        const int red = dark ? int(242 - 90 * fringe + 84 * shift) : int(24 + 76 * fringe + 66 * shift);
-        const int green = dark ? int(244 - 61 * fringe) : int(31 + 85 * fringe);
-        const int blue = dark ? int(252 - 90 * fringe - 86 * shift) : int(52 + 90 * fringe - 86 * shift);
-        const QRgb color = qPremultiply(qRgba(red, green, blue, alpha));
-        for (int j = 0; j < 2; ++j) {
-            auto* line = reinterpret_cast<QRgb*>(stamp_.scanLine(3 * sample.y + j));
-            line[3 * sample.x] = line[3 * sample.x + 1] = color;
-        }
+    if (rendering_) {
+        refresh_ = true;
+        return;
     }
+    const auto size = artArea().size();
+    if (size.isEmpty()) return;
+    const bool dark = palette().color(QPalette::Window).lightness() < 128;
+    if (!renderer_) {
+        worker_.start();
+        if (!worker_.isRunning()) {
+            frame_.stop();
+            motion_.settle(activity_, browsing_);
+            StartLiquid{}.render(front_, motion_, size, devicePixelRatioF(), dark, browsing_ ? 0 : readingBottom_);
+            frontOpacity_ = motion_.opacity;
+            update(artArea());
+            return;
+        }
+        surface_ = StartRenderer::createSurface();
+        renderer_ = new StartRenderer(surface_.get());
+        renderer_->moveToThread(&worker_);
+        connect(&worker_, &QThread::finished, renderer_, &QObject::deleteLater);
+        if (surface_) surface_->installEventFilter(this);
+    }
+    rendering_ = true;
+    pendingTick_ = false;
+    // 工作者只读值快照并写背面图像。界面线程交换两块缓冲，尺寸或主题过期时丢弃旧帧。
+    const int bottom = browsing_ ? 0 : readingBottom_;
+    QMetaObject::invokeMethod(renderer_, [this, size, dark, bottom, ratio = devicePixelRatioF(), motion = motion_] {
+        const bool gpu = renderer_->render(back_, motion, size, ratio, dark, bottom);
+        QMetaObject::invokeMethod(this, [this, gpu, opacity = motion.opacity] {
+            rendering_ = false;
+            if (usingGl_ != gpu) {
+                usingGl_ = gpu;
+                frame_.setInterval(gpu ? 16 : 40);
+            }
+            if (refresh_) {
+                refresh_ = false;
+                syncMotion();
+                return;
+            }
+            front_.swap(back_);
+            frontOpacity_ = opacity;
+            update(artArea());
+            // 慢帧完成时立即取最新相位，不累积请求，也不再空等一整个定时周期。
+            if (pendingTick_ && frame_.isActive()) requestFrame();
+        }, Qt::QueuedConnection);
+    }, Qt::QueuedConnection);
 }
 
 void StartBackdrop::paintEvent(QPaintEvent* event)
 {
     QPainter painter(this);
-    const auto area = knotArea();
-    if (area.intersects(event->rect())) {
-        renderKnot();
+    const auto area = artArea();
+    if (!front_.isNull() && area.intersects(event->rect())) {
+        painter.save();
+        painter.setOpacity(frontOpacity_);
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawImage(area, stamp_);
+        painter.drawImage(area, front_);
+        painter.restore();
     }
     auto ink = palette().color(QPalette::WindowText);
     auto border = ink;

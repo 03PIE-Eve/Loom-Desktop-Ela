@@ -673,6 +673,7 @@ void HomePage::attach(QWidget* view, std::function<bool()> available)
     view_ = view;
     view_->setParent(this);
     bindWorkbenchPalette(view_);
+    backdrop_->watch(view_);
     showPlugins(false);
 }
 
@@ -680,6 +681,7 @@ void HomePage::detach(QWidget* view)
 {
     if (view_ != view) return;
     available_ = {};
+    backdrop_->watch(nullptr);
     drawer_->setDown(false);
     if (QWidget::mouseGrabber() == drawer_) drawer_->releaseMouse();
     showPlugins(false);

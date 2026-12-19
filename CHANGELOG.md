@@ -1,5 +1,11 @@
 # Ela Desktop
 
+## 2.2.2
+
+- Animate the Start page using the v83 knot and liquid field. Loom AI UI 0.14.1 supplies activity and reading-area hints for the conversation view.
+- Render at physical pixel resolution with Qt OpenGL on supported systems. Keep the current animation phase when falling back to CPU. Pause rendering when hidden or minimized.
+- Retain workbench contract 9 and the Workbench SDK 2.2.0 build baseline. Hardware frame rate, cross-monitor scaling and video memory still need manual verification.
+
 ## 2.2.1
 
 - Initialize Ela and register its fonts once per application. Reuse the fallback icon when reopening the desktop.
