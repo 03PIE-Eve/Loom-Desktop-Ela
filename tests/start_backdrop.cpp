@@ -109,7 +109,7 @@ void binding()
 
 class BackdropTests : public QObject {
     Q_OBJECT
-private slots:
+private Q_SLOTS:
     void phases() { timing(); }
     void pixels() { raster(); }
     void views() { binding(); }
