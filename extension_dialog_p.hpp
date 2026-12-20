@@ -50,6 +50,9 @@ public:
     Result<void> requestAction(const QString& moduleId, ExtensionAction action);
     /** @brief 预览同一文件夹中的候选，提交仍逐项使用管理器的已审阅接口。 */
     Result<void> reviewUpdates(const QStringList& ids);
+    /** @brief 从宿主取得成员归属与依赖，文件夹只约束用户看到的选择。 */
+    Result<void> manageSuite(const QStringList& ids, QAction* layout);
+    SuiteAccess suites;
     void choosePackage(const QString& expectedId = {}, bool catalogInstall = false);
     void chooseGitHub();
     QMap<QString, QString> projectCardUpdates(std::vector<ExtensionItem>& inventory);
@@ -63,6 +66,9 @@ public:
     void refreshWorkspace(const QString& plugin, const ExtensionWorkspace& workspace);
 private:
     class GroupReview;
+    class SuiteReviewDialog;
+    /** @brief 更新与组合操作共用窗口互斥、离线处置和自动更新屏障。 */
+    Result<void> openGroupReview(const std::function<QDialog*(const std::vector<ExtensionItem>&)>& create);
     QPointer<QDialog> groupReview_;
     struct PackageOperation {
         ExtensionUpdate progress;

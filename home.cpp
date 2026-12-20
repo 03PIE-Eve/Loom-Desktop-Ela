@@ -1077,7 +1077,7 @@ void HomePage::keyPressEvent(QKeyEvent* event)
 void HomePage::setExtensions(std::vector<ExtensionItem> inventory, bool canRestart, QMap<QString, QString> unreadChangelogs,
                              std::function<void(const QString&, const QString&)> showDetails,
                              std::function<Result<void>(const QString&, ExtensionAction)> requestAction,
-                             std::function<Result<void>(const QStringList&)> reviewUpdates)
+                             FolderActions folders)
 {
     extensions_ = std::move(inventory);
     orderDirty_ = true;
@@ -1085,9 +1085,15 @@ void HomePage::setExtensions(std::vector<ExtensionItem> inventory, bool canResta
     unreadChangelogs_ = std::move(unreadChangelogs);
     showDetails_ = std::move(showDetails);
     requestExtensionAction_ = std::move(requestAction);
+    apps_->manage = {};
+    if (folders.manage) {
+        apps_->manage = [this, review = std::move(folders.manage)](const QStringList& ids, QAction* layout) {
+            dispatchRequest([review, ids, layout] { return review(ids, layout); });
+        };
+    }
     apps_->review = {};
-    if (reviewUpdates) {
-        apps_->review = [this, review = std::move(reviewUpdates)](const QStringList& ids) {
+    if (folders.updates) {
+        apps_->review = [this, review = std::move(folders.updates)](const QStringList& ids) {
             dispatchRequest([review, ids] { return review(ids); });
         };
     }

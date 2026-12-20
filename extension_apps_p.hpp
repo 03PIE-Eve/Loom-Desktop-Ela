@@ -36,6 +36,7 @@ public:
                     std::function<void()> created = {});
     std::function<void(const QString&)> inspect;
     std::function<void(const QStringList&)> review;
+    std::function<void(const QStringList&, QAction*)> manage;
     std::function<void(const QString&, ExtensionAction)> request;
 
 protected:

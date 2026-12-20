@@ -1369,6 +1369,136 @@ void folderUpdates()
     need(installed == expected, "a late completion must not apply more packages");
 }
 
+/** @brief 菜单、勾选、实际动作、过期选择与停止回执使用桌面真实控件和受控宿主。 */
+void folderLifecycle()
+{
+    using host::Action;
+    using workbench::SuiteReason;
+    const QStringList ids{"org.loom.ai.llm", "org.loom.ai.session", "org.loom.ai.ui", "org.loom.ai.compaction"};
+    const QStringList names{"Loom AI LLM", "Loom AI Session", "Loom AI UI", "Loom AI Compaction"};
+    auto scheduler = std::make_shared<qt::QtScheduler>();
+    auto controls = std::make_shared<ExtensionControls>();
+    QTemporaryDir profile;
+    need(profile.isValid(), "suite preferences");
+    std::vector<ExtensionItem> inventory;
+    for (int i = 0; i < ids.size(); ++i) {
+        ExtensionItem item;
+        item.id = item.pluginId = ids[i];
+        item.name = names[i];
+        item.version = QStringList{"1.6.0", "0.14.0", "0.14.3", "0.6.0"}[i];
+        item.packageHash = "package-" + item.id;
+        inventory.push_back(item);
+    }
+    controls->list = [&] { return Result<std::vector<ExtensionItem>>::success(inventory); };
+    controls->observe = [](auto) { return std::make_shared<int>(1); };
+    controls->apply = [](auto, auto, auto, auto) -> Task<void> { throw std::runtime_error("individual write"); };
+    controls->preview = [](QString) -> Task<ExtensionPreview> { throw std::runtime_error("download"); };
+    int submissions = 0;
+    std::shared_ptr<workbench::SuiteProgress> pending;
+    Promise<void> deferred;
+    plugin_runtime::ui::detail::SuiteAccess access;
+    access.review = [&](const workbench::SuiteRequest& request) {
+        need(request.members.size() == 4, "folder is the maximum scope");
+        workbench::SuiteReview plan;
+        for (const auto& item : inventory) {
+            workbench::SuiteMember row{item.id, item.version, ids.first(), {}, SuiteReason::Ready, request.action};
+            if (item.id == ids.last()) {
+                row.root.clear();
+                row.reason = SuiteReason::Independent;
+            } else if (request.action == Action::Uninstall && item.id == ids.first()) {
+                row.action = Action::Disable;
+                row.reason = SuiteReason::Shared;
+            }
+            if (request.selected.contains(item.id)) {
+                need(row.selectable(), "manual package was included in a mutation");
+                if (request.action == Action::Enable) plan.order.append(item.id);
+                else plan.order.prepend(item.id);
+            }
+            plan.members.append(row);
+        }
+        if (!plan.order.isEmpty()) plan.fingerprint = "review-" + QString::number(plan.order.size());
+        return Result<workbench::SuiteReview>::success(std::move(plan));
+    };
+    access.apply = [&](workbench::SuiteRequest request, QString seal, std::shared_ptr<workbench::SuiteProgress> progress) {
+        ++submissions;
+        need(seal == "review-3" && request.action == Action::Uninstall && request.selected.size() == 3,
+             "review choices and original fingerprint required");
+        pending = progress;
+        progress->completed.append(ids[2]);
+        progress->current = ids[1];
+        return deferred.task();
+    };
+    ElaShell shell(scheduler, profile.filePath("preferences.json").toStdString());
+    shell.bindExtensions(controls, {}, {}, {}, access).value();
+    shell.show().value();
+    QWidget* window = nullptr;
+    for (auto* widget : QApplication::topLevelWidgets())
+        if (widget->isVisible() && qobject_cast<ElaWindow*>(widget)) window = widget;
+    need(window, "suite workbench");
+    auto* layout = child<QAction>(window, "PluginRuntimeAppLayout");
+    const QJsonObject initial{{"Conversation", QJsonArray::fromStringList(ids)}};
+    layout->setData(initial);
+    layout->setChecked(true);
+    child<QAbstractButton>(window, "PluginRuntimeAppFolder")->click();
+    const auto open = [&] {
+        auto* manage = child<QToolButton>(window, "PluginRuntimeManageFolder");
+        if (!manage->isVisible()) child<QAbstractButton>(window, "PluginRuntimeAppFolder")->click();
+        manage->click();
+        QPointer<QMenu> menu;
+        for (auto* candidate : window->findChildren<QMenu*>("PluginRuntimeAppActions"))
+            if (candidate->isVisible()) menu = candidate;
+        need(menu, "suite menu");
+        child<QAction>(menu, "PluginRuntimeManageSuite")->trigger();
+        if (menu) menu->close();
+        until("suite review opens", [] { return dialog("PluginRuntimeSuiteReview"); });
+        return dialog("PluginRuntimeSuiteReview");
+    };
+    auto* review = open();
+    const auto pick = [&] { return child<QPushButton>(review, "PluginRuntimeSuiteSelect"); };
+    const auto submit = [&] { return child<QPushButton>(review, "PluginRuntimeSuiteApply"); };
+    const auto close = [&] { return child<QPushButton>(review, "PluginRuntimeSuiteClose"); };
+    const auto summary = [&] { return child<QLabel>(review, "PluginRuntimeSuiteSummary")->text(); };
+    need(!submit()->isEnabled(), "no default writes");
+    pick()->click();
+    need(submit()->isEnabled() && summary().indexOf(names[0]) < summary().indexOf(names[2]), "enable providers first");
+    layout->setData(QJsonObject{{"Changed", QJsonArray::fromStringList(ids)}});
+    need(!submit()->isEnabled() && !submissions, "invalidated folder cannot submit");
+    close()->click();
+    until("stale review closed", [] { return !dialog("PluginRuntimeSuiteReview"); });
+    layout->setData(initial);
+    review = open();
+    auto modes = review->findChildren<QPushButton*>("PluginRuntimeSuiteMode");
+    need(modes.size() == 3, "enable, disable and remove");
+    modes[1]->click();
+    pick()->click();
+    need(summary().indexOf(names[2]) < summary().indexOf(names[0]), "disable consumers first");
+    modes[2]->click();
+    need(!submit()->isEnabled(), "changing action clears selection");
+    pick()->click();
+    int selected = 0;
+    for (auto* row : review->findChildren<QCheckBox*>("PluginRuntimeSuiteMember")) {
+        if (row->isChecked()) ++selected;
+        if (row->property("PluginRuntimeExtensionId").toString() == ids.last())
+            need(!row->isChecked() && !row->isEnabled(), "independent member must stay protected");
+    }
+    need(selected == 3, "only approved members can be selected");
+    review->resize(490, 505);
+    QTest::qWait(20);
+    need(submit()->isVisible() && review->rect().contains(submit()->mapTo(review, submit()->rect().center())), "narrow window");
+    submit()->click();
+    need(submissions == 1 && pending && !pending->stop, "one confirmed request");
+    close()->click();
+    need(pending->stop && review->isVisible(), "stop after current step");
+    pending->completed.append(ids[1]);
+    pending->current.clear();
+    deferred.reject(makeError(ErrorCode::OperationCancelled, "stopped"));
+    until("receipt after stop", [&] { return close()->isEnabled() && summary().contains('2') && summary().contains('3'); });
+    close()->click();
+    const auto closed = shell.close();
+    until("suite workbench closes", [&] { return closed.isReady(); });
+    closed.tryResult()->value();
+}
+
 /** @brief 发现清单不自动下载，以模块和来源匹配唯一新装包，并保留原有确认。 */
 void extensionCatalogFlow()
 {

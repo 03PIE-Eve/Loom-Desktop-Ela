@@ -569,6 +569,11 @@ void ExtensionApps::showActions(AppTile* tile, const QPoint& position)
                 if (review && preference_->data().toJsonObject() == group) review(ids);
             })->setObjectName("PluginRuntimeReviewFolderUpdates");
         }
+        if (manage) {
+            menu->addAction(desktopText("extensions.manageSuite"), this, [this, group, ids] {
+                if (manage && preference_->data().toJsonObject() == group) manage(ids, preference_);
+            })->setObjectName("PluginRuntimeManageSuite");
+        }
         menu->addAction(desktopText("extensions.renameFolder"), this, [this, ids, id] { nameFolder(ids, id); });
         menu->addAction(desktopText("extensions.dissolveFolder"), this, [this, ids, group] {
             if (preference_->data().toJsonObject() == group) move(ids, {});

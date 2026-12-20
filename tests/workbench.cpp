@@ -1222,6 +1222,8 @@ void extensionChangelog();
 void extensionFeatures();
 void onlineExtensions();
 void folderUpdates();
+/** @brief 组合启停、保留和取消。 */
+void folderLifecycle();
 void extensionCatalogFlow();
 void githubAccount();
 void githubAccountSelection();
@@ -1255,6 +1257,8 @@ int main(int argc, char** argv)
             extensionCatalogFlow();
         else if (name == "folder_updates")
             folderUpdates();
+        else if (name == "folder_lifecycle")
+            folderLifecycle();
         else if (name == "github_account")
             githubAccount();
         else if (name == "github_account_selection")

@@ -4,6 +4,7 @@
 #pragma once
 #include "management_controller_p.hpp"
 #include "platform_update_access_p.hpp"
+#include "suite_access_p.hpp"
 #include "workbench_github_account_p.hpp"
 #include <plugin_runtime/desktop/layout.hpp>
 #include <plugin_runtime/qt/scheduler.hpp>
@@ -66,7 +67,7 @@ public:
     Result<void> bindExtensions(std::shared_ptr<ExtensionControls> controls,
                                 std::function<Task<qint64>(QString)> repositoryStars = {},
                                 detail::PlatformUpdateAccess platformUpdate = {},
-                                detail::GitHubAccountAccess gitHubAccount = {}) const;
+                                detail::GitHubAccountAccess gitHubAccount = {}, detail::SuiteAccess suites = {}) const;
     /** @brief 获取可注册为 diagnostics/v1 的只读值快照服务。 */
     std::shared_ptr<DiagnosticsService> diagnostics() const;
     /** @brief owner 打开宿主诊断窗口，不占中央页签；部分插件缺依赖仍可进入。 */

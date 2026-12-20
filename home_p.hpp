@@ -42,7 +42,7 @@ public:
     void setExtensions(std::vector<ExtensionItem> inventory, bool canRestart, QMap<QString, QString> unreadChangelogs,
                        std::function<void(const QString&, const QString&)> showDetails,
                        std::function<Result<void>(const QString&, ExtensionAction)> requestAction,
-                       std::function<Result<void>(const QStringList&)> reviewUpdates = {});
+                       FolderActions folders = {});
     /** @brief 增量更新卡片，未变化的实例保持悬停、布局和焦点。 */
     void setPlugins(const std::vector<HomePlugin>& plugins,
                     std::function<Result<void>(const QString&, bool, std::uint64_t)> power,

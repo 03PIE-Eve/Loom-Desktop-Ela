@@ -10,6 +10,9 @@
 #include <ElaScrollBar.h>
 #include <ElaDialog.h>
 #include <QCheckBox>
+#include <QAction>
+#include <QButtonGroup>
+#include <QTimer>
 #include <QClipboard>
 #include <QApplication>
 #include <QDialogButtonBox>
@@ -56,6 +59,54 @@ void showDigest(QWidget* card, const QString& digest)
     line->addWidget(copy);
     card->layout()->addWidget(field);
 }
+/** @brief 两种审阅窗口从同一主题实时读取背景、边框和状态颜色。 */
+void styleReview(QDialog* dialog)
+{
+    bindWorkbenchPalette(dialog);
+    const auto style = [dialog](ElaThemeType::ThemeMode mode) {
+        const auto color = [mode](ElaThemeType::ThemeColor role) { return eTheme->getThemeColor(mode, role).name(); };
+        dialog->setStyleSheet(QStringLiteral(
+            "QDialog#PluginRuntimeGroupReview, QDialog#PluginRuntimeSuiteReview, QScrollArea, QWidget#PluginRuntimeGroupPanel {background:%1;}"
+            "QFrame#PluginRuntimeGroupCard {border-radius:10px; border:1px solid %2; background:%3;}"
+            "QLabel {color:%4; background:transparent;}"
+            "QLabel#PluginRuntimeGroupVersion, QLabel#PluginRuntimeGroupDigest {color:%5;}"
+            "QLabel#PluginRuntimeGroupMode {color:%6; background:rgba(65,145,218,24); padding:3px 8px; border-radius:6px;}")
+            .arg(color(ElaThemeType::WindowBase), color(ElaThemeType::BasicBorder),
+                 color(ElaThemeType::BasicBase), color(ElaThemeType::BasicText), color(ElaThemeType::BasicDetailsText),
+                 color(ElaThemeType::PrimaryNormal)));
+    };
+    style(eTheme->getThemeMode());
+    QObject::connect(eTheme, &ElaTheme::themeModeChanged, dialog, style);
+}
+
+/** @brief 复用滚动区域和卡片间距，窄窗口允许文案自动折行。 */
+QVBoxLayout* reviewPanel(QDialog* dialog, QVBoxLayout* layout)
+{
+    auto* scroll = new QScrollArea(dialog);
+    scroll->setVerticalScrollBar(new ElaScrollBar(scroll));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    layout->addWidget(scroll, 1);
+    auto* panel = new QWidget(scroll);
+    panel->setObjectName("PluginRuntimeGroupPanel");
+    auto* list = new QVBoxLayout(panel);
+    list->setSpacing(8);
+    list->setContentsMargins(0, 0, 5, 0);
+    scroll->setWidget(panel);
+    return list;
+}
+
+/** @brief 共享卡片边框和内容留白。 */
+QVBoxLayout* reviewCard(QVBoxLayout* list)
+{
+    auto* card = new QFrame(list->parentWidget());
+    card->setObjectName("PluginRuntimeGroupCard");
+    list->addWidget(card);
+    auto* content = new QVBoxLayout(card);
+    content->setContentsMargins(14, 12, 14, 12);
+    content->setSpacing(5);
+    return content;
+}
 } // namespace
 
 /** @brief 本次窗口持有审阅租约，取消后到达的下载结果不能触发安装。 */
@@ -69,36 +120,21 @@ public:
         setAttribute(Qt::WA_DeleteOnClose);
         setWindowTitle(desktopText("extensions.reviewFolderUpdates"));
         setWindowModality(Qt::WindowModal);
-        bindWorkbenchPalette(this);
         resize(620, 570);
         auto* layout = new QVBoxLayout(this);
         layout->setContentsMargins(18, 16, 18, 14);
         auto* intro = report(this);
         intro->setText(desktopText("extensions.folderUpdateScope"));
         layout->addWidget(intro);
-        auto* scroll = new QScrollArea(this);
-        scroll->setVerticalScrollBar(new ElaScrollBar(scroll));
-        scroll->setWidgetResizable(true);
-        scroll->setFrameShape(QFrame::NoFrame);
-        layout->addWidget(scroll, 1);
-        auto* panel = new QWidget(scroll);
-        panel->setObjectName("PluginRuntimeGroupPanel");
-        auto* list = new QVBoxLayout(panel);
-        list->setSpacing(8);
-        list->setContentsMargins(0, 0, 5, 0);
-        scroll->setWidget(panel);
+        auto* list = reviewPanel(this, layout);
         QSet<QString> shown;
         for (const auto& id : ids) {
             if (shown.contains(id)) continue;
             shown.insert(id);
             const auto item = std::find_if(inventory.begin(), inventory.end(), [&id](const auto& x) { return x.id == id; });
             if (item == inventory.end() || !item->update || item->missing || item->pending) continue;
-            auto* card = new QFrame(panel);
-            card->setObjectName("PluginRuntimeGroupCard");
-            list->addWidget(card);
-            auto* content = new QVBoxLayout(card);
-            content->setContentsMargins(14, 12, 14, 12);
-            content->setSpacing(5);
+            auto* content = reviewCard(list);
+            auto* card = content->parentWidget();
             auto* heading = new QHBoxLayout;
             auto* select = createWorkbenchCheckBox({}, card);
             const auto versions = item->version + QStringLiteral(" → ") + item->update->version;
@@ -156,20 +192,7 @@ public:
         connect(submit_, &QPushButton::clicked, this, [this] { apply(); });
         connect(buttons, &QDialogButtonBox::rejected, this, &GroupReview::reject);
         layout->addWidget(buttons);
-        const auto style = [this](ElaThemeType::ThemeMode mode) {
-            const auto color = [mode](ElaThemeType::ThemeColor role) { return eTheme->getThemeColor(mode, role).name(); };
-            setStyleSheet(QStringLiteral(
-                "QDialog#PluginRuntimeGroupReview, QScrollArea, QWidget#PluginRuntimeGroupPanel {background:%1;}"
-                "QFrame#PluginRuntimeGroupCard {border-radius:10px; border:1px solid %2; background:%3;}"
-                "QLabel {color:%4; background:transparent;}"
-                "QLabel#PluginRuntimeGroupVersion, QLabel#PluginRuntimeGroupDigest {color:%5;}"
-                "QLabel#PluginRuntimeGroupMode {color:%6; background:rgba(65,145,218,24); padding:3px 8px; border-radius:6px;}")
-                .arg(color(ElaThemeType::WindowBase), color(ElaThemeType::BasicBorder),
-                     color(ElaThemeType::BasicBase), color(ElaThemeType::BasicText), color(ElaThemeType::BasicDetailsText),
-                     color(ElaThemeType::PrimaryNormal)));
-        };
-        style(eTheme->getThemeMode());
-        connect(eTheme, &ElaTheme::themeModeChanged, this, style);
+        styleReview(this);
     }
 
     /** @brief 退出时同步撤销下载和未提交项，不中止已进入宿主事务的操作。 */
@@ -418,7 +441,291 @@ private:
     int accepted_ = 0, failed_ = 0;
 };
 
+/** @brief 仅展示已核验的有效动作，原始识别符均作为纯文本。 */
+QString suiteAction(host::Action action)
+{
+    if (action == host::Action::Enable) return desktopText("configuration.enable");
+    if (action == host::Action::Disable) return desktopText("configuration.disable");
+    return desktopText("extensions.suiteRemove");
+}
+
+/** @brief 成员的实际动作可能是仅停用本工作区，保留原因来自宿主。 */
+QString suiteStatus(const workbench::SuiteMember& row, const QMap<QString, QString>& names)
+{
+    using Reason = workbench::SuiteReason;
+    switch (row.reason) {
+    case Reason::Ready: return suiteAction(row.action);
+    case Reason::Independent: return desktopText("extensions.suiteIndependent");
+    case Reason::OtherWorkspace: return desktopText("extensions.suiteOther");
+    case Reason::Shared: return desktopText("extensions.suiteShared");
+    case Reason::Protected: return desktopText("extensions.suiteProtected");
+    case Reason::Already: return desktopText("extensions.suiteAlready");
+    case Reason::InUse: return desktopText("extensions.suiteUsed").arg(names.value(row.related, row.related));
+    case Reason::Dependency: return desktopText("extensions.suiteRequires").arg(names.value(row.related, row.related));
+    case Reason::Conflict: return desktopText("extensions.suiteConflict");
+    case Reason::Busy: return desktopText("extensions.suiteBusy");
+    case Reason::Unknown: return desktopText("extensions.suiteUnknown");
+    }
+    return desktopText("extensions.suiteUnavailable");
+}
+
+/** @brief 组合操作与整组更新共用外观及窗口屏障。每次更改动作都清空选择。 */
+class ExtensionDialog::SuiteReviewDialog final : public QDialog {
+public:
+    /** @brief 使用菜单打开时选中的文件夹快照，目录或偏好变化后必须重新审阅。 */
+    SuiteReviewDialog(ExtensionDialog* owner, const QStringList& ids, QAction* folders,
+                      const std::vector<ExtensionItem>& inventory)
+        : QDialog(owner->window_), owner_(owner), folders_(folders), layoutAtOpen_(folders->data())
+    {
+        setObjectName("PluginRuntimeSuiteReview");
+        setWindowTitle(desktopText("extensions.manageSuite").remove(QChar(0x2026)));
+        setWindowModality(Qt::WindowModal);
+        setAttribute(Qt::WA_DeleteOnClose);
+        resize(585, 540);
+        auto* outer = new QVBoxLayout(this);
+        outer->setContentsMargins(18, 16, 18, 14);
+        outer->setSpacing(12);
+        auto* actions = new QHBoxLayout;
+        modes_ = new QButtonGroup(this);
+        for (const auto action : {host::Action::Enable, host::Action::Disable, host::Action::Uninstall}) {
+            auto* mode = new ActionButton(suiteAction(action), this);
+            mode->setObjectName("PluginRuntimeSuiteMode");
+            mode->setAutoDefault(false);
+            mode->setCheckable(true);
+            connect(mode, &QPushButton::toggled, mode, [mode](bool checked) {
+                if (checked) primaryButton(mode);
+                else secondaryButton(mode);
+                mode->update();
+            });
+            mode->setChecked(action == host::Action::Enable);
+            modes_->addButton(mode, static_cast<int>(action));
+            connect(mode, &QPushButton::clicked, this, [this, action] {
+                if (action == request_.action || progress_) return;
+                request_.action = action;
+                for (const auto& row : rows_) row.select->setChecked(false);
+                refresh();
+            });
+            actions->addWidget(mode);
+        }
+        outer->addLayout(actions);
+        intro_ = report(this);
+        outer->addWidget(intro_);
+        auto* list = reviewPanel(this, outer);
+        request_.members = ids;
+        request_.action = host::Action::Enable;
+        for (const auto& item : inventory) names_.insert(item.id, item.name);
+        for (const auto& id : ids) {
+            auto* content = reviewCard(list);
+            auto* card = content->parentWidget();
+            auto* select = createWorkbenchCheckBox({}, card);
+            select->setObjectName("PluginRuntimeSuiteMember");
+            select->setProperty("PluginRuntimeExtensionId", id);
+            select->setText(select->fontMetrics().elidedText(names_.value(id, id), Qt::ElideRight, 385)
+                                .replace(QLatin1Char('&'), QStringLiteral("&&")));
+            select->setAccessibleName(names_.value(id, id));
+            select->setToolTip(id);
+            select->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            connect(select, &QCheckBox::clicked, this, [this] { refresh(); });
+            content->addWidget(select);
+            auto* origin = report(card);
+            origin->setObjectName("PluginRuntimeGroupVersion");
+            auto* state = report(card);
+            state->setObjectName("PluginRuntimeSuiteStatus");
+            state->setProperty("PluginRuntimeExtensionId", id);
+            content->addWidget(origin);
+            content->addWidget(state);
+            rows_.insert(id, {select, origin, state, {}});
+        }
+        list->addStretch();
+        summary_ = report(this);
+        summary_->setObjectName("PluginRuntimeSuiteSummary");
+        outer->addWidget(summary_);
+        auto* buttons = new QDialogButtonBox(this);
+        select_ = new ActionButton(desktopText("extensions.suiteSelect"), buttons);
+        select_->setObjectName("PluginRuntimeSuiteSelect");
+        connect(select_, &QPushButton::clicked, this, [this] {
+            for (const auto& row : rows_) row.select->setChecked(row.select->isEnabled());
+            refresh();
+        });
+        apply_ = new ActionButton({}, buttons);
+        apply_->setObjectName("PluginRuntimeSuiteApply");
+        primaryButton(apply_);
+        connect(apply_, &QPushButton::clicked, this, [this] { submit(); });
+        close_ = new ActionButton(desktopText("extensions.cancel"), buttons);
+        close_->setObjectName("PluginRuntimeSuiteClose");
+        for (auto* button : {select_, apply_, close_}) {
+            button->setAutoDefault(false);
+            buttons->addButton(button, QDialogButtonBox::ActionRole);
+        }
+        close_->setDefault(true);
+        connect(close_, &QPushButton::clicked, this, &SuiteReviewDialog::reject);
+        outer->addWidget(buttons);
+        styleReview(this);
+        connect(folders, &QAction::changed, this, [this] { if (!current()) invalidate(); });
+        connect(folders, &QObject::destroyed, this, [this] { invalidate(); });
+        connect(&timer_, &QTimer::timeout, this, [this] { project(); });
+        refresh();
+    }
+
+    /** @brief 父窗口销毁时仍允许已进入单项事务的操作安全结算。 */
+    ~SuiteReviewDialog() override { if (progress_) progress_->stop = true; }
+
+    /** @brief 运行中取消仅阻止后续项，保留每一步的可查回执。 */
+    void reject() override
+    {
+        if (timer_.isActive()) {
+            progress_->stop = true;
+            close_->setEnabled(false);
+            project();
+        } else QDialog::reject();
+    }
+
+private:
+    /** @brief 审阅项按稳定模块身份寻址，窗口不保持宿主对象指针。 */
+    struct Row {
+        QCheckBox* select;
+        QLabel *origin, *status;
+        QString effect;
+    };
+    /** @brief 防止确认后因移动、重命名或解散而变更操作范围。 */
+    bool current() const { return owner_ && folders_ && folders_->data() == layoutAtOpen_ && !invalid_; }
+    /** @brief 过期后清空指纹，阻断所有尚未提交的操作。 */
+    void invalidate()
+    {
+        invalid_ = true;
+        fingerprint_.clear();
+        if (progress_) progress_->stop = true;
+        apply_->setEnabled(false);
+        select_->setEnabled(false);
+        if (!progress_) summary_->setText(desktopText("extensions.suiteChanged"));
+    }
+    /** @brief 每次重新选择都从宿主取得执行顺序和真实保留原因。 */
+    void refresh()
+    {
+        if (progress_) return;
+        if (!current()) return invalidate();
+        const bool removing = request_.action == host::Action::Uninstall;
+        intro_->setText(desktopText(removing ? "extensions.suiteRemoval" : "extensions.suiteScope"));
+        apply_->setText(desktopText(removing ? "extensions.suiteConfirmRemoval" : "extensions.suiteApply"));
+        request_.selected.clear();
+        for (const auto& id : request_.members) if (rows_[id].select->isChecked()) request_.selected.append(id);
+        const QPointer<SuiteReviewDialog> self(this);
+        const auto result = owner_->suites.review(request_);
+        if (!self) return;
+        if (!result.hasValue() || result.value().members.size() != rows_.size()) {
+            invalidate();
+            summary_->setText(desktopText("extensions.suiteUnavailable"));
+            return;
+        }
+        const auto& review = result.value();
+        fingerprint_ = review.fingerprint;
+        bool available = false;
+        for (const auto& item : review.members) {
+            if (!rows_.contains(item.moduleId)) return invalidate();
+            auto& row = rows_[item.moduleId];
+            row.select->setEnabled(row.select->isChecked() || item.selectable());
+            available |= row.select->isEnabled();
+            const auto owner = item.root == item.moduleId ? desktopText("extensions.suiteEntry") :
+                desktopText("extensions.suiteOwner").arg(names_.value(item.root, item.root));
+            QStringList identity{item.version, item.moduleId};
+            if (!item.root.isEmpty()) identity.append(owner);
+            identity.removeAll(QString{});
+            row.origin->setText(identity.join(QStringLiteral("  ·  ")));
+            row.effect = suiteAction(item.action);
+            row.status->setText(suiteStatus(item, names_));
+            row.select->setAccessibleDescription(row.status->text());
+        }
+        select_->setEnabled(available);
+        apply_->setEnabled(!fingerprint_.isEmpty() && !request_.selected.isEmpty());
+        QStringList order;
+        for (const auto& id : review.order) order.append(names_.value(id, id));
+        if (!order.isEmpty()) summary_->setText(desktopText("extensions.suiteOrder").arg(order.join(QStringLiteral(" → "))));
+        else if (!request_.selected.isEmpty()) summary_->setText(desktopText("extensions.suiteInvalid"));
+        else summary_->setText(desktopText(available ? "extensions.suiteEmpty" : "extensions.suiteRetained"));
+    }
+    /** @brief 只允许一个在途请求。用户重开窗口时不会延续上一次的选择。 */
+    void submit()
+    {
+        if (fingerprint_.isEmpty() || progress_ || !current()) return invalidate();
+        progress_ = std::make_shared<workbench::SuiteProgress>();
+        for (const auto& row : rows_) row.select->setEnabled(false);
+        for (auto* mode : modes_->buttons()) mode->setEnabled(false);
+        select_->hide();
+        apply_->hide();
+        close_->setText(desktopText("extensions.suiteStop"));
+        timer_.start(40);
+        const QPointer<SuiteReviewDialog> self(this);
+        const auto scheduler = owner_->scheduler_;
+        const auto task = owner_->suites.apply(request_, fingerprint_, progress_);
+        task.thenOn(scheduler, [self](const Result<void>& result) {
+            if (!self) return;
+            self->timer_.stop();
+            if (!result.hasValue()) {
+                if (result.error().code == ErrorCode::OperationCancelled) self->stopped_ = true;
+                else if (result.error().code == ErrorCode::ConfigConflict) self->invalid_ = true;
+                else self->failed_ = true;
+            }
+            self->project();
+            self->close_->setEnabled(true);
+            self->close_->setText(desktopText("extensions.suiteClose"));
+            if (self->owner_ && self->owner_->changed_) self->owner_->changed_();
+        });
+        if (self) project();
+    }
+    /** @brief 仅按读回成功的身份标为完成，失败项与未执行项分列。 */
+    void project()
+    {
+        const auto& done = progress_->completed;
+        for (const auto& id : request_.selected) {
+            auto& row = rows_[id];
+            if (done.contains(id)) row.status->setText(desktopText("extensions.suiteDone").arg(row.effect));
+            else if (!stopped_ && id == progress_->current) row.status->setText(desktopText(
+                timer_.isActive() ? "extensions.suiteWorking" : "extensions.suiteFailure"));
+            else row.status->setText(desktopText("extensions.suitePending"));
+        }
+        auto summary = desktopText("extensions.suiteTotals").arg(done.size()).arg(request_.selected.size());
+        if (invalid_) summary += "  " + desktopText("extensions.suiteChanged");
+        else if (progress_->stop && timer_.isActive()) summary += "  " + desktopText("extensions.suiteStopping");
+        else if (stopped_) summary += "  " + desktopText("extensions.suiteStopped");
+        else if (failed_) summary += "  " + desktopText("extensions.suiteFailed");
+        summary_->setText(summary);
+    }
+
+    QPointer<ExtensionDialog> owner_;
+    QPointer<QAction> folders_;
+    QVariant layoutAtOpen_;
+    QMap<QString, QString> names_;
+    QMap<QString, Row> rows_;
+    workbench::SuiteRequest request_;
+    std::shared_ptr<workbench::SuiteProgress> progress_;
+    QString fingerprint_;
+    QTimer timer_;
+    QButtonGroup* modes_;
+    QLabel *intro_, *summary_;
+    ActionButton *select_, *apply_, *close_;
+    bool invalid_ = false, failed_ = false, stopped_ = false;
+};
+
+Result<void> ExtensionDialog::manageSuite(const QStringList& ids, QAction* layout)
+{
+    if (!layout || !suites.review || !suites.apply)
+        return Result<void>::failure(makeError(ErrorCode::DependencyMissing,
+            desktopText("extensions.suiteUnavailable").toStdString()));
+    return openGroupReview([&](const auto& inventory) { return new SuiteReviewDialog(this, ids, layout, inventory); });
+}
+
 Result<void> ExtensionDialog::reviewUpdates(const QStringList& ids)
+{
+    QPointer<GroupReview> guard;
+    const auto result = openGroupReview([&](const auto& inventory) {
+        guard = new GroupReview(this, ids, inventory);
+        return guard.data();
+    });
+    if (guard) guard->nextPreview();
+    return result;
+}
+
+Result<void> ExtensionDialog::openGroupReview(const std::function<QDialog*(const std::vector<ExtensionItem>&)>& create)
 {
     if (groupReview_) {
         groupReview_->raise();
@@ -433,15 +740,13 @@ Result<void> ExtensionDialog::reviewUpdates(const QStringList& ids)
     const auto inventory = controls->list();
     if (!inventory.hasValue()) return Result<void>::failure(inventory.error());
     if (!self) return Result<void>::success();
-    auto* review = new GroupReview(this, ids, inventory.value());
+    auto* review = create(inventory.value());
     groupReview_ = review;
     connect(review, &QDialog::finished, this, [this] {
         groupReview_.clear();
         queueAutomaticUpdates();
     });
-    const QPointer<GroupReview> guard(review);
     review->open();
-    if (guard) guard->nextPreview();
     return Result<void>::success();
 }
 } // namespace plugin_runtime::ui::detail

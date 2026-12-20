@@ -1138,13 +1138,13 @@ void setWorkbenchHomeExtensions(const std::shared_ptr<WorkbenchControl>& control
                                 bool canRestart, QMap<QString, QString> unreadChangelogs,
                                 std::function<void(const QString&, const QString&)> showDetails,
                                 std::function<Result<void>(const QString&, ExtensionAction)> requestAction,
-                                std::function<Result<void>(const QStringList&)> reviewUpdates)
+                                FolderActions folders)
 {
     if (!control || !control->open) return;
     control->withWindowAccess([&] {
         if (auto page = dynamic_cast<HomePage*>(control->window->findChild<QWidget*>("PluginRuntimeWelcomePage"))) {
             page->setExtensions(std::move(inventory), canRestart, std::move(unreadChangelogs), std::move(showDetails),
-                                std::move(requestAction), std::move(reviewUpdates));
+                                std::move(requestAction), std::move(folders));
             control->refreshHome();
         }
     });
