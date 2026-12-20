@@ -1125,12 +1125,13 @@ void folderUpdates()
     auto controls = std::make_shared<ExtensionControls>();
     QTemporaryDir profile;
     need(profile.isValid(), "private group preferences");
-    const QStringList ids{"waiting", "hot", "restart", "linked", "conflict", "stale", "failure", "unverified"};
+    const QStringList ids{"waiting", "hot", "restart", "linked", "conflict", "stale", "failure", "unverified", "bundled"};
     std::vector<ExtensionItem> inventory;
     for (const auto& id : ids) {
         ExtensionItem item;
         item.id = item.name = item.pluginId = id;
         item.version = "1.0.0";
+        item.builtin = id == "bundled";
         item.packageHash = "before-" + id;
         item.repository = "https://github.com/example/" + id;
         item.update = ExtensionUpdate{"1.1.0"};
@@ -1235,13 +1236,18 @@ void folderUpdates()
         return {};
     };
     const auto apply = [&] { return child<QPushButton>(review, "PluginRuntimeApplySelected"); };
-    until("each candidate has a preview", [&] { return previews == ids.size() && member("unverified")->isEnabled(); });
+    const auto selectLive = [&] { return child<QPushButton>(review, "PluginRuntimeOnlyLiveUpdates"); };
+    until("each candidate has a preview", [&] { return previews == ids.size() - 1 && selectLive()->isEnabled(); });
     need(!apply()->isEnabled() && installed.isEmpty() &&
-         !member("linked")->isEnabled() && !member("conflict")->isEnabled() && !member("stale")->isEnabled() &&
+         !member("bundled")->isEnabled() && !member("linked")->isEnabled() && !member("conflict")->isEnabled() && !member("stale")->isEnabled() &&
          status("conflict").contains("Version conflict") && status("restart").contains("Restart workbench") &&
          status("hot").contains("example · 42") && status("waiting").contains("once idle"),
          "group reports distinct modes without granting extra authority");
-    member("hot")->setChecked(true);
+    for (const auto& key : {"waiting", "restart", "failure"}) member(key)->setChecked(true);
+    selectLive()->click();
+    for (const auto& key : ids)
+        need(member(key)->isChecked() == (key == "hot"), "one click selects only the idle verified live update");
+    need(installed.isEmpty(), "shortcut does not submit");
     apply()->click();
     until("one independent update is complete", [&] { return !apply()->isVisible(); });
     need(installed == QStringList{"hot"} && !locate("hot").pending && locate("restart").version == "1.0.0",
@@ -1249,7 +1255,7 @@ void folderUpdates()
     review->reject();
     review = open();
     until("verified candidates ready again", [&] { return member("unverified")->isEnabled(); });
-    need(!member("hot"), "the active version is not requested again");
+    need(!member("hot") && !selectLive()->isEnabled(), "the active version is not requested again");
     for (const auto& key : {"waiting", "restart", "failure", "unverified"}) member(key)->setChecked(true);
     apply()->click();
     until("mixed operation settles", [&] { return !apply()->isVisible(); });

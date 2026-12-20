@@ -81,6 +81,13 @@ public:
         summary_->setObjectName("PluginRuntimeGroupSummary");
         layout->addWidget(summary_);
         auto* buttons = new QDialogButtonBox(this);
+        selectLive_ = buttons->addButton(desktopText("extensions.onlyLiveUpdates"), QDialogButtonBox::ActionRole);
+        selectLive_->setObjectName("PluginRuntimeOnlyLiveUpdates");
+        selectLive_->setEnabled(false);
+        selectLive_->setAutoDefault(false);
+        connect(selectLive_, &QPushButton::clicked, this, [this] {
+            for (auto& row : rows_) row.select->setChecked(row.canReplaceNow());
+        });
         submit_ = buttons->addButton(desktopText("extensions.applySelected"), QDialogButtonBox::ActionRole);
         submit_->setObjectName("PluginRuntimeApplySelected");
         submit_->setEnabled(false);
@@ -102,6 +109,10 @@ public:
             const auto index = next_++;
             auto& row = rows_[index];
             const QPointer<GroupReview> self(this);
+            if (row.item.builtin) {
+                row.state->setText(desktopText("extensions.reviewBundledSeparately"));
+                continue;
+            }
             const auto release = owner_->availablePackageUpdate(row.item);
             if (!self || !active()) return;
             if (!release) {
@@ -129,6 +140,9 @@ public:
         }
         if (!active()) return;
         ready_ = true;
+        selectLive_->setEnabled(std::any_of(rows_.begin(), rows_.end(), [](const auto& row) {
+            return row.canReplaceNow();
+        }));
         syncSelection();
     }
 
@@ -158,6 +172,12 @@ private:
         QCheckBox* select;
         QLabel* state;
         std::optional<ExtensionPreview> preview;
+
+        /** @brief 宿主给出影响指纹且此刻空闲时，才能由快捷选择勾选。 */
+        bool canReplaceNow() const
+        {
+            return preview && !preview->item.pending && !preview->waitingForIdle && !preview->impactFingerprint.isEmpty();
+        }
     };
 
     /** @brief 父窗口可能先于异步任务退出。 */
@@ -171,8 +191,9 @@ private:
             return;
         }
         const auto& review = result.value();
-        if (!matchesUpdate(review, release, row.item.version, row.item.packageHash) ||
-            (review.item.pending && !review.impactFingerprint.isEmpty())) {
+        if (review.item.builtin || !matchesUpdate(review, release, row.item.version, row.item.packageHash) ||
+            (review.item.pending && !review.impactFingerprint.isEmpty()) ||
+            (review.waitingForIdle && review.impactFingerprint.isEmpty())) {
             row.state->setText(desktopText("extensions.updateUnavailable"));
             return;
         }
@@ -213,6 +234,7 @@ private:
     {
         if (!active() || !ready_ || applying_) return;
         applying_ = true;
+        selectLive_->hide();
         submit_->setEnabled(false);
         close_->setText(desktopText("extensions.cancelRemaining"));
         for (auto& row : rows_) {
@@ -266,9 +288,8 @@ private:
         if (!result.hasValue()) {
             ++failed_;
             row.state->setText(QString::fromStdString(result.error().message));
-        } else if (!actual || actual->missing ||
-                   (!(actual->builtin && actual->pending) &&
-                    (actual->version != review.item.version || actual->packageHash != review.sha256))) {
+        } else if (!actual || actual->missing || actual->builtin ||
+                   actual->version != review.item.version || actual->packageHash != review.sha256) {
             ++failed_;
             row.state->setText(desktopText("extensions.verifyInventory"));
         } else {
@@ -287,6 +308,7 @@ private:
     std::vector<Row> rows_;
     QList<Row*> pending_;
     std::size_t next_ = 0;
+    QPushButton* selectLive_ = nullptr;
     QPushButton* submit_ = nullptr;
     QPushButton* close_ = nullptr;
     QLabel* summary_ = nullptr;

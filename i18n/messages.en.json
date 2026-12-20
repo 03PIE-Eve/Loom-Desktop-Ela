@@ -1,6 +1,8 @@
 {
   "extensions.reviewFolderUpdates": "Review folder updates…",
   "extensions.folderUpdateScope": "Select independent updates to install one at a time. Review linked packages separately. Restarting the workbench is always a separate choice.",
+  "extensions.onlyLiveUpdates": "Select live updates ready now",
+  "extensions.reviewBundledSeparately": "Managed by the installer. Review this extension individually and verify it after restarting the workbench.",
   "extensions.applySelected": "Apply selected updates",
   "extensions.finishCurrent": "Finishing the current update. No more updates will be submitted.",
   "extensions.reviewCompanionsSeparately": "Linked packages. Open this extension separately to review the required and optional packages.",
