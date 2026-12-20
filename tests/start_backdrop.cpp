@@ -313,7 +313,7 @@ private Q_SLOTS:
     }
     /** @brief 检查会话视图切换。 */
     void views() { binding(); }
-    /** @brief 切换或清除宿主壁纸时，插件区随背景更新并恢复原型底色。 */
+    /** @brief 主题和壁纸由宿主合成，减少透明度时也沿用宿主选择的实色。 */
     void wallpaper()
     {
         QWidget host;
@@ -324,29 +324,27 @@ private Q_SLOTS:
         backdrop.setGeometry(host.rect());
         backdrop.place(105, true);
         auto palette = host.palette();
-        palette.setColor(QPalette::Window, QColor(27, 28, 31));
+        // 前景使用独立的深色调色板，不能用它覆盖宿主已经绘制的背景。
+        palette.setColor(QPalette::Window, Qt::black);
         backdrop.setPalette(palette);
-        const auto sample = [&] {
+        const auto sample = [&](const QColor& color) {
+            palette.setColor(QPalette::Window, color);
+            host.setPalette(palette);
             const auto frame = host.grab().toImage();
             return frame.pixelColor(frame.width() / 2, frame.height() * 9 / 10);
         };
-        const QColor blue(55, 78, 240), red(238, 75, 57);
-        palette.setColor(QPalette::Window, blue);
-        host.setPalette(palette);
+        const QColor theme(48, 60, 82), blue(55, 78, 240), red(238, 75, 57);
         host.show();
-        const auto original = sample();
-        QVERIFY(original != blue);
+        QCOMPARE(sample(theme), theme);
         host.setProperty("PluginRuntimeWallpaperVisible", true);
-        QTRY_COMPARE(sample(), blue);
-        palette.setColor(QPalette::Window, red);
-        host.setPalette(palette);
-        QTRY_COMPARE(sample(), red);
+        QCOMPARE(sample(blue), blue);
+        QCOMPARE(sample(red), red);
         host.setProperty("PluginRuntimeReducedTransparency", true);
-        QTRY_COMPARE(sample(), QColor(37, 37, 37));
+        QCOMPARE(sample(theme), theme);
         host.setProperty("PluginRuntimeReducedTransparency", false);
-        QTRY_COMPARE(sample(), red);
+        QCOMPARE(sample(red), red);
         host.setProperty("PluginRuntimeWallpaperVisible", false);
-        QTRY_COMPARE(sample(), original);
+        QCOMPARE(sample(theme), theme);
     }
     /** @brief 核对最终合成亮度与阅读区重心，避免独立图层正确却被二次压暗或遮挡。 */
     void composition()
@@ -354,6 +352,7 @@ private Q_SLOTS:
         QWidget host, view;
         host.resize(800, 480);
         auto colors = host.palette();
+        // 沿用 v83 深色参考帧的基底，单独比较 CPU 与 GL 的点阵亮度。
         const QColor base(27, 28, 31);
         colors.setColor(QPalette::Window, base);
         host.setPalette(colors);
@@ -366,14 +365,14 @@ private Q_SLOTS:
         host.show();
         const auto ratio = backdrop.devicePixelRatioF();
         struct Sample { double weight, x, y; };
-        const auto measure = [ratio](QImage image) {
+        const auto measure = [ratio, base](QImage image) {
             Sample sum{};
             image = image.convertToFormat(QImage::Format_RGB32);
             for (int y = 0; y < image.height() - 2; ++y) {
                 const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
                 for (int x = 0; x < image.width(); ++x) {
-                    const double intensity = std::abs(qRed(row[x]) - 27) + std::abs(qGreen(row[x]) - 28)
-                                           + std::abs(qBlue(row[x]) - 31);
+                    const double intensity = std::abs(qRed(row[x]) - base.red()) + std::abs(qGreen(row[x]) - base.green())
+                                           + std::abs(qBlue(row[x]) - base.blue());
                     sum.weight += intensity;
                     sum.x += intensity * x;
                     sum.y += intensity * y;
@@ -395,7 +394,7 @@ private Q_SLOTS:
             painter.end();
             return measure(composed);
         };
-        const auto sample = [&] { return measure(backdrop.grab().toImage()); };
+        const auto sample = [&] { return measure(host.grab().toImage()); };
         const auto idle = expected(StartActivity::Idle);
         QTRY_VERIFY(sample().weight > idle.weight * .88);
         const auto normal = sample();

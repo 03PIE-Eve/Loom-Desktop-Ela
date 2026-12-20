@@ -1,5 +1,9 @@
 # Ela Desktop
 
+## 2.2.5
+
+- Let the Start header, extension list and conversation share the workbench window background. Switching themes, enabling a window material or clearing a wallpaper keeps the same surface behind the knot and the controls.
+
 ## 2.2.4
 
 - Update the knot highlights on every rendered frame. Both OpenGL and CPU now request a frame every 16 ms and sample the clock when rendering can start.
