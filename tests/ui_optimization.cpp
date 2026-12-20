@@ -187,16 +187,27 @@ void userSettingsFile()
     QTemporaryDir directory;
     CHECK(directory.isValid());
     const auto path = directory.filePath("settings.json");
-    write(path, R"({"workbench.navigationWidth":250,"vendor.option":true})");
+    write(path, R"({"workbench.navigationWidth":250,"extensions.cardOrder":"oldest","vendor.option":true})");
     Scene scene(path);
     CHECK(scene.window->windowTitle() == "Loom");
     scene.settings();
     CHECK(scene.window->findChild<QWidget*>("PluginRuntimeSettingsOpenJson"));
     const auto width = scene.find<ElaSpinBox>("PluginRuntimeSettingsNavigationWidth");
     CHECK(width->value() == 250);
-    replaceSettings(path, R"({"workbench.navigationWidth":315,"workbench.theme":"dark","output.source":"configured/test-source","vendor.option":true})");
+    const auto oldest = scene.find<QAction>("PluginRuntimeSortOldest");
+    const auto newest = scene.find<QAction>("PluginRuntimeSortNewest");
+    const auto original = scene.find<QAction>("PluginRuntimeSortDefault");
+    CHECK(oldest->isChecked() && !newest->isChecked());
+    newest->trigger();
+    until([&] { return read(path).value("extensions.cardOrder").toString() == "newest"; });
+    CHECK(read(path).value("vendor.option").toBool());
+    original->trigger();
+    until([&] { return !read(path).contains("extensions.cardOrder"); });
+    CHECK(original->isChecked());
+    replaceSettings(path, R"({"workbench.navigationWidth":315,"workbench.theme":"dark","output.source":"configured/test-source","extensions.cardOrder":"oldest","vendor.option":true})");
     until([&] { return width->value() == 315 && eTheme->getThemeMode() == ElaThemeType::Dark; });
     CHECK(scene.find<QComboBox>("PluginRuntimeOutputTarget")->currentData().toString() == "configured/test-source");
+    CHECK(oldest->isChecked() && !original->isChecked());
 
     auto configured = read(path);
     configured.insert("workbench.wallpaper", directory.filePath("missing.png"));
@@ -445,6 +456,7 @@ void invalid()
     const auto path = dir.filePath("ui.json");
     for (const auto& bytes :
          {QByteArray("invalid"), QByteArray("{\"workbench.theme\":\"unknown\"}"),
+          QByteArray("{\"extensions.cardOrder\":\"future\"}"),
           QByteArray("{\"workbench.navigationWidth\":9999,\"workbench.panelHeight\":160}"),
           QByteArray("{\"workbench.navigationWidth\":179,\"workbench.panelHeight\":480}"),
           QByteArray("{\"workbench.navigationWidth\":361,\"workbench.panelHeight\":120}"),
@@ -1333,7 +1345,7 @@ void settingsAppearance()
         CHECK(surface.pixelColor(surface.width() / 2, bottom).alpha() > 0);
         QColor quickOpenFill, cardActionFill;
         const auto buttonColor = [&](QWidget* button, const QPixmap& image) {
-            const auto point = button->mapTo(scene.window, QPoint(button->width() - 10, button->height() / 2));
+            const auto point = button->mapTo(scene.window, QPoint(button->width() - 5, button->height() / 2));
             return image.toImage().pixelColor(point * image.devicePixelRatio());
         };
         for (const auto& path : {dir.filePath("a.png"), dir.filePath("b.jpg"), picture}) {
@@ -1361,17 +1373,18 @@ void settingsAppearance()
             if (scene.window->property("PluginRuntimeWallpaperVisible").toBool() && path != picture) {
                 scene.find<QAction>("PluginRuntimeOpenHome")->trigger();
                 auto quick = scene.find<QToolButton>("PluginRuntimeCommandCenterButton");
-                auto package = scene.find<QPushButton>("PluginRuntimePluginPackage");
-                until([&] { return quick->isVisible() && package->isVisible(); });
+                // 夹具仅注册独立实例，卡片右侧展示配置操作。
+                auto configure = scene.find<QPushButton>("PluginRuntimePluginConfigure");
+                until([&] { return quick->isVisible() && configure->isVisible(); });
                 const auto image = scene.window->grab();
                 const auto quickColor = buttonColor(quick, image);
-                const auto packageColor = buttonColor(package, image);
+                const auto configureColor = buttonColor(configure, image);
                 if (extension == "png") {
                     quickOpenFill = quickColor;
-                    cardActionFill = packageColor;
+                    cardActionFill = configureColor;
                 } else {
                     CHECK(quickColor.red() > quickOpenFill.red() && quickColor.blue() < quickOpenFill.blue());
-                    CHECK(packageColor.red() > cardActionFill.red() && packageColor.blue() < cardActionFill.blue());
+                    CHECK(configureColor.red() > cardActionFill.red() && configureColor.blue() < cardActionFill.blue());
                 }
                 scene.settings();
             }

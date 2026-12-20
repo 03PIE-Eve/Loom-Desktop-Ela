@@ -700,6 +700,9 @@ void extensionDetails()
     auto linkInstall = child<QToolButton>(installCard, "PluginRuntimeHomeInstallFromGitHub");
     auto installBanner = child<QToolButton>(home, "PluginRuntimeHomeInstallExtension");
     auto magnifier = child<QToolButton>(home, "PluginRuntimeOverviewSearch");
+    require(magnifier->isChecked() && search->isVisible(), "Ctrl+Shift+X opens the search on Start");
+    magnifier->click();
+    expect("magnifier collapses the field in place", [&] { return !search->isVisible(); });
     require(categoryView->isVisible() && categoryView->isCheckable() && !categoryView->isChecked() &&
             categoryView->accessibleName() == QStringLiteral("Installed") && magnifier->isVisible() &&
             !search->isVisible() && !localInstall->isVisible(), "one scope switch next to collapsed search");

@@ -9,7 +9,7 @@
 #include "home_p.hpp"
 #include "start_backdrop_p.hpp"
 #include "theme_palette_p.hpp"
-#include <ElaMenu.h>
+#include <QMenu>
 #include <QActionGroup>
 #include <ElaFlowLayout.h>
 #include "workbench_symbol_p.hpp"
@@ -51,14 +51,16 @@ constexpr int cardWidth = 146;
 constexpr int cardHeight = 78;
 constexpr int cardRadius = 7;
 constexpr int cardPadding = 8;
+constexpr int cardHeaderRight = 4;
 constexpr int cardIconSize = 24;
 constexpr int cardHeaderSpacing = 5;
 constexpr int cardInlineSpacing = 4;
 constexpr int cardContentWidth = cardWidth - 2 * cardPadding;
-constexpr int cardHeaderTextWidth = cardContentWidth - cardIconSize - cardHeaderSpacing;
+constexpr int cardHeaderTextWidth = cardWidth - cardPadding - cardHeaderRight - cardIconSize - cardHeaderSpacing;
 constexpr int cardActionWidth = (cardContentWidth - cardInlineSpacing) / 2;
 constexpr int lampSize = 16;
 constexpr int lampDotDiameter = 6;
+constexpr int lampIconSize = lampDotDiameter + 4;
 constexpr int lampViewportWidth = 2 * lampSize;
 constexpr int lampRowHeight = 24;
 
@@ -169,7 +171,7 @@ protected:
             painter.setPen(Qt::NoPen);
             painter.setBrush(attention_ ? QColor(dark ? "#f6ba73" : "#aa5900")
                              : enabled_ ? QColor(dark ? "#7ab897" : "#52866e") : tint(96));
-            painter.drawEllipse(QPoint(width() - cardPadding - lampSize / 2, cardPadding + cardIconSize / 2),
+            painter.drawEllipse(QPoint(width() - cardHeaderRight - lampSize / 2, cardPadding + cardIconSize / 2),
                                 lampDotDiameter / 2, lampDotDiameter / 2);
         }
         if (hasFocus()) {
@@ -278,7 +280,7 @@ public:
         setObjectName("PluginRuntimePluginInstanceLamp");
         setProperty("PluginRuntimeInstanceKey", key);
         setFixedSize(lampSize, lampSize);
-        setIconSize(QSize(lampDotDiameter, lampDotDiameter));
+        setIconSize(QSize(lampIconSize, lampIconSize));
         setIsTransparent(true);
         setAttribute(Qt::WA_NoMousePropagation);
         connect(eTheme, &ElaTheme::themeModeChanged, this, [this] { updateIcon(); });
@@ -340,7 +342,7 @@ private:
         }
 
         iconScale_ = devicePixelRatioF();
-        const auto pixels = qRound(lampDotDiameter * iconScale_);
+        const auto pixels = qRound(lampIconSize * iconScale_);
         const auto key = QStringLiteral("Loom/Lamp/%1/%2/%3")
                              .arg(tint.rgba()).arg(pixels).arg(iconScale_, 0, 'g', 17);
         QPixmap dot;
@@ -351,7 +353,8 @@ private:
             painter.setRenderHint(QPainter::Antialiasing);
             painter.setPen(Qt::NoPen);
             painter.setBrush(tint);
-            painter.drawEllipse(dot.rect());
+            const auto inset = (pixels - lampDotDiameter * iconScale_) / 2.;
+            painter.drawEllipse(QRectF(dot.rect()).adjusted(inset, inset, -inset, -inset));
             painter.end();
             dot.setDevicePixelRatio(iconScale_);
             QPixmapCache::insert(key, dot);
@@ -763,6 +766,8 @@ HomePage::HomePage()
     });
     count_ = new ElaText(this);
     count_->setTextPixelSize(13);
+    count_->setWordWrap(false);
+    count_->setTextFormat(Qt::PlainText);
     count_->setObjectName("PluginRuntimeInstanceSummary");
     controls_ = new QWidget(this);
     plugins_ = new ElaScrollArea(this);
@@ -819,27 +824,44 @@ HomePage::HomePage()
     actions->addWidget(category_);
     auto* settings = overviewAction(controls_, "PluginRuntimeOverviewManage", desktopText("settings.title"), ElaIconType::Sliders);
     actions->addWidget(settings);
-    auto* menu = new ElaMenu(settings);
+    auto* menu = new QMenu(settings);
+    menu->setAttribute(Qt::WA_TranslucentBackground);
+    const auto menuTheme = [menu](ElaThemeType::ThemeMode mode) {
+        menu->setStyleSheet(QStringLiteral(
+            "QMenu {padding:4px; background:%1; color:%2; border:1px solid %3; border-radius:7px;}"
+            "QMenu::item {padding:6px 16px 6px 24px; border-radius:4px;}"
+            "QMenu::item:selected {background:rgba(128,128,128,45);}"
+            "QMenu::indicator {width:6px; height:6px; left:8px; border-radius:3px; background:transparent;}"
+            "QMenu::indicator:checked {background:%4;}")
+            .arg(eTheme->getThemeColor(mode, ElaThemeType::PopupBase).name(),
+                 eTheme->getThemeColor(mode, ElaThemeType::BasicText).name(),
+                 eTheme->getThemeColor(mode, ElaThemeType::PopupBorder).name(),
+                 eTheme->getThemeColor(mode, ElaThemeType::PrimaryNormal).name()));
+    };
+    connect(eTheme, &ElaTheme::themeModeChanged, menu, menuTheme);
+    menuTheme(eTheme->getThemeMode());
     menu->setObjectName("PluginRuntimeExtensionSortMenu");
     sort_ = new QActionGroup(menu);
-    const auto option = [this, menu](const char* name, const QString& label, int direction) {
+    sort_->setObjectName("PluginRuntimeExtensionSort");
+    const auto option = [this, menu](const char* name, const QString& label, const QString& order) {
         auto* action = menu->addAction(label);
         action->setObjectName(name);
-        action->setData(direction);
+        action->setData(order);
         action->setCheckable(true);
         sort_->addAction(action);
+        connect(action, &QAction::toggled, this, [this](bool active) {
+            if (!active || !flow_) return;
+            orderCards();
+            plugins_->verticalScrollBar()->setValue(0);
+        });
         return action;
     };
     const auto time = desktopText("extensions.installedOn");
-    option("PluginRuntimeSortDefault", desktopText("extensions.defaultSelection"), 0)->setChecked(true);
-    option("PluginRuntimeSortNewest", time + QStringLiteral("  ↓"), -1);
-    option("PluginRuntimeSortOldest", time + QStringLiteral("  ↑"), 1);
+    option("PluginRuntimeSortDefault", desktopText("extensions.defaultSelection"), {})->setChecked(true);
+    option("PluginRuntimeSortNewest", time + QStringLiteral("  ↓"), QStringLiteral("newest"));
+    option("PluginRuntimeSortOldest", time + QStringLiteral("  ↑"), QStringLiteral("oldest"));
     connect(settings, &QToolButton::clicked, menu, [settings, menu] {
         menu->popup(settings->mapToGlobal({settings->width() - menu->sizeHint().width(), settings->height() + 4}));
-    });
-    connect(sort_, &QActionGroup::triggered, this, [this] {
-        orderCards();
-        plugins_->verticalScrollBar()->setValue(0);
     });
     controls_->hide();
     searchMotion_.setEasingCurve(QEasingCurve::OutCubic);
@@ -1008,12 +1030,14 @@ void HomePage::positionSurfaces()
     const int side = std::max(0, width() / 2 - 44);
     const int usable = std::max(0, width() - 24);
     const int toolsWidth = showDetails_ ? controls_->sizeHint().width() : add_->sizeHint().width();
-    const int free = ready ? side : usable - count_->sizeHint().width() - 12;
+    const auto summary = count_->accessibleName();
+    const int free = ready ? side : usable - count_->fontMetrics().horizontalAdvance(summary) - 12;
     const bool wrapTools = free < toolsWidth;
     const int toolsTop = top + (wrapTools ? 40 : 0);
     const int toolsLeft = width() - toolsWidth - 12;
     const int summaryWidth = ready ? side : (wrapTools ? usable : usable - toolsWidth - 12);
     count_->setGeometry(12, top, std::max(0, summaryWidth), 42);
+    setCardText(count_, summary, count_->width());
     controls_->setGeometry(toolsLeft, toolsTop + 8, toolsWidth, 26);
     if (!showDetails_ && add_->parentWidget() == this)
         add_->setGeometry(toolsLeft, toolsTop + 6, toolsWidth, 30);
@@ -1023,7 +1047,9 @@ void HomePage::positionSurfaces()
     const int barWidth = std::min(380, below ? usable : room);
     const int barRight = below ? width() - 12 : toolsLeft - 6;
     const int openWidth = qRound(barWidth * searchProgress_);
-    searchBar_->setGeometry(barRight - openWidth, toolsTop + (below ? 41 : 4), openWidth, 34);
+    // 搜索换行时同步裁切高度，展开和反向收起的中间帧也不能盖住首行操作。
+    const int openHeight = below ? qRound(34 * searchProgress_) : 34;
+    searchBar_->setGeometry(barRight - openWidth, toolsTop + (below ? 41 : 4), openWidth, openHeight);
     searchBar_->setVisible(expandedSearch);
     const int listTop = toolsTop + 42 + (below && expandedSearch ? qRound(38 * searchProgress_) : 0);
     plugins_->setGeometry(0, listTop, width(), std::max(0, height() - listTop));
@@ -1047,6 +1073,7 @@ void HomePage::setExtensions(std::vector<ExtensionItem> inventory, bool canResta
                              std::function<Result<void>(const QString&, ExtensionAction)> requestAction)
 {
     extensions_ = std::move(inventory);
+    orderDirty_ = true;
     canRestart_ = canRestart;
     unreadChangelogs_ = std::move(unreadChangelogs);
     showDetails_ = std::move(showDetails);
@@ -1130,6 +1157,7 @@ void HomePage::requestCardAction(const QString& id, ExtensionAction action)
 void HomePage::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
+    count_->setTextPixelSize(width() <= 580 ? 12 : 13);
     positionSurfaces();
     const auto direction = width() < 560 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
     emptyRow_->setDirection(direction);
@@ -1171,13 +1199,14 @@ void HomePage::applyExtensionFilter(bool layoutChanged)
 void HomePage::orderCards()
 {
     // 目录顺序也是相同时间的次序。未记录时间的安装项在两个方向都放在最后。
-    const int direction = sort_->checkedAction()->data().toInt();
+    const auto direction = sort_->checkedAction()->data().toString();
     std::vector<const ExtensionItem*> order;
     for (const auto& extension : extensions_) order.push_back(&extension);
-    if (direction) {
-        std::stable_sort(order.begin(), order.end(), [direction](const auto* a, const auto* b) {
+    if (!direction.isEmpty()) {
+        const bool newest = direction == QLatin1String("newest");
+        std::stable_sort(order.begin(), order.end(), [newest](const auto* a, const auto* b) {
             if (a->installedAt.isValid() != b->installedAt.isValid()) return a->installedAt.isValid();
-            return direction < 0 ? a->installedAt > b->installedAt : a->installedAt < b->installedAt;
+            return newest ? a->installedAt > b->installedAt : a->installedAt < b->installedAt;
         });
     }
     QHash<QString, int> rank;
@@ -1224,7 +1253,7 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
                 openCard(extension, extension.isEmpty() ? id : QString{});
             });
             auto* body = new QVBoxLayout(area);
-            body->setContentsMargins(cardPadding, cardPadding, cardPadding, cardPadding);
+            body->setContentsMargins(cardPadding, cardPadding, cardHeaderRight, cardPadding);
             body->setSpacing(8);
             auto* header = new QHBoxLayout;
             header->setSpacing(cardHeaderSpacing);
@@ -1249,6 +1278,7 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
             body->addLayout(header);
             auto* tools = new QHBoxLayout;
             tools->setSpacing(cardInlineSpacing);
+            tools->setContentsMargins(0, 0, cardPadding - cardHeaderRight, 0);
             auto* button = new KeyboardToggleSwitch(item);
             button->setObjectName("PluginRuntimePluginPower");
             button->setAttribute(Qt::WA_NoMousePropagation);
@@ -1278,7 +1308,6 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
                 auto font = control->font();
                 font.setPixelSize(12);
                 control->setFont(font);
-                control->setFixedHeight(28);
             }
             packageControl->setFixedHeight(package->height());
             body->addLayout(tools);
@@ -1461,7 +1490,8 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
         summary.prepend(plugin_runtime::desktopText("home.extensions").arg(extensions_.size()));
     if (attention)
         summary += plugin_runtime::desktopText("home.needAttention").arg(attention);
-    count_->setText(summary);
+    count_->setAccessibleName(summary);
+    count_->setToolTip(summary);
     if (!showDetails_ && cards.empty() && emptyRow_->indexOf(add_) < 0) {
         emptyRow_->insertWidget(1, add_, 0, Qt::AlignLeft);
     } else if (!cards.empty() && add_->parentWidget() != this) {
@@ -1469,7 +1499,8 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
         add_->setParent(this);
     }
     add_->setVisible(!showDetails_ && browsing_);
-    orderCards();
+    if (orderDirty_ || layoutChanged) orderCards();
+    orderDirty_ = false;
     positionSurfaces();
     applyExtensionFilter(layoutChanged);
 }

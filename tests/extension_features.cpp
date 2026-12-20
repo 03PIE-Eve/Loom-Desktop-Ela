@@ -209,9 +209,12 @@ void extensionFeatures()
     });
     dialog->close();
 
+    auto* scope = widget<QToolButton>(home, "PluginRuntimeHomeExtensionCategory");
+    scope->setChecked(true);
     dialog = openDetails(home, missing.id);
     require(!featureTabs(dialog)->isTabVisible(featureTab(dialog)), "missing extension has no fabricated features");
     dialog->close();
+    scope->setChecked(false);
     dialog = openDetails(home, service.id);
     openFeatures(dialog);
     require(capabilities->isVisible() && capabilities->text() == service.description &&

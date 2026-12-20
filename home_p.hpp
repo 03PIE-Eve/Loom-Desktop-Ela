@@ -64,6 +64,7 @@ private:
     QToolButton* filter_ = nullptr;
     QToolButton* category_ = nullptr;
     QActionGroup* sort_ = nullptr;
+    bool orderDirty_ = false;
     QWidget* searchBar_ = nullptr;
     QVariantAnimation searchMotion_;
     double searchProgress_ = 0.;

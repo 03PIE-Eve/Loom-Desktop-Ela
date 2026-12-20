@@ -10,6 +10,7 @@
 #include <ElaDialog.h>
 #include <ElaTheme.h>
 #include <ElaWindow.h>
+#include <QActionGroup>
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
@@ -96,6 +97,7 @@ bool validSettings(const QJsonObject& value)
            choice("workbench.theme", {"light", "dark"}) && choice("workbench.navigationMode", {"compact", "expanded"}) &&
            integer("workbench.navigationWidth", navigationWidthPixels.minimum, navigationWidthPixels.maximum) &&
            integer("workbench.panelHeight", panelHeightPixels.minimum, panelHeightPixels.maximum) &&
+           choice("extensions.cardOrder", {"newest", "oldest"}) &&
            choice("workbench.windowMaterial", materialNames) && choice("workbench.pageTransition", transitionNames);
 }
 
@@ -306,6 +308,9 @@ WorkbenchPreferences::WorkbenchPreferences(ElaWindow* window, QTabWidget* panel,
     connect(&timer_, &QTimer::timeout, this, [this] {
         if (fileGuard_) fileGuard_([this] { flush(); });
     });
+    extensionSort_ = window_->findChild<QActionGroup*>("PluginRuntimeExtensionSort");
+    if (extensionSort_)
+        connect(extensionSort_, &QActionGroup::triggered, this, [this] { changed(); });
     applyMotion();
     if (file_.isEmpty()) {
         darkTheme_ = eTheme->getThemeMode() == ElaThemeType::Dark;
@@ -408,6 +413,11 @@ void WorkbenchPreferences::apply(const QJsonObject& value)
     setUserCardVisible(value.value("workbench.showUserCard").toBool(true));
     window_->setProperty("PluginRuntimeDoNotDisturb", value.value("notifications.doNotDisturb").toBool());
     window_->setProperty("PluginRuntimeOutputSource", value.value("output.source").toString());
+    if (extensionSort_) {
+        const auto order = value.value("extensions.cardOrder").toString();
+        for (auto* option : extensionSort_->actions())
+            if (option->data().toString() == order) option->setChecked(true);
+    }
     const auto path = value.value("workbench.wallpaper").toString();
     if (path != backgroundPath_ || (!path.isEmpty() && background_.isNull()))
         applyBackground(path, readBackground(path));
@@ -583,6 +593,10 @@ QJsonObject WorkbenchPreferences::snapshot() const
     if (window_->property("PluginRuntimeDoNotDisturb").toBool()) value.insert("notifications.doNotDisturb", true);
     const auto source = window_->property("PluginRuntimeOutputSource").toString();
     if (!source.isEmpty()) value.insert("output.source", source);
+    if (extensionSort_ && extensionSort_->checkedAction()) {
+        const auto order = extensionSort_->checkedAction()->data().toString();
+        if (!order.isEmpty()) value.insert("extensions.cardOrder", order);
+    }
     return value;
 }
 
