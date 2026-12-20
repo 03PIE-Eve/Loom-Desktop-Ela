@@ -620,6 +620,7 @@ private:
         const auto& review = result.value();
         fingerprint_ = review.fingerprint;
         bool available = false;
+        bool disableOnly = removing && !request_.selected.isEmpty();
         for (const auto& item : review.members) {
             if (!rows_.contains(item.moduleId)) return invalidate();
             auto& row = rows_[item.moduleId];
@@ -631,10 +632,13 @@ private:
             if (!item.root.isEmpty()) identity.append(owner);
             identity.removeAll(QString{});
             row.origin->setText(identity.join(QStringLiteral("  ·  ")));
+            if (row.select->isChecked() && item.action != host::Action::Disable) disableOnly = false;
             row.effect = suiteAction(item.action);
             row.status->setText(suiteStatus(item, names_));
             row.select->setAccessibleDescription(row.status->text());
         }
+        // 只勾选共享项时宿主仅停用本工作区，不能向用户承诺移除包。
+        if (disableOnly) apply_->setText(suiteAction(host::Action::Disable));
         select_->setEnabled(available);
         apply_->setEnabled(!fingerprint_.isEmpty() && !request_.selected.isEmpty());
         QStringList order;

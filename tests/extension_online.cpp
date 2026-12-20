@@ -1474,7 +1474,17 @@ void folderLifecycle()
     need(summary().indexOf(names[2]) < summary().indexOf(names[0]), "disable consumers first");
     modes[2]->click();
     need(!submit()->isEnabled(), "changing action clears selection");
+    QCheckBox* shared = nullptr;
+    for (auto* row : review->findChildren<QCheckBox*>("PluginRuntimeSuiteMember"))
+        if (row->property("PluginRuntimeExtensionId").toString() == ids.first()) shared = row;
+    need(shared, "shared selection");
+    shared->click();
+    need(submit()->isEnabled() && submit()->text() == desktopText("configuration.disable"),
+         "shared selection can only disable the app in this workspace");
+    shared->click();
     pick()->click();
+    need(submit()->text() == desktopText("extensions.suiteConfirmRemoval"),
+         "a mixed selection must still confirm actual removals");
     int selected = 0;
     for (auto* row : review->findChildren<QCheckBox*>("PluginRuntimeSuiteMember")) {
         if (row->isChecked()) ++selected;
