@@ -197,7 +197,7 @@ private Q_SLOTS:
         QVERIFY(filter->isVisible() && search->isVisible() && activation->isVisible() && package->isVisible());
     }
 
-    /** @brief 搜索展开时保留抽屉和设置入口，快速反向、窄屏和重新挂载均不产生第二页。 */
+    /** @brief 放大镜在最前，展开和反向收起只移动搜索，添加与刷新始终在原位。 */
     void searchMotion()
     {
         // 与工作台一致，让首页作为子页面调整宽度，原生窗口由系统按屏幕可用区域布置。
@@ -212,6 +212,11 @@ private Q_SLOTS:
         item.id = item.name = "demo";
         item.categories << "Editor";
         home.setExtensions({item}, true, {}, [](const QString&, const QString&) {}, {});
+        auto* install = home.findChild<QToolButton*>("PluginRuntimeHomeInstallExtension");
+        auto* refresh = home.findChild<QToolButton*>("PluginRuntimeHomeCheckUpdates");
+        QVERIFY(install && refresh);
+        // 工作台绑定检查更新命令时显示刷新按钮。
+        refresh->show();
         home.setPlugins({}, {}, {}, {});
         home.attach(&view, [] { return true; });
         host.show();
@@ -226,38 +231,68 @@ private Q_SLOTS:
         auto* card = home.findChild<QWidget*>("PluginRuntimePluginCard");
         QVERIFY(search && bar && drawer && filter && category && settings && card);
         const auto bounds = [&home](QWidget* widget) { return QRect(widget->mapTo(&home, {}), widget->size()); };
+        const auto toolsInOrder = [&] {
+            int right = -1;
+            for (auto* tool : {filter, install, refresh, category, settings}) {
+                const auto area = bounds(tool);
+                if (!tool->isVisible() || !home.rect().contains(area) || home.childAt(area.center()) != tool ||
+                    area.left() <= right ||
+                    area.intersects(bounds(drawer)) || (bar->isVisible() && area.intersects(bounds(bar))))
+                    return false;
+                right = area.right();
+            }
+            return true;
+        };
+        QVERIFY(!bar->isVisible() && toolsInOrder());
+        const auto installArea = bounds(install);
+        const auto refreshArea = bounds(refresh);
         filter->click();
         QTRY_VERIFY(bar->width() > 0);
+        QVERIFY(toolsInOrder());
+        QCOMPARE(bounds(install), installArea);
+        QCOMPARE(bounds(refresh), refreshArea);
         filter->click();
         filter->click();
-        QTRY_VERIFY(bar->width() >= 250 && search->hasFocus());
-        QVERIFY(bounds(bar).right() < bounds(filter).left());
+        QTRY_COMPARE(bar->width(), 216);
+        QVERIFY(search->hasFocus() && toolsInOrder());
+        QVERIFY(bounds(filter).right() < bounds(bar).left() && bounds(bar).right() < bounds(install).left());
         QVERIFY(bounds(bar).top() < bounds(filter).bottom());
+        QCOMPARE(bounds(install), installArea);
+        QCOMPARE(bounds(refresh), refreshArea);
+        QTest::keyClick(search, Qt::Key_Tab);
+        QVERIFY(install->hasFocus());
+        QTest::keyClick(install, Qt::Key_Tab);
+        QVERIFY(refresh->hasFocus());
+        home.focusExtensions();
         search->setText("demo");
         for (const int width : {1440, 1280, 900, 580, 410, 320, 1024}) {
             home.resize(width, 580);
             QCOMPARE(home.width(), width);
             QTRY_VERIFY(home.rect().contains(bounds(bar)) && home.rect().contains(bounds(settings)));
-            QVERIFY(home.rect().contains(bounds(filter)) && home.rect().contains(bounds(category)));
-            QVERIFY(!bounds(bar).intersects(bounds(drawer)) && !bounds(bar).intersects(bounds(filter)));
-            QVERIFY(bounds(filter).right() < bounds(category).left() && bounds(category).right() < bounds(settings).left());
+            QVERIFY(toolsInOrder() && !bounds(bar).intersects(bounds(drawer)));
+            QVERIFY(bar->width() <= 216);
             QVERIFY(bounds(bar).bottom() < bounds(card).top());
             QVERIFY(search->hasFocus() && card->isVisible());
         }
         home.resize(320, 580);
-        QTRY_COMPARE(bar->width(), home.width() - 24);
+        QTRY_COMPARE(bar->width(), 216);
         QVERIFY(bounds(bar).top() > bounds(filter).bottom() && bounds(bar).bottom() < bounds(card).top());
         // 英文等宽字体会占用更多工具栏空间，在全高清宽度验证最大展开尺寸。
         home.resize(wide, 580);
-        QTRY_COMPARE(bar->width(), 380);
-        QVERIFY(bounds(bar).right() < bounds(filter).left() && search->hasFocus());
+        QTRY_COMPARE(bar->width(), 216);
+        QVERIFY(bounds(filter).right() < bounds(bar).left() && search->hasFocus());
         category->click();
-        QVERIFY(!card->isVisible());
+        QVERIFY(!card->isVisible() && toolsInOrder());
+        QCOMPARE(bounds(install), installArea);
+        QCOMPARE(bounds(refresh), refreshArea);
         home.focusExtensions("Editor");
         QCOMPARE(search->text(), QStringLiteral("category:Editor"));
         QVERIFY(!category->isChecked() && card->isVisible());
         filter->click();
         QTRY_VERIFY(!bar->isVisible() && search->text().isEmpty());
+        QVERIFY(toolsInOrder());
+        QCOMPARE(bounds(install), installArea);
+        QCOMPARE(bounds(refresh), refreshArea);
         home.detach(&view);
     }
 

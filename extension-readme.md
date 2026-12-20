@@ -4,7 +4,7 @@ Ela Desktop is the graphical workbench. It brings workspace instances, extension
 
 ## Work with extensions
 
-Use the magnifier to search the compact cards on Start. Switch between **Installed** and **Not Installed**, or use the sliders to sort by installation time. Toggle an extension or manage its package on the card. Select its title for details. Install extensions from a local `.pluginpkg` file or a GitHub repository, check for updates, and read the release notes provided by the publisher in **Changelog**.
+Use the leftmost magnifier to search the compact cards on Start. The plus and refresh buttons stay available when search closes. Switch between **Installed** and **Not Installed**, or use the sliders to sort by installation time. Toggle an extension or manage its package on the card. Select its title for details. Install extensions from a local `.pluginpkg` file or a GitHub repository, check for updates, and read the release notes provided by the publisher in **Changelog**.
 
 ## Inspect a run
 
@@ -21,7 +21,7 @@ Ela 桌面提供图形工作台，在一个窗口中提供工作区实例、扩�
 
 ## 管理扩展
 
-在开始页点放大镜搜索卡片，用开关切换 **已安装** 和 **未安装**，点右侧滑杆可按安装时间排序。卡片下方可直接启停扩展或管理安装包，点击标题查看详情。可以从本地 `.pluginpkg` 文件或 GitHub 仓库安装扩展，检查更新，并在 **更改日志** 中查看发布者提供的版本说明。
+点开始页工具栏最左侧的放大镜搜索卡片。收起搜索框后，仍可点加号安装扩展，点刷新检查更新。用开关切换 **已安装** 和 **未安装**，点右侧滑杆可按安装时间排序。卡片下方可直接启停扩展或管理安装包，点击标题查看详情。可以从本地 `.pluginpkg` 文件或 GitHub 仓库安装扩展，检查更新，并在 **更改日志** 中查看发布者提供的版本说明。
 
 ## 查看运行记录
 

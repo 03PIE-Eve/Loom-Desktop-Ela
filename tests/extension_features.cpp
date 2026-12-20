@@ -250,8 +250,10 @@ void extensionFeatures()
         }
     });
     auto* search = widget<QToolButton>(home, "PluginRuntimeOverviewSearch");
-    if (!search->isChecked()) search->click();
-    widget<QToolButton>(home, "PluginRuntimeHomeInstallExtension")->click();
+    if (search->isChecked()) search->click();
+    auto* install = widget<QToolButton>(home, "PluginRuntimeHomeInstallExtension");
+    require(install->isVisible() && install->isEnabled(), "install without opening search");
+    QTest::mouseClick(install, Qt::LeftButton);
     expect("preview exposes static declarations", [] { return details() && featureTabs(details())->isTabVisible(featureTab(details())); });
     dialog = details();
     openFeatures(dialog);

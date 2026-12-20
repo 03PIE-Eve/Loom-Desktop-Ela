@@ -1,5 +1,10 @@
 # Ela Desktop
 
+## 2.2.7
+
+- Keep Install and Check for Updates on the Start toolbar when search is closed, including in the Not Installed view.
+- Put the magnifier first and open a shorter search field beside it. On narrow windows the field opens below the toolbar. The other buttons stay in place.
+
 ## 2.2.6
 
 - Manage extensions in a single compact list on Start. Each card keeps its title, status and direct actions, with full information in the tooltip and extension details.

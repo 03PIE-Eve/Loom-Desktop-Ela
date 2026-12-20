@@ -56,7 +56,7 @@ private:
     void moveDrawer(bool animate);
     /** @brief 按当前搜索状态和窗口的减少动效偏好展开或收起搜索框。 */
     void moveSearch(bool open);
-    /** @brief 按窗口宽度将搜索栏布置在放大镜左边或工具栏下一行。 */
+    /** @brief 按窗口宽度将搜索框布置在放大镜与加号之间或工具栏下一行。 */
     void positionSurfaces();
     StartBackdrop* backdrop_ = nullptr;
     QToolButton* drawer_ = nullptr;
@@ -88,7 +88,6 @@ private:
     ElaLineEdit* search_ = nullptr;
     ElaText* noMatches_ = nullptr;
     ElaPushButton* add_ = nullptr;
-    QToolButton* install_ = nullptr;
     QWidget* installCard_ = nullptr;
     QBoxLayout* emptyRow_ = nullptr;
     QPointer<ElaText> error_;
