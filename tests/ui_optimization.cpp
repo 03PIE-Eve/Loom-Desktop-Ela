@@ -438,7 +438,12 @@ void roundtrip()
         CHECK(eTheme->getThemeMode() == ElaThemeType::Light);
         scene.close();
     }
-    CHECK(!read(path).contains("workbench.navigationWidth"));
+    QFile resetFile(path);
+    CHECK(resetFile.open(QIODevice::ReadOnly));
+    const auto resetDocument = QJsonDocument::fromJson(resetFile.readAll());
+    CHECK(resetFile.error() == QFile::NoError && resetDocument.isObject());
+    CHECK(!resetDocument.object().contains("workbench.navigationWidth"));
+    resetFile.close();
 
     // 用原有 v1 文件验证两个端点，再通过控件尝试越界写入。
     struct DimensionCase {
@@ -514,7 +519,7 @@ void failure()
 }
 
 #ifdef Q_OS_WIN
-/** @brief 首次提交被真实只读句柄阻止。第二次复核时解除占用，分别验证原版本可保存、外部修改不可覆盖。 */
+/** @brief 让原生句柄阻止一次或多次原子替换，验证解除后能保存且不会覆盖等待期间的外部编辑。 */
 void transientSettingsLock()
 {
     QTemporaryDir dir;
@@ -523,7 +528,11 @@ void transientSettingsLock()
     const QByteArray original(R"({"version":1})");
     const QByteArray replacement(R"({"version":2})");
     const QByteArray external(R"({"version":3})");
-    for (const bool changed : {false, true}) {
+    struct Occupancy {
+        int releaseAt;
+        bool changed;
+    };
+    for (const auto test : {Occupancy{2, false}, Occupancy{2, true}, Occupancy{4, false}, Occupancy{4, true}}) {
         write(path, original);
         const auto handle = CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()), GENERIC_READ,
                                         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
@@ -532,17 +541,17 @@ void transientSettingsLock()
         std::unique_ptr<void, decltype(&CloseHandle)> reader(handle, &CloseHandle);
         int checks = 0;
         const auto saved = plugin_runtime::ui::detail::commitSettingsFile(path, replacement, [&] {
-            if (++checks == 2) {
+            if (++checks == test.releaseAt) {
                 reader.reset();
-                if (changed)
+                if (test.changed)
                     write(path, external);
             }
             QFile current(path);
             return current.open(QIODevice::ReadOnly) && current.readAll() == original;
         });
-        CHECK(checks >= 2 && checks <= 3 && saved == !changed);
+        CHECK(checks >= test.releaseAt && checks <= test.releaseAt + 1 && saved == !test.changed);
         QFile disk(path);
-        CHECK(disk.open(QIODevice::ReadOnly) && disk.readAll() == (changed ? external : replacement));
+        CHECK(disk.open(QIODevice::ReadOnly) && disk.readAll() == (test.changed ? external : replacement));
     }
 }
 
