@@ -1,5 +1,10 @@
 # Ela Desktop
 
+## 2.2.8
+
+- Keep the title bar update animation the same size and in the same position as the Loom logo. The outline and progress fill follow the current logo when the menu font or theme changes.
+- Keep the click target, the update dot and the existing motion timing. The progress indicator stays below 100% until the installer has passed verification.
+
 ## 2.2.7
 
 - Keep Install and Check for Updates on the Start toolbar when search is closed, including in the Not Installed view.

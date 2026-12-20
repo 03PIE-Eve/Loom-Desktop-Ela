@@ -75,7 +75,7 @@ To verify system animations with the native Windows Qt backend, run the manual p
 
 ## GitHub Release
 
-Build from the `msvc-test-release` preset. Use a tag matching the plugin version, such as `v2.2.7`, and attach both `plugin_runtime_desktop.pluginpkg` and `plugin-release.json` from `build/msvc-test-release/bin/system/packages/` before publishing an immutable Release. The generated manifest records the exact archive digest and the installed Workbench SDK version and bundle contract. Keep both filenames as generated.
+Build from the `msvc-test-release` preset. Use a tag matching the plugin version, such as `v2.2.8`, and attach both `plugin_runtime_desktop.pluginpkg` and `plugin-release.json` from `build/msvc-test-release/bin/system/packages/` before publishing an immutable Release. The generated manifest records the exact archive digest and the installed Workbench SDK version and bundle contract. Keep both filenames as generated.
 
 If you cannot upload from the build machine, run **Stage release assets** on `main` with the `plugin-release-assets` artifact ID and the ID of a draft targeting the same commit. The shared [Loom upload workflow](https://github.com/03PIE-Eve/Loom/blob/sdk-v2.0.0/.github/workflows/stage-release.yml) checks both attachments without granting write access to package builds. It leaves publication to the release owner.
 

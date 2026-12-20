@@ -474,13 +474,22 @@ private Q_SLOTS:
         QCOMPARE(batch.sample(1650), .67);
         QVERIFY(!batch.active());
     }
+    void progress_data()
+    {
+        QTest::addColumn<QSize>("logoSize");
+        QTest::newRow("small") << QSize(20, 10);
+        QTest::newRow("regular") << QSize(24, 12);
+        QTest::newRow("large") << QSize(36, 18);
+    }
+
     /** @brief 安装状态可读值不等待补间，减少动效和重新打开不继承旧百分比。 */
     void progress()
     {
+        QFETCH(QSize, logoSize);
         QWidget window;
         window.resize(64, 48);
         KnotProgress mark(&window);
-        mark.resize(40, 30);
+        mark.resize(logoSize);
         mark.setRange(0, 0);
         window.show();
         QTest::qWait(25);
