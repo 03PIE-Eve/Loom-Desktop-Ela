@@ -68,6 +68,7 @@ private:
     QActionGroup* sort_ = nullptr;
     QAction* appLayout_ = nullptr;
     ExtensionApps* apps_ = nullptr;
+    ExtensionApps* catalog_ = nullptr;
     bool orderDirty_ = false;
     QWidget* searchBar_ = nullptr;
     QVariantAnimation searchMotion_;

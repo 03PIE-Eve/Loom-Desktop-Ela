@@ -2,6 +2,7 @@
  * @brief 模拟宿主回执，验证在线安装、换版确认和进度展示。
  */
 #include "ela_shell_p.hpp"
+#include "extension_catalog_p.hpp"
 #include "platform_update_access_p.hpp"
 #include <plugin_runtime/ui/extensions.hpp>
 #include <ElaInteractiveCard.h>
@@ -1268,4 +1269,125 @@ void folderUpdates()
     until("group review shuts down cleanly", [&] { return closed.isReady(); });
     closed.tryResult()->value();
     need(installed == expected, "a late completion must not apply more packages");
+}
+
+/** @brief 发现清单不自动下载，以模块和来源匹配唯一新装包，并保留原有确认。 */
+void extensionCatalogFlow()
+{
+    const auto& catalog = plugin_runtime::ui::detail::extensionCatalog();
+    const auto* registered = plugin_runtime::ui::detail::catalogEntry("org.loom.ai.ui");
+    need(registered && registered->online && !catalog.isEmpty(), "shipped UI registration");
+    const auto& target = registered->item;
+    const auto* local = plugin_runtime::ui::detail::catalogEntry("org.loom.platform.storage");
+    need(local && !local->online, "multi-module source uses explicit local import");
+    ExtensionRelease release{target.repository, "1.0.0", "asset.pluginpkg", "digest", {}, target.id, registered->repositoryId, 80};
+    auto second = release;
+    second.moduleId = "other";
+    need(!plugin_runtime::ui::detail::catalogRelease(*registered, {release, release}) &&
+         !plugin_runtime::ui::detail::catalogRelease(*registered, {second}) &&
+         !plugin_runtime::ui::detail::catalogRelease(*local, {release}),
+         "neither ambiguity nor another module is an acceptable fallback");
+    ExtensionItem conflict;
+    conflict.id = "conflict";
+    conflict.moduleId = target.id;
+    ExtensionItem reference;
+    reference.id = "retained";
+    reference.pluginId = target.pluginId;
+    reference.missing = true;
+    const auto unique = plugin_runtime::ui::detail::discoverExtensions({conflict, reference});
+    need(!unique.contains(&target) && unique.size() + 1 == catalog.size(), "existing identities win without duplicates");
+    auto scheduler = std::make_shared<qt::QtScheduler>();
+    auto controls = std::make_shared<ExtensionControls>();
+    QTemporaryDir profile;
+    need(profile.isValid(), "private catalog preferences");
+    ElaShell shell(scheduler, profile.filePath("preferences.json").toStdString());
+    std::vector<ExtensionItem> inventory;
+    int lookups = 0, downloads = 0, installed = 0;
+    controls->list = [&] { return Result<std::vector<ExtensionItem>>::success(inventory); };
+    controls->observe = [](auto) { return std::make_shared<int>(1); };
+    controls->apply = [](auto, auto, auto, auto) -> Task<void> { throw std::runtime_error("catalog bypassed confirmation"); };
+    controls->preview = [](QString) -> Task<ExtensionPreview> { throw std::runtime_error("unexpected local preview"); };
+    controls->findGitHub = [&](QString url) {
+        ++lookups;
+        need(url == target.repository, "the catalog uses its registered repository");
+        auto incoming = release;
+        if (lookups == 1) ++incoming.repositoryId;
+        Promise<std::vector<ExtensionRelease>> response;
+        response.resolve({second, incoming});
+        return response.task();
+    };
+    Promise<ExtensionPreview> slow;
+    ExtensionCancellation cancelled;
+    controls->previewGitHub = [&](ExtensionRelease selected, ExtensionCancellation cancel, ExtensionProgress progress) {
+        need(selected.moduleId == target.id && selected.repositoryId == release.repositoryId, "one exact source");
+        ++downloads;
+        if (downloads == 1) {
+            cancelled = std::move(cancel);
+            return slow.task();
+        }
+        progress(80, 80);
+        ExtensionPreview review;
+        review.item = target;
+        review.item.version = selected.version;
+        review.item.packageHash = review.sha256 = selected.sha256;
+        review.path = "asset.pluginpkg";
+        review.sourceRepository = selected.repository;
+        review.sourceRepositoryId = selected.repositoryId;
+        review.download = std::make_shared<int>(1);
+        if (downloads == 2) review.installedHash = "installed-during-download";
+        Promise<ExtensionPreview> response;
+        response.resolve(review);
+        return response.task();
+    };
+    controls->installReviewed = [&](const ExtensionPreview& review) {
+        need(review.item.id == target.id && review.installedHash.isEmpty() && review.download,
+             "commit must use the reviewed new-install lease");
+        ++installed;
+        inventory.push_back(review.item);
+        return completedTask();
+    };
+    shell.bindExtensions(controls).value();
+    shell.show().value();
+    QWidget* window = nullptr;
+    for (auto* w : QApplication::topLevelWidgets())
+        if (w->isVisible() && qobject_cast<ElaWindow*>(w)) window = w;
+    need(window, "catalog workbench");
+    const auto category = child<QToolButton>(window, "PluginRuntimeHomeExtensionCategory");
+    const auto find = [&](const QString& id) -> QAbstractButton* {
+        for (auto* button : window->findChildren<QAbstractButton*>("PluginRuntimeCatalogApp"))
+            if (button->isVisible() && button->property("PluginRuntimeExtensionId") == id) return button;
+        return nullptr;
+    };
+    need(!find(target.id) && inventory.empty() && lookups == 0, "opening a workbench makes no catalog requests");
+    category->setChecked(true);
+    until("catalog shows verified and local entries", [&] { return find(target.id) && find(local->item.id); });
+    auto* search = child<QLineEdit>(window, "PluginRuntimeHomeExtensionSearch");
+    search->setText(target.id);
+    need(!find(local->item.id) && find(target.id) && !lookups, "catalog search is offline");
+    search->clear();
+    find(target.id)->click();
+    auto* details = dialog("PluginRuntimeExtensionDialog");
+    need(details, "catalog lookup opens the existing review surface");
+    auto* retry = child<QPushButton>(details, "PluginRuntimeExtensionRetry");
+    auto* confirm = child<QPushButton>(details, "PluginRuntimeExtensionConfirm");
+    auto* cancel = child<QPushButton>(details, "PluginRuntimeExtensionCancel");
+    until("wrong repository identity rejected", [&] { return retry->isVisible(); });
+    need(downloads == 0 && !confirm->isVisible() && !installed, "never download an unrelated release");
+    retry->click();
+    until("catalog lookup can be cancelled", [&] { return downloads == 1 && cancel->isEnabled(); });
+    cancel->click();
+    until("closing aborts the catalog transfer", [&] { return cancelled(); });
+    slow.reject(makeError(ErrorCode::ConfigConflict, "cancelled"));
+    if (details->isVisible()) details->close();
+    find(target.id)->click();
+    until("mismatched install state cannot turn into an update", [&] { return downloads == 2 && retry->isVisible(); });
+    need(!confirm->isVisible() && !installed, "unexpected overwrite is rejected");
+    retry->click();
+    until("review the actual package before the first write", [&] { return confirm->isVisible() && confirm->isEnabled(); });
+    need(downloads == 3 && installed == 0 && inventory.empty(), "reviewing is read only");
+    confirm->click();
+    until("the installed extension is removed from discovery", [&] { return installed == 1 && !find(target.id); });
+    const auto closed = shell.close();
+    until("catalog workbench closes", [&] { return closed.isReady(); });
+    closed.tryResult()->value();
 }

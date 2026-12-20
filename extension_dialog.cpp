@@ -6,6 +6,7 @@
 #include "brand_p.hpp"
 #include "extension_dialog_p.hpp"
 #include "extension_review_p.hpp"
+#include "extension_catalog_p.hpp"
 #include "appearance_p.hpp"
 #include "extension_actions_p.hpp"
 #include "extension_facts_p.hpp"
@@ -730,6 +731,11 @@ Result<void> ExtensionDialog::requestAction(const QString& moduleId, Action acti
     if (!self || ticket != presentation_) return Result<void>::success();
     if (retry_ || (action == Action::Update && selectedUpdate())) {
         showWindow();
+    } else if (action == Action::Install && !item_ && catalogEntry(moduleId)) {
+        const auto& source = *catalogEntry(moduleId);
+        if (source.online && controls_->findGitHub && controls_->previewGitHub && controls_->installReviewed)
+            findGitHub(source.item.repository, moduleId);
+        else choosePackage(moduleId);
     } else if (!offers(action)) {
         return Result<void>::failure(makeError(ErrorCode::InvalidArgument,
             plugin_runtime::desktopText("extensions.thisActionIsUnavailableForTheSelected").toStdString()));
@@ -1175,14 +1181,14 @@ void ExtensionDialog::chooseGitHub()
     if (self && ticket == presentation_ && accepted && !url.isEmpty()) findGitHub(url);
 }
 
-void ExtensionDialog::findGitHub(const QString& url)
+void ExtensionDialog::findGitHub(const QString& url, const QString& catalogId)
 {
     item_.reset();
     if (!startReading(plugin_runtime::desktopText("extensions.findingGitHubRelease"), true)) return;
     const auto ticket = presentation_;
     QPointer<ExtensionDialog> self(this);
     const auto host = controls_;
-    host->findGitHub(url).thenOn(scheduler_, [self, ticket, url](const Result<std::vector<ExtensionRelease>>& result) {
+    host->findGitHub(url).thenOn(scheduler_, [self, ticket, url, catalogId](const Result<std::vector<ExtensionRelease>>& result) {
         if (!self || ticket != self->presentation_) return;
         self->reading_ = false;
         self->cancelReading();
@@ -1190,10 +1196,21 @@ void ExtensionDialog::findGitHub(const QString& url)
             const auto error = result.hasValue()
                 ? makeError(ErrorCode::InvalidArgument, plugin_runtime::desktopText("extensions.noGitHubPackages").toStdString())
                 : result.error();
-            self->showFailure(error, [self, url] { if (self) self->findGitHub(url); });
+            self->showFailure(error, [self, url, catalogId] { if (self) self->findGitHub(url, catalogId); });
             return;
         }
-        const auto releases = result.value();
+        const auto& releases = result.value();
+        if (!catalogId.isEmpty()) {
+            const auto* source = catalogEntry(catalogId);
+            const auto selected = source ? catalogRelease(*source, releases) : std::nullopt;
+            if (!selected) {
+                self->showFailure(makeError(ErrorCode::ConfigConflict, desktopText("extensions.catalogMismatch").toStdString()),
+                    [self, url, catalogId] { if (self) self->findGitHub(url, catalogId); });
+                return;
+            }
+            self->previewGitHub(*selected, true);
+            return;
+        }
         if (releases.size() == 1) {
             self->previewGitHub(releases.front());
             return;
@@ -1353,7 +1370,7 @@ void ExtensionDialog::showDownloadProgress(qint64 received, qint64 total)
         downloadProgress_->setValue(downloadPercent(received, total));
 }
 
-void ExtensionDialog::previewGitHub(const ExtensionRelease& release)
+void ExtensionDialog::previewGitHub(const ExtensionRelease& release, bool catalogInstall)
 {
     const auto candidate = release;
     item_.reset();
@@ -1367,12 +1384,19 @@ void ExtensionDialog::previewGitHub(const ExtensionRelease& release)
     host->previewGitHub(candidate, [cancelled] { return cancelled->load(); },
         [self, ticket, cancelled](qint64 received, qint64 total) {
             if (self && self->presentation_ == ticket && !cancelled->load()) self->showDownloadProgress(received, total);
-        }).thenOn(scheduler_, [self, ticket, candidate](const Result<ExtensionPreview>& result) {
-            if (!self) return;
-            self->completePreview(ticket, result, {}, {}, [self, candidate] {
-                if (self) self->previewGitHub(candidate);
-            });
-    });
+        }).thenOn(scheduler_, [self, ticket, candidate, catalogInstall](const Result<ExtensionPreview>& result) {
+            if (!self || ticket != self->presentation_) return;
+            const auto retry = [self, candidate, catalogInstall] {
+                if (self) self->previewGitHub(candidate, catalogInstall);
+            };
+            // 发现入口只授权当前缺失的登记项，不能在下载期间变成别的插件或已有包的覆盖操作。
+            if (catalogInstall && result.hasValue() && !matchesUpdate(result.value(), candidate, {}, {})) {
+                self->completePreview(ticket, Result<ExtensionPreview>::failure(makeError(ErrorCode::ConfigConflict,
+                    desktopText("extensions.catalogMismatch").toStdString())), candidate.moduleId, {}, retry);
+                return;
+            }
+            self->completePreview(ticket, result, candidate.moduleId, {}, retry);
+        });
 }
 
 void ExtensionDialog::startPackageUpdate(const ExtensionItem& installed, const ExtensionRelease& release, bool automatic)

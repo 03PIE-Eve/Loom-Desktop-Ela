@@ -3,6 +3,7 @@
  */
 #include "extension_apps_p.hpp"
 #include "extension_actions_p.hpp"
+#include "extension_catalog_p.hpp"
 #include "workbench_symbol_p.hpp"
 #include <ElaTheme.h>
 #include <QAction>
@@ -99,14 +100,14 @@ bool validExtensionFolders(const QJsonValue& folders)
 class AppTile final : public QAbstractButton {
 public:
     /** @brief 图标和文件夹均属于同一个首页布局。 */
-    AppTile(ExtensionApps* owner, const QString& key, bool group)
-        : QAbstractButton(owner), id(key), folder(group)
+    AppTile(ExtensionApps* owner, const QString& key, bool group, bool catalog)
+        : QAbstractButton(owner), id(key), folder(group), catalog_(catalog)
     {
-        setObjectName(group ? "PluginRuntimeAppFolder" : "PluginRuntimeAppIcon");
+        setObjectName(catalog ? "PluginRuntimeCatalogApp" : group ? "PluginRuntimeAppFolder" : "PluginRuntimeAppIcon");
         setProperty(group ? "PluginRuntimeFolderName" : "PluginRuntimeExtensionId", id);
-        setFixedSize(tileWidth - 4, 102);
+        setFixedSize(tileWidth - 4, catalog ? 114 : 102);
         setFocusPolicy(Qt::StrongFocus);
-        setAcceptDrops(true);
+        setAcceptDrops(!catalog);
         setCursor(Qt::PointingHandCursor);
         connect(eTheme, &ElaTheme::themeModeChanged, this, [this] { update(); });
         hold_.setSingleShot(true);
@@ -123,6 +124,11 @@ public:
         item = value;
         setAccessibleName(item.name);
         QStringList lines{item.name, item.id, item.version, item.state};
+        if (catalog_) {
+            const auto* source = catalogEntry(item.id);
+            catalogAction_ = desktopText(source && source->online ? "extensions.install" : "extensions.installLocalCatalog");
+            lines << item.publisher << item.repository << catalogAction_;
+        }
         if (item.update) lines << extensionPackageDescription(ExtensionAction::Update, item.update);
         lines.removeAll(QString{});
         setToolTip(lines.join(QLatin1Char('\n')));
@@ -181,7 +187,7 @@ protected:
                     QString::number(downloadPercent(update.received, update.total)) + QLatin1Char('%');
             }
         }
-        const auto badge = broken ? QStringLiteral("!") : pending ? QStringLiteral("↻") :
+        const auto badge = catalog_ ? QStringLiteral("+") : broken ? QStringLiteral("!") : pending ? QStringLiteral("↻") :
             !progress.isEmpty() ? progress : updates ? QString::number(updates) : QString{};
         painter.setPen(Qt::NoPen);
         if (!badge.isEmpty()) {
@@ -203,6 +209,11 @@ protected:
         painter.setPen(ink);
         const auto title = painter.fontMetrics().elidedText(accessibleName(), Qt::ElideRight, width() - 10);
         painter.drawText(QRect(5, 69, width() - 10, 25), Qt::AlignCenter | Qt::TextSingleLine, title);
+        if (catalog_) {
+            painter.setPen(accent);
+            painter.drawText(QRect(5, 89, width() - 10, 21), Qt::AlignCenter | Qt::TextSingleLine,
+                             painter.fontMetrics().elidedText(catalogAction_, Qt::ElideRight, width() - 10));
+        }
     }
     /** @brief 右键或系统菜单键在同一位置打开操作。 */
     void contextMenuEvent(QContextMenuEvent* event) override
@@ -230,7 +241,7 @@ protected:
         if (!isDown() || (event->pos() - press_).manhattanLength() < QApplication::startDragDistance()) return;
         hold_.stop();
         setDown(false);
-        if (folder) return;
+        if (folder || catalog_) return;
         auto* drag = new QDrag(this);
         auto* mime = new QMimeData;
         mime->setData(format, {});
@@ -271,6 +282,8 @@ private:
         destination.moveCenter(target.center());
         painter.drawPixmap(destination, pixmap_);
     }
+    bool catalog_;
+    QString catalogAction_;
     QPoint press_;
     QTimer hold_;
     QPixmap pixmap_;
@@ -280,7 +293,7 @@ ExtensionApps::ExtensionApps(QAction* preference, QWidget* parent)
     : QWidget(parent), preference_(preference), grid_(new QGridLayout(this)),
       heading_(new QWidget(this)), caption_(new QLabel(heading_)), menu_(new QToolButton(heading_))
 {
-    setObjectName("PluginRuntimeExtensionApps");
+    setObjectName(preference ? "PluginRuntimeExtensionApps" : "PluginRuntimeExtensionCatalog");
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
     grid_->setContentsMargins(0, 0, 0, 0);
     grid_->setSpacing(4);
@@ -303,6 +316,7 @@ ExtensionApps::ExtensionApps(QAction* preference, QWidget* parent)
 
 QString ExtensionApps::folderFor(const QString& id) const
 {
+    if (!preference_) return {};
     const auto saved = preference_->data().toJsonObject();
     for (auto it = saved.begin(); it != saved.end(); ++it)
         if (it.value().toArray().contains(id)) return it.key();
@@ -318,9 +332,10 @@ void ExtensionApps::sync(const std::vector<const ExtensionItem*>& ordered, bool 
     auto oldApps = std::exchange(apps_, {});
     auto oldFolders = std::exchange(folders_, {});
     const auto acquire = [this](const QString& key, bool group) {
-        auto* tile = new AppTile(this, key, group);
+        auto* tile = new AppTile(this, key, group, !preference_);
         connect(tile, &QAbstractButton::clicked, this, [this, tile] {
-            if (tile->folder) expand(expanded_ == tile->id ? QString{} : tile->id);
+            if (!preference_ && request) request(tile->id, ExtensionAction::Install);
+            else if (tile->folder) expand(expanded_ == tile->id ? QString{} : tile->id);
             else if (inspect) inspect(tile->id);
         });
         tile->popup = [this, tile](const QPoint& point) { showActions(tile, point); };
@@ -467,6 +482,14 @@ void ExtensionApps::showActions(AppTile* tile, const QPoint& position)
     menu->setAttribute(Qt::WA_DeleteOnClose);
     menu->setObjectName("PluginRuntimeAppActions");
     const auto id = tile->id;
+    if (!preference_) {
+        menu->addAction(menuText(tile->item.repository))->setEnabled(false);
+        menu->addAction(desktopText("extensions.install"), this, [this, id] {
+            if (request) request(id, ExtensionAction::Install);
+        });
+        menu->popup(position);
+        return;
+    }
     const auto group = preference_->data().toJsonObject();
     if (tile->folder) {
         const auto ids = group.value(id).toVariant().toStringList();

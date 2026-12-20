@@ -88,8 +88,8 @@ private:
     void reloadItem(QString id, bool committed = false);
     void applyInventory(const QString& id, const std::vector<ExtensionItem>& inventory, bool committed = false);
     void previewFile(const QString& path, const QString& expectedId, const QString& legacyPlugin);
-    void findGitHub(const QString& url);
-    void previewGitHub(const ExtensionRelease& release);
+    void findGitHub(const QString& url, const QString& catalogId = {});
+    void previewGitHub(const ExtensionRelease& release, bool catalogInstall = false);
     void showCompanions();
     void completePreview(quint64 ticket, const Result<ExtensionPreview>& result, const QString& expectedId,
                          const QString& legacyPlugin, std::function<void()> retry);

@@ -8,6 +8,7 @@
 #include "extension_actions_p.hpp"
 #include "home_p.hpp"
 #include "extension_apps_p.hpp"
+#include "extension_catalog_p.hpp"
 #include "start_backdrop_p.hpp"
 #include "theme_palette_p.hpp"
 #include <QMenu>
@@ -886,6 +887,9 @@ HomePage::HomePage()
     apps_->request = [this](const QString& id, ExtensionAction action) { requestCardAction(id, action); };
     layout->addWidget(apps_);
     layout->addWidget(cards_);
+    catalog_ = new ExtensionApps(nullptr, content);
+    catalog_->request = apps_->request;
+    layout->addWidget(catalog_);
     empty_ = new QWidget(content);
     empty_->setObjectName("PluginRuntimeEmptyInstances");
     emptyRow_ = new QBoxLayout(QBoxLayout::LeftToRight, empty_);
@@ -1187,6 +1191,11 @@ void HomePage::applyExtensionFilter(bool layoutChanged)
     const auto terms = query.split(QLatin1Char(' '), Qt::SkipEmptyParts);
     const bool filterCategory = query.startsWith(QStringLiteral("category:"), Qt::CaseInsensitive);
     const auto category = query.mid(9).trimmed();
+    const auto matchesTerms = [&](const QString& text) {
+        return std::all_of(terms.begin(), terms.end(), [&](const QString& term) {
+            return text.contains(term, Qt::CaseInsensitive);
+        });
+    };
     const bool applications = showDetails_ && !uninstalled && appLayout_->isChecked();
     QHash<QString, const ExtensionItem*> candidates;
     if (applications)
@@ -1203,9 +1212,7 @@ void HomePage::applyExtensionFilter(bool layoutChanged)
         if (applications && !terms.isEmpty()) text += QLatin1Char('\n') + apps_->folderFor(id);
         const bool matches = card->property("PluginRuntimeUninstalled").toBool() == uninstalled && (filterCategory
             ? card->property("PluginRuntimeExtensionCategories").toStringList().contains(category, Qt::CaseInsensitive)
-            : std::all_of(terms.begin(), terms.end(), [&](const QString& term) {
-            return text.contains(term, Qt::CaseInsensitive);
-            }));
+            : matchesTerms(text));
         const auto* app = candidates.value(id);
         if (app && matches) visibleApps.push_back(app);
         const bool visible = matches && !app;
@@ -1214,7 +1221,15 @@ void HomePage::applyExtensionFilter(bool layoutChanged)
         card->setVisible(visible);
     }
     if (applications || !apps_->isHidden()) apps_->sync(visibleApps, !terms.isEmpty(), canRestart_);
-    const bool hasMatch = hasCards || !visibleApps.empty();
+    std::vector<const ExtensionItem*> discoverable;
+    if (uninstalled && !filterCategory && requestExtensionAction_) {
+        for (const auto* entry : discoverExtensions(extensions_)) {
+            const QStringList fields{entry->name, entry->publisher, entry->id, entry->pluginId, entry->repository};
+            if (matchesTerms(fields.join(QLatin1Char('\n')))) discoverable.push_back(entry);
+        }
+    }
+    if (!discoverable.empty() || !catalog_->isHidden()) catalog_->sync(discoverable, true, false);
+    const bool hasMatch = hasCards || !visibleApps.empty() || !discoverable.empty();
     layoutChanged |= installCard_->isHidden() == uninstalled;
     installCard_->setVisible(uninstalled);
     cards_->setVisible(hasCards || uninstalled);

@@ -1222,6 +1222,7 @@ void extensionChangelog();
 void extensionFeatures();
 void onlineExtensions();
 void folderUpdates();
+void extensionCatalogFlow();
 void githubAccount();
 void githubAccountSelection();
 void parallelExtensionUpdates(bool manualRequests);
@@ -1250,6 +1251,8 @@ int main(int argc, char** argv)
             extensionFeatures();
         else if (name == "online_extensions")
             onlineExtensions();
+        else if (name == "extension_catalog")
+            extensionCatalogFlow();
         else if (name == "folder_updates")
             folderUpdates();
         else if (name == "github_account")
