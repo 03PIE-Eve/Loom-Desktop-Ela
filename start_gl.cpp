@@ -6,10 +6,13 @@
 #include <cmath>
 #include <QGuiApplication>
 #include <algorithm>
+#include <array>
+#include <iterator>
 
 namespace plugin_runtime::ui::detail {
 namespace {
 #include "start_shaders.inc"
+constexpr double rotation = -4. * 3.141592653589793 / 180.;
 
 /** @brief 兼容 Qt 动态选择的桌面 OpenGL 和 ANGLE。 */
 bool buildProgram(QOpenGLShaderProgram& program, const char* fragment)
@@ -41,7 +44,43 @@ bool StartGl::initialize()
     guide_.setWrapMode(QOpenGLTexture::ClampToEdge);
     guide_.setMinMagFilters(QOpenGLTexture::Linear, QOpenGLTexture::Linear);
     guide_.allocateStorage(QOpenGLTexture::RGBA, QOpenGLTexture::UInt8);
-    return guide_.isStorageAllocated() && gl->glGetError() == GL_NO_ERROR;
+    if (!guide_.isStorageAllocated() || gl->glGetError() != GL_NO_ERROR) return false;
+
+    // 一些驱动可以编译着色器，却算错四维噪声。首次绑定时只读回一行，不影响后续帧。
+    QOpenGLVertexArrayObject::Binder vao(&triangle_);
+    if (!drawField(5.329, 0.f, 0.f, nullptr)) return false;
+    // Loom Liquid 1.1 的 v83 流场样本，y=76，x 从 12 起每隔 32 像素一组亮度和流向。
+    constexpr int samples[][3]{{6,119,103}, {40,108,157}, {71,123,142}, {24,164,134}, {88,3,119}};
+    std::array<GLubyte, 152 * 4> row{};
+    gl->glReadPixels(0, 76, 152, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
+    for (size_t i = 0; i < std::size(samples); ++i)
+        for (size_t channel = 0; channel < 3; ++channel)
+            if (std::abs(row[4 * (12 + 32 * i) + channel] - samples[i][channel]) > 2) return false;
+    return gl->glGetError() == GL_NO_ERROR;
+}
+
+bool StartGl::drawField(double phase, float weave, float offset, const QImage* guide)
+{
+    auto* gl = QOpenGLContext::currentContext()->functions();
+    gl->glDisable(GL_BLEND);
+    gl->glDisable(GL_DEPTH_TEST);
+    gl->glDisable(GL_SCISSOR_TEST);
+    gl->glDisable(GL_DITHER);
+    gl->glActiveTexture(GL_TEXTURE0);
+    if (!field_.bind() || !flow_.bind()) return false;
+    gl->glViewport(0, 0, flow_.width(), flow_.height());
+    guide_.bind();
+    if (guide) {
+        // 引导图的颜色与采样无关。直接上传 Qt 的预乘图像，只取第 4 个字节的透明度。
+        gl->glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, guide->width(), guide->height(),
+                            GL_RGBA, GL_UNSIGNED_BYTE, guide->constBits());
+    }
+    field_.setUniformValue("uGuide", 0);
+    field_.setUniformValue("uPhase", float(std::cos(phase)), float(std::sin(phase)));
+    field_.setUniformValue("uFoldCenter", -float(std::sin(rotation)) * offset, float(std::cos(rotation)) * offset);
+    field_.setUniformValue("uIdle", weave);
+    gl->glDrawArrays(GL_TRIANGLES, 0, 3);
+    return true;
 }
 
 bool StartGl::draw(QImage& image, const StartMotion& motion, QSize viewport, double ratio,
@@ -63,7 +102,6 @@ bool StartGl::draw(QImage& image, const StartMotion& motion, QSize viewport, dou
     const StartLayout layout(motion, viewport, readingBottom);
     const auto w = viewport.width();
     const float offset = float(.10 * layout.virtualHeight / layout.artHeight);
-    constexpr double rotation = -4. * 3.141592653589793 / 180.;
     // 旋转前后都以网格中心为原点。外扩一格包住浮点舍入和奇数视口。
     const auto halfHeight = std::max(layout.centerY, viewport.height() - layout.centerY);
     const double c = std::cos(rotation), s = std::abs(std::sin(rotation));
@@ -80,25 +118,9 @@ bool StartGl::draw(QImage& image, const StartMotion& motion, QSize viewport, dou
         if (!cells_->isValid()) return false;
     }
     QOpenGLVertexArrayObject::Binder vao(&triangle_);
-    gl->glDisable(GL_BLEND);
-    gl->glDisable(GL_DEPTH_TEST);
-    gl->glDisable(GL_SCISSOR_TEST);
-    gl->glDisable(GL_DITHER);
-    gl->glActiveTexture(GL_TEXTURE0);
-    if (!field_.bind() || !flow_.bind()) return false;
-    gl->glViewport(0, 0, flow_.width(), flow_.height());
-    guide_.bind();
-    if (layout.weave > 0) {
-        // 引导图的颜色与采样无关。直接上传 Qt 的预乘图像，只取第 4 个字节的透明度。
-        const auto& guide = knot_.render(motion.weaveSeconds, w, layout.virtualHeight, motion.chatMix);
-        gl->glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, guide.width(), guide.height(),
-                            GL_RGBA, GL_UNSIGNED_BYTE, guide.constBits());
-    }
-    field_.setUniformValue("uGuide", 0);
-    field_.setUniformValue("uPhase", float(std::cos(motion.phase)), float(std::sin(motion.phase)));
-    field_.setUniformValue("uFoldCenter", -float(std::sin(rotation)) * offset, float(std::cos(rotation)) * offset);
-    field_.setUniformValue("uIdle", layout.weave);
-    gl->glDrawArrays(GL_TRIANGLES, 0, 3);
+    const auto* guide = layout.weave > 0
+        ? &knot_.render(motion.weaveSeconds, w, layout.virtualHeight, motion.chatMix) : nullptr;
+    if (!drawField(motion.phase, float(layout.weave), offset, guide)) return false;
     if (!dots_.bind()) return false;
     gl->glBindTexture(GL_TEXTURE_2D, flow_.texture());
     dots_.setUniformValue("uField", 0);
@@ -107,7 +129,7 @@ bool StartGl::draw(QImage& image, const StartMotion& motion, QSize viewport, dou
     dots_.setUniformValue("uCenterY", float(layout.centerY));
     dots_.setUniformValue("uSpreadX", float(layout.spread));
     dots_.setUniformValue("uOpen", float(motion.openness));
-    dots_.setUniformValue("uWeave", layout.weave);
+    dots_.setUniformValue("uWeave", float(layout.weave));
     dots_.setUniformValue("uChromatic", float(motion.chromatic));
     dots_.setUniformValue("uDark", int(dark));
     dots_.setUniformValue("uCellOrigin", cache ? float(nx) : 0.f, cache ? float(ny) : 0.f);

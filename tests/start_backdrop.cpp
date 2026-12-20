@@ -10,6 +10,7 @@
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QTest>
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -62,6 +63,26 @@ int coverage(const QImage& image)
             if (qAlpha(line[x]) > 51) ++count;
     }
     return count;
+}
+
+/** @brief 统计包含亚像素边缘的总墨量。 */
+int opacity(const QImage& frame)
+{
+    int sum = 0;
+    for (int y = 0; y < frame.height(); ++y)
+        for (int x = 0; x < frame.width(); ++x) sum += qAlpha(frame.pixel(x, y));
+    return sum;
+}
+
+/** @brief 在透明画布上分别检查绳结的轮廓与填充。 */
+QImage render(KnotFrame state, bool dark = true)
+{
+    QImage frame(192, 96, QImage::Format_ARGB32_Premultiplied);
+    frame.fill(Qt::transparent);
+    QPainter painter(&frame);
+    state.paint(painter, frame.rect(), dark);
+    painter.end();
+    return frame;
 }
 
 /** @brief 验证 CPU 后端的尺寸、阅读区、亮色和暗色。 */
@@ -183,6 +204,66 @@ class BackdropTests : public QObject {
 private Q_SLOTS:
     /** @brief 检查相位和过渡。 */
     void phases() { timing(); }
+    /** @brief 按 Loom Liquid 1.1 的 v83.csv 回放 17 秒，切换活动时不重置相位。 */
+    void liquidReference()
+    {
+        StartMotion motion;
+        int frame = 0;
+        const auto advance = [&](int target, StartActivity state) {
+            for (; frame < target; ++frame) motion.advance(1. / 60., state, false);
+        };
+        const auto check = [&](double phase, double speed, double height, double center) {
+            const StartLayout layout(motion, {1120, 720}, 622);
+            QVERIFY(std::abs(motion.phase - phase) < 1e-8);
+            QVERIFY(std::abs(motion.speed - speed) < 1e-8);
+            QVERIFY(std::abs(layout.virtualHeight - height) < 1e-8);
+            QVERIFY(std::abs(layout.centerY - center) < 1e-8);
+        };
+        advance(180, StartActivity::Idle);
+        check(.91, .19, 550., 338.5);
+        advance(205, StartActivity::Work);
+        check(1.22421990196, 1.16768428108, 631.57945586143, 359.18279145663);
+        advance(420, StartActivity::Work);
+        advance(600, StartActivity::Approval);
+        check(2.00915576328, .08856723331, 720., 381.6);
+        advance(780, StartActivity::Work);
+        check(.35853304701, 1.79499063928, 720., 381.6);
+        advance(820, StartActivity::Idle);
+        check(.98734876651, .46429564928, 596.54618344440, 350.30082650855);
+        advance(1020, StartActivity::Idle);
+        check(1.72417480147, .19003998996, 550.00140643437, 338.50035657248);
+        QVERIFY(std::abs(motion.weaveSeconds - 3.45) < 1e-8);
+    }
+    /** @brief 对照参考第 485 帧的平均通道极差，保留 Qt 预乘取整和 CPU 点阵边缘的余量。 */
+    void reflection()
+    {
+        StartLiquid cpu;
+        StartMotion motion;
+        motion.openness = 1.;
+        motion.phase = 1.804253043519271;
+        const QSize viewport(1120, 720);
+        const auto contrast = [&](double strength) {
+            motion.chromatic = strength;
+            QImage layer, frame(viewport, QImage::Format_RGB32);
+            cpu.render(layer, motion, viewport, 1., true, 622);
+            frame.fill(QColor(27, 28, 31));
+            QPainter painter(&frame);
+            painter.drawImage(0, 0, layer);
+            painter.end();
+            double sum = 0.;
+            for (int y = 0; y < frame.height(); ++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(frame.constScanLine(y));
+                for (int x = 0; x < frame.width(); ++x) {
+                    const auto range = std::minmax({qRed(row[x]) - 27, qGreen(row[x]) - 28, qBlue(row[x]) - 31});
+                    sum += range.second - range.first;
+                }
+            }
+            return sum / (frame.width() * frame.height());
+        };
+        QVERIFY(std::abs(contrast(.25) - 2.053) < .3);
+        QVERIFY(std::abs(contrast(.50) - 3.953) < .3);
+        QVERIFY(std::abs(contrast(.92) - 6.250) < .3);
+    }
     /** @brief 同一个 33 毫秒区间的两帧必须有不同的波峰，回到相同相位应逐像素一致。 */
     void highlights()
     {
@@ -195,22 +276,13 @@ private Q_SLOTS:
         QCOMPARE(read(.017), next);
         QCOMPARE(read(0.), read(8.));
     }
-    /** @brief 两轮的领头股互换，安装和处理在同一终点成结。 */
+    /** @brief 两轮的领头股互换，收回后不留下安装进度的轮廓。 */
     void growth()
     {
-        const auto render = [](KnotFrame state, bool dark = true) {
-            QImage frame(192, 96, QImage::Format_ARGB32_Premultiplied);
-            frame.fill(Qt::transparent);
-            QPainter painter(&frame);
-            state.paint(painter, frame.rect(), dark);
-            painter.end();
-            return frame;
-        };
         const auto empty = render(KnotFrame::growth(0));
-        const auto full = render(KnotFrame::installation(1.));
+        const auto full = render(KnotFrame::growth(2070));
         QCOMPARE(coverage(empty), 0);
         QVERIFY(coverage(full) > 3500);
-        QCOMPARE(render(KnotFrame::growth(2070)), full);
         QCOMPARE(render(KnotFrame::growth(2659)), full);
         QCOMPARE(render(KnotFrame::growth(4140)), empty);
         QCOMPARE(render(KnotFrame::growth(4240)), empty);
@@ -225,14 +297,38 @@ private Q_SLOTS:
             QCOMPARE(a.second, b.first);
             QVERIFY(a.first >= 0 && a.first <= 1 && a.second >= 0 && a.second <= 1);
         }
+    }
+    /** @brief 安装从空心轮廓开始，填充只覆盖已经走过的轮廓。 */
+    void installation()
+    {
+        const auto track = render(KnotFrame::installation(0));
+        const auto light = render(KnotFrame::installation(0), false);
+        const auto full = render(KnotFrame::installation(1.));
+        QVERIFY(coverage(track) > 0 && coverage(track) < coverage(full) / 2);
+        QCOMPARE(coverage(light), coverage(track));
+        QVERIFY(light != track);
         const auto mid = KnotFrame::installation(.49);
         QCOMPARE(mid.first, 1.);
         QCOMPARE(mid.second, 0.);
-        QCOMPARE(render(KnotFrame::installation(-1)), empty);
+        QCOMPARE(render(KnotFrame::installation(-1)), track);
         QCOMPARE(render(KnotFrame::installation(2)), full);
         QVERIFY(coverage(render(KnotFrame::installation(.12))) < coverage(render(mid)));
         QVERIFY(coverage(render(mid)) < coverage(render(KnotFrame::installation(.77))));
         QVERIFY(render(mid) != render(KnotFrame::growth(970)));
+        const auto fill = render(KnotFrame::growth(2070));
+        const auto half = render(mid);
+        // 换股和收尾不应因突然撤掉裁剪而使整股增亮。
+        const int tolerance = (opacity(full) - opacity(track)) / 1000;
+        QVERIFY(std::abs(opacity(render(KnotFrame::installation(.489999))) - opacity(half)) < tolerance);
+        QVERIFY(std::abs(opacity(render(KnotFrame::installation(.999999))) - opacity(full)) < tolerance);
+        for (int y = 0; y < track.height(); ++y) {
+            for (int x = 0; x < track.width(); ++x) {
+                const int alpha = qAlpha(track.pixel(x, y));
+                QVERIFY(alpha <= 118);
+                QVERIFY(qAlpha(half.pixel(x, y)) >= alpha);
+                QVERIFY(qAlpha(full.pixel(x, y)) >= std::max(alpha, qAlpha(fill.pixel(x, y))));
+            }
+        }
     }
     /** @brief 活动、审批和撤销同步处理标记，动态背景停止时仍能辨识完整结。 */
     void processing()
@@ -259,6 +355,35 @@ private Q_SLOTS:
         backdrop.watch(nullptr);
         QTRY_VERIFY(corner() != busy);
     }
+    /** @brief 逐点上报与合并上报共用同一时间轴，停顿不虚增，重置不留旧帧。 */
+    void progressTimeline()
+    {
+        InstallMotion batch, stream;
+        batch.report(99, 0, true);
+        double previous = 0.;
+        for (int step = 0; step < 99; ++step) {
+            const auto now = step * InstallMotion::frameMs;
+            stream.report(step + 1, now, true);
+            const auto shown = stream.sample(now);
+            QCOMPARE(shown, batch.sample(now));
+            if (step) QVERIFY(shown > previous && shown - previous < .0101);
+            QVERIFY(shown <= (step + 1) / 100.);
+            previous = shown;
+        }
+        QCOMPARE(stream.sample(2000), .99);
+        QVERIFY(!stream.active());
+        QCOMPARE(stream.sample(8000), .99);
+        stream.report(100, 8000, true);
+        QCOMPARE(stream.sample(8135), .995);
+        QCOMPARE(stream.sample(8270), 1.);
+        QVERIFY(!stream.active());
+        batch.report(0, 1600, true);
+        QCOMPARE(batch.sample(1600), 0.);
+        QVERIFY(!batch.active());
+        batch.report(67, 1650, false);
+        QCOMPARE(batch.sample(1650), .67);
+        QVERIFY(!batch.active());
+    }
     /** @brief 安装状态可读值不等待补间，减少动效和重新打开不继承旧百分比。 */
     void progress()
     {
@@ -270,10 +395,26 @@ private Q_SLOTS:
         window.show();
         QTest::qWait(25);
         const auto waiting = mark.grab().toImage();
+        QImage ink(waiting.size(), QImage::Format_ARGB32_Premultiplied);
+        ink.setDevicePixelRatio(mark.devicePixelRatioF());
+        const auto read = [&] {
+            ink.fill(Qt::transparent);
+            mark.render(&ink, {}, {}, QWidget::DrawChildren);
+            return opacity(ink);
+        };
+        const int empty = read();
+        QVERIFY(coverage(ink) > 32);
         mark.setRange(0, 100);
+        mark.setValue(0);
+        QCOMPARE(mark.grab().toImage(), waiting);
+        paints_ = 0;
+        mark.installEventFilter(this);
         mark.setValue(49);
         QCOMPARE(mark.value(), 49);
-        QTRY_VERIFY(mark.grab().toImage() != waiting);
+        // 只计控件主动请求的绘制，抓图自身也会触发绘制事件。
+        QTRY_VERIFY(paints_ > 4);
+        mark.removeEventFilter(this);
+        QVERIFY(mark.grab().toImage() != waiting);
         mark.setValue(99);
         QCOMPARE(mark.value(), 99);
         mark.hide();
@@ -283,6 +424,17 @@ private Q_SLOTS:
         const auto full = mark.grab().toImage();
         mark.setValue(49);
         QVERIFY(mark.grab().toImage() != full);
+        // 在标题栏的真实尺寸逐点检查，下穿另一股时也要看得出进度变化。
+        mark.setValue(0);
+        QCOMPARE(read(), empty);
+        int previous = empty;
+        for (int percent = 1; percent <= 100; ++percent) {
+            mark.setValue(percent);
+            const int current = read();
+            QVERIFY2(current > previous, qPrintable(QString::number(percent)));
+            previous = current;
+        }
+        QCOMPARE(mark.grab().toImage(), full);
         mark.setRange(0, 0);
         mark.setValue(0);
         QCOMPARE(mark.grab().toImage(), waiting);
@@ -313,7 +465,7 @@ private Q_SLOTS:
     }
     /** @brief 检查会话视图切换。 */
     void views() { binding(); }
-    /** @brief 切换或清除宿主壁纸时，插件区随背景更新并恢复原型底色。 */
+    /** @brief 主题和壁纸由宿主合成，减少透明度时也沿用宿主选择的实色。 */
     void wallpaper()
     {
         QWidget host;
@@ -324,29 +476,27 @@ private Q_SLOTS:
         backdrop.setGeometry(host.rect());
         backdrop.place(105, true);
         auto palette = host.palette();
-        palette.setColor(QPalette::Window, QColor(27, 28, 31));
+        // 前景使用独立的深色调色板，不能用它覆盖宿主已经绘制的背景。
+        palette.setColor(QPalette::Window, Qt::black);
         backdrop.setPalette(palette);
-        const auto sample = [&] {
+        const auto sample = [&](const QColor& color) {
+            palette.setColor(QPalette::Window, color);
+            host.setPalette(palette);
             const auto frame = host.grab().toImage();
             return frame.pixelColor(frame.width() / 2, frame.height() * 9 / 10);
         };
-        const QColor blue(55, 78, 240), red(238, 75, 57);
-        palette.setColor(QPalette::Window, blue);
-        host.setPalette(palette);
+        const QColor theme(48, 60, 82), blue(55, 78, 240), red(238, 75, 57);
         host.show();
-        const auto original = sample();
-        QVERIFY(original != blue);
+        QCOMPARE(sample(theme), theme);
         host.setProperty("PluginRuntimeWallpaperVisible", true);
-        QTRY_COMPARE(sample(), blue);
-        palette.setColor(QPalette::Window, red);
-        host.setPalette(palette);
-        QTRY_COMPARE(sample(), red);
+        QCOMPARE(sample(blue), blue);
+        QCOMPARE(sample(red), red);
         host.setProperty("PluginRuntimeReducedTransparency", true);
-        QTRY_COMPARE(sample(), QColor(37, 37, 37));
+        QCOMPARE(sample(theme), theme);
         host.setProperty("PluginRuntimeReducedTransparency", false);
-        QTRY_COMPARE(sample(), red);
+        QCOMPARE(sample(red), red);
         host.setProperty("PluginRuntimeWallpaperVisible", false);
-        QTRY_COMPARE(sample(), original);
+        QCOMPARE(sample(theme), theme);
     }
     /** @brief 核对最终合成亮度与阅读区重心，避免独立图层正确却被二次压暗或遮挡。 */
     void composition()
@@ -354,6 +504,7 @@ private Q_SLOTS:
         QWidget host, view;
         host.resize(800, 480);
         auto colors = host.palette();
+        // 沿用 v83 深色参考帧的基底，单独比较 CPU 与 GL 的点阵亮度。
         const QColor base(27, 28, 31);
         colors.setColor(QPalette::Window, base);
         host.setPalette(colors);
@@ -366,14 +517,14 @@ private Q_SLOTS:
         host.show();
         const auto ratio = backdrop.devicePixelRatioF();
         struct Sample { double weight, x, y; };
-        const auto measure = [ratio](QImage image) {
+        const auto measure = [ratio, base](QImage image) {
             Sample sum{};
             image = image.convertToFormat(QImage::Format_RGB32);
             for (int y = 0; y < image.height() - 2; ++y) {
                 const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
                 for (int x = 0; x < image.width(); ++x) {
-                    const double intensity = std::abs(qRed(row[x]) - 27) + std::abs(qGreen(row[x]) - 28)
-                                           + std::abs(qBlue(row[x]) - 31);
+                    const double intensity = std::abs(qRed(row[x]) - base.red()) + std::abs(qGreen(row[x]) - base.green())
+                                           + std::abs(qBlue(row[x]) - base.blue());
                     sum.weight += intensity;
                     sum.x += intensity * x;
                     sum.y += intensity * y;
@@ -395,7 +546,7 @@ private Q_SLOTS:
             painter.end();
             return measure(composed);
         };
-        const auto sample = [&] { return measure(backdrop.grab().toImage()); };
+        const auto sample = [&] { return measure(host.grab().toImage()); };
         const auto idle = expected(StartActivity::Idle);
         QTRY_VERIFY(sample().weight > idle.weight * .88);
         const auto normal = sample();
@@ -544,7 +695,7 @@ private Q_SLOTS:
             QVERIFY2(achieved, "Expected 60 and 30 background paints per second");
     }
 private:
-    /** @brief 只监听背景自身的原生绘制事件。 */
+    /** @brief 仅统计被测控件自己的绘制事件。 */
     bool eventFilter(QObject*, QEvent* event) override
     {
         if (event->type() == QEvent::Paint) ++paints_;

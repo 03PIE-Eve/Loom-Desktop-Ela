@@ -22,17 +22,21 @@ uint hash4(ivec4 x) {
 float vertex4(ivec4 i,vec4 x){
  float t=max(.60-dot(x,x),0.);
  uint h=hash4(i);vec4 g=vec4(float(h&1u),float((h>>1)&1u),float((h>>2)&1u),float((h>>3)&1u))*2.-1.;
- g[int((h>>4)&3u)]=0.;
+ // 按 Loom Liquid 1.1 的做法用掩码选择分量，避免驱动丢失动态下标写入。
+ uint skip=(h>>4)&3u;
+ g*=vec4(notEqual(uvec4(skip),uvec4(0u,1u,2u,3u)));
  t*=t;return t*t*dot(g,x);
 }
 // 四维单纯形采样，沿相位圆推进时间。
 float simplex4(vec4 p){
  const float F=.3090169944,G=.1381966011;
  vec4 i=floor(p+dot(p,vec4(F))), x=p-i+dot(i,vec4(G));
- vec4 r=vec4(0.);
- for(int a=0;a<4;a++) for(int b=a+1;b<4;b++){
-   if(x[a]>x[b])r[a]+=1.;else r[b]+=1.;
- }
+ // 六次固定比较。坐标相等时排在后面的轴获胜，与 CPU 采样次序一致。
+ vec3 xyz=vec3(greaterThan(x.xxx,x.yzw));
+ vec2 yz=vec2(greaterThan(x.yy,x.zw));
+ float zw=float(x.z>x.w);
+ vec4 r=vec4(xyz.x+xyz.y+xyz.z, 1.-xyz.x+yz.x+yz.y,
+             2.-xyz.y-yz.x+zw, 3.-xyz.z-yz.y-zw);
  vec4 a=step(vec4(3.),r), b=step(vec4(2.),r), c=step(vec4(1.),r);
  ivec4 j=ivec4(i);
  return 30.*(vertex4(j,x)+vertex4(j+ivec4(a),x-a+G)+vertex4(j+ivec4(b),x-b+2.*G)
@@ -155,6 +159,11 @@ void main(){
  float dotMask=1.-smoothstep(radius-aa*.5,radius+aa*.5,d);
  vec3 pixel=vec3(.010,.012,.018)+.033*bands+pow(max(bands,0.),vec3(.93))*dotMask*1.46;
  vec3 reflectRGB=clamp(vec3(.025,.027,.031)+pixel,0.,1.);
+ float saturation=1.+.86*(uChromatic-.50);
+ if(saturation!=1.){
+  float luminance=dot(reflectRGB,vec3(.299,.587,.114));
+  reflectRGB=clamp(mix(vec3(luminance),reflectRGB,saturation),0.,1.);
+ }
  vec3 ink=uDark ? reflectRGB : 1.-reflectRGB;
  // Qt 小端 ARGB32 的内存顺序为 BGRA，省去界面合成时的通道转换。
  outColor=vec4(ink.bgr*alpha,alpha);

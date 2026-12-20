@@ -176,7 +176,6 @@ bool StartBackdrop::eventFilter(QObject* watched, QEvent* event)
     if (event->type() == QEvent::DynamicPropertyChange) {
         const auto name = static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName();
         if (watched == host_ && name == "PluginRuntimeReducedMotion") syncMotion();
-        if (watched == host_ && name == "PluginRuntimeWallpaperVisible") update();
         if (watched == host_ && name == solidProperty) {
             syncMotion();
             update();
@@ -317,17 +316,9 @@ void StartBackdrop::paintSurface(QPainter& painter) const
 void StartBackdrop::paintEvent(QPaintEvent* event)
 {
     QPainter painter(this);
-    const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    const bool solid = window()->property(solidProperty).toBool();
-    const bool wallpaper = !solid && window()->property("PluginRuntimeWallpaperVisible").toBool();
-    if (!wallpaper) painter.fillRect(event->rect(), dark ? QColor(27, 28, 31) : QColor(245, 247, 250));
+    // 窗口已经合成主题、材质或壁纸，页头和抽屉共享同一底图。
     if (!front_.clear.isNull() && artArea().intersects(event->rect())) paintSurface(painter);
     auto ink = palette().color(QPalette::WindowText);
-    if (!wallpaper && (browsing_ || divider_ < height() - 24)) {
-        const auto panel = solid ? (dark ? QColor(37, 37, 37) : QColor(Qt::white))
-                                 : (dark ? QColor(22, 22, 22, 102) : QColor(255, 255, 255, 122));
-        painter.fillRect(0, divider_, width(), height() - divider_, panel);
-    }
     auto border = ink;
     border.setAlpha(42);
     painter.setPen(border);
@@ -335,8 +326,9 @@ void StartBackdrop::paintEvent(QPaintEvent* event)
     // 仅在声明底栏的会话中显示。右端留给处理标记，不覆盖左侧用量或中央手柄。
     if (!browsing_ && activity_ == StartActivity::Work && view_ && width() >= 160 &&
         view_->property("PluginRuntimeStartPageFooter").toInt() == 24) {
+        const bool dark = palette().color(QPalette::Window).lightness() < 128;
         const auto mark = window()->property("PluginRuntimeReducedMotion").toBool()
-            ? KnotFrame::installation(1.) : KnotFrame::growth(processingNs_ / 1000000);
+            ? KnotFrame{1., 1.} : KnotFrame::growth(processingNs_ / 1000000);
         mark.paint(painter, QRectF(width() - 48, height() - 21, 36, 18), dark);
     }
     if (folded_ <= .4) return;

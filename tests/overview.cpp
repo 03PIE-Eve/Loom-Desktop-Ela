@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QLineEdit>
 #include <QLabel>
+#include <QLinearGradient>
 #include <QPushButton>
 #include <QTest>
 #include <QToolButton>
@@ -21,6 +22,46 @@ class OverviewTests final : public QObject {
     Q_OBJECT
 private Q_SLOTS:
     void initTestCase() { eApp->init(); }
+
+    /** @brief 对照同一行的窗口边缘，检查页头、滚动区和会话没有另铺底色。 */
+    void windowSurface()
+    {
+        QWidget host;
+        host.resize(1000, 600);
+        host.setAutoFillBackground(true);
+        host.setProperty("PluginRuntimeReducedMotion", true);
+        HomePage home;
+        home.setParent(&host);
+        home.setGeometry(20, 0, 960, 600);
+        QWidget view;
+        view.setProperty("PluginRuntimeStartPageOverview", true);
+        home.attach(&view, [] { return true; });
+        host.show();
+        auto* drawer = home.findChild<QToolButton*>("PluginRuntimeStartPageDrawer");
+        auto* banner = home.findChild<QWidget*>("PluginRuntimeHomeBanner");
+        QVERIFY(drawer && drawer->isVisible() && banner);
+        QTRY_VERIFY(banner->property("PluginRuntimeStartRenderer").isValid());
+        const auto original = eTheme->getThemeMode();
+        for (const auto mode : {ElaThemeType::Dark, ElaThemeType::Light}) {
+            eTheme->setThemeMode(mode);
+            QLinearGradient material(0, 0, 0, host.height());
+            material.setColorAt(0, mode == ElaThemeType::Dark ? QColor("#344056") : QColor("#dde6f4"));
+            material.setColorAt(1, mode == ElaThemeType::Dark ? QColor("#163c92") : QColor("#fdebd7"));
+            auto colors = host.palette();
+            colors.setBrush(QPalette::Window, material);
+            host.setPalette(colors);
+            for (const bool conversation : {false, true}) {
+                QCOMPARE(view.isVisible(), conversation);
+                const auto image = host.grab().toImage();
+                QVERIFY(!image.isNull());
+                for (const int y : {image.height() / 10, image.height() * 9 / 10})
+                    QCOMPARE(image.pixelColor(image.width() * 9 / 10, y), image.pixelColor(image.width() / 100, y));
+                drawer->click();
+            }
+        }
+        home.detach(&view);
+        eTheme->setThemeMode(original);
+    }
 
     /** @brief 先显示带样式的宿主，再挂载初始主题不同的会话，检查子控件实际颜色。 */
     void lateTheme()

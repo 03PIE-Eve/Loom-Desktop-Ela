@@ -327,8 +327,10 @@ void runOnlineFlows()
     need(platformDownloads == 1 && knot->isVisible() && knot->maximum() == 0 && !dot->isVisible() &&
          knot->mapTo(window, knot->rect().center()) == initialPosition && brandPosition() == initialPosition,
          "the centered download knot is immediately visible while waiting for progress");
-    reportPlatformProgress(63, 100);
-    need(knot->value() == 63 && knot->maximum() == 100, "download progress uses the centered knot");
+    for (int percent = 1; percent <= 63; ++percent) {
+        reportPlatformProgress(percent * 128, 12800);
+        need(knot->value() == percent && knot->maximum() == 100, "each real percentage reaches the centered knot");
+    }
     const auto activateWhileBusy = [&] {
         need(!brand->isEnabled() && !platformReview->isEnabled(), "the update review entries are disabled while updating");
         QTest::mouseClick(brand, Qt::LeftButton);

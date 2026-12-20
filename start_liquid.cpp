@@ -29,9 +29,10 @@ double approach(double from, double to, double step, double threshold)
     return std::abs(next - to) < threshold ? to : next;
 }
 
-float smooth(float low, float high, float x)
+template<class T>
+T smooth(T low, T high, T x)
 {
-    const float t = std::clamp((x - low) / (high - low), 0.f, 1.f);
+    const T t = std::clamp((x - low) / (high - low), T(0), T(1));
     return t * t * (3.f - 2.f * t);
 }
 
@@ -208,6 +209,8 @@ void paintDots(QRgb* bits, QSize size, int begin, int end, const Field& field, f
     const float aa = .70710678f * (cosine - sine) / pitch;
     const float edgeX = std::min(.86f * float(w) / artHeight, 1.04f);
     const float base = std::min(.925f, .89f * smooth(.05f, 1.f, openness) + .60f * weave * (1 - weave));
+    // 先在反射色上调整饱和度，再按当前主题反色和预乘。
+    const float saturation = 1.f + .86f * (dispersion - .50f);
     const int cols = int(std::ceil(std::min(1.08f * spread, (float(w) - sine * 2.f * float(h)) / artHeight) * .5f * density)) + 1;
     const int rows = int(.5f * density) + int(std::ceil(-sine * float(cols)));
 
@@ -234,13 +237,15 @@ void paintDots(QRgb* bits, QSize size, int begin, int end, const Field& field, f
                     const float tx = cosine * dx + sine * dy, ty = sine * dx - cosine * dy;
                     if (tx < -.5f || tx >= .5f || ty < -.5f || ty >= .5f) continue;
                     const float mask = 1 - smooth(dot.radius - aa, dot.radius + aa, std::sqrt(dx*dx + dy*dy));
-                    const auto channel = [&](float low, float high) {
-                        const float value = std::min(1.f, low + high * mask);
+                    const float red = std::min(1.f, .035f + .033f * dot.red + r * mask);
+                    const float green = std::min(1.f, .039f + .033f * dot.green + g * mask);
+                    const float blue = std::min(1.f, .049f + .033f * dot.blue + b * mask);
+                    const float luma = saturation == 1.f ? 0.f : .299f * red + .587f * green + .114f * blue;
+                    const auto channel = [&](float value) {
+                        if (saturation != 1.f) value = std::clamp(mix(luma, value, saturation), 0.f, 1.f);
                         return qRound(float(alpha) * (dark ? value : 1 - value));
                     };
-                    bits[py*w + px] = qRgba(channel(.035f + .033f * dot.red, r),
-                                            channel(.039f + .033f * dot.green, g),
-                                            channel(.049f + .033f * dot.blue, b), alpha);
+                    bits[py*w + px] = qRgba(channel(red), channel(green), channel(blue), alpha);
                 }
             }
         }
@@ -300,8 +305,8 @@ void StartMotion::settle(StartActivity activity, bool browsing, double dispersio
 StartLayout::StartLayout(const StartMotion& motion, QSize viewport, int readingBottom)
 {
     const double w = viewport.width(), h = viewport.height();
-    weave = smooth(0, 1, float(1. - motion.openness));
-    const float room = smooth(500, 580, float(w));
+    weave = smooth(0., 1., 1. - motion.openness);
+    const double room = smooth(500., 580., w);
     const double idleHeight = std::max(245. + 85. * room, std::min(390. + 160. * room, h * (.90 - .02 * room)));
     virtualHeight = h + (idleHeight - h) * weave;
     artHeight = std::min(virtualHeight, w * 1.12);
@@ -333,13 +338,13 @@ void StartLiquid::render(QImage& image, const StartMotion& motion, QSize viewpor
         pool_->setExpiryTimeout(3000);
     }
     bands(pool_.get(), completed_, Field::side, [&](int first, int last) {
-        field.fill(guide, motion.phase, layout.weave, float(.1 * layout.virtualHeight / layout.artHeight), first, last);
+        field.fill(guide, motion.phase, float(layout.weave), float(.1 * layout.virtualHeight / layout.artHeight), first, last);
     });
     image.fill(Qt::transparent);
     auto* bits = reinterpret_cast<QRgb*>(image.bits());
     bands(pool_.get(), completed_, size.height(), [&](int first, int last) {
         paintDots(bits, size, first, last, field, float(layout.artHeight * ratio), float(layout.centerY * ratio),
-                  float(layout.spread), float(motion.openness), layout.weave, dark, float(motion.chromatic));
+                  float(layout.spread), float(motion.openness), float(layout.weave), dark, float(motion.chromatic));
     });
 }
 }
