@@ -753,7 +753,7 @@ void states()
     CHECK(!scene.find<ElaText>("PluginRuntimeHomeEmpty")->isVisible());
     const auto originalCards = scene.window->findChildren<QWidget*>("PluginRuntimePluginCard");
     for (auto card : scene.window->findChildren<QWidget*>("PluginRuntimePluginCard")) {
-        CHECK(card->findChild<ElaText*>("PluginRuntimePluginStateIcon"));
+        CHECK(!card->accessibleDescription().isEmpty() && !card->toolTip().isEmpty());
         CHECK(card->font().family() == QApplication::font().family());
     }
     CHECK(QApplication::font().family() == "Microsoft YaHei");

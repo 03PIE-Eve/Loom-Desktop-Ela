@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QToolButton>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTextEdit>
@@ -245,7 +246,9 @@ void extensionFeatures()
             QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
         }
     });
-    widget<QPushButton>(home, "PluginRuntimeHomeInstallExtension")->click();
+    auto* search = widget<QToolButton>(home, "PluginRuntimeOverviewSearch");
+    if (!search->isChecked()) search->click();
+    widget<QToolButton>(home, "PluginRuntimeHomeInstallExtension")->click();
     expect("preview exposes static declarations", [] { return details() && featureTabs(details())->isTabVisible(featureTab(details())); });
     dialog = details();
     openFeatures(dialog);

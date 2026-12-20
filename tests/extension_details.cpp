@@ -693,24 +693,27 @@ void extensionDetails()
     dialog->close();
     expect("desktop details dismissed", [] { return !visibleDetails(); });
 
-    auto categoryView = child<QComboBox>(home, "PluginRuntimeHomeExtensionCategory");
+    auto categoryView = child<QToolButton>(home, "PluginRuntimeHomeExtensionCategory");
     auto search = child<QLineEdit>(home, "PluginRuntimeHomeExtensionSearch");
     auto installCard = child<QWidget>(home, "PluginRuntimeHomeInstallCard");
     auto localInstall = child<QToolButton>(installCard, "PluginRuntimeHomeInstallFromFile");
     auto linkInstall = child<QToolButton>(installCard, "PluginRuntimeHomeInstallFromGitHub");
-    auto installBanner = child<QPushButton>(home, "PluginRuntimeHomeInstallExtension");
-    require(categoryView->isVisible() && categoryView->count() == 2 &&
-            categoryView->currentText() == QStringLiteral("Installed") &&
-            categoryView->itemText(1) == QStringLiteral("Not Installed") &&
-            boundsIn(home, categoryView).right() < boundsIn(home, search).left() &&
-            boundsIn(home, categoryView).center().y() == boundsIn(home, search).center().y() &&
-            installBanner->isVisible() && !localInstall->isVisible(), "installed category beside the search");
+    auto installBanner = child<QToolButton>(home, "PluginRuntimeHomeInstallExtension");
+    auto magnifier = child<QToolButton>(home, "PluginRuntimeOverviewSearch");
+    require(categoryView->isVisible() && categoryView->isCheckable() && !categoryView->isChecked() &&
+            categoryView->accessibleName() == QStringLiteral("Installed") && magnifier->isVisible() &&
+            !search->isVisible() && !localInstall->isVisible(), "one scope switch next to collapsed search");
+    child<QAction>(window, "PluginRuntimeOpenExtensions")->trigger();
+    expect("extension shortcut opens inline search with install controls", [&] {
+        return search->isVisible() && search->width() > 90 && installBanner->isVisible() &&
+               magnifier->isChecked() && !localInstall->isVisible();
+    });
     const auto cardSize = card(home, desktop.id)->size();
-    categoryView->setCurrentIndex(1);
+    categoryView->setChecked(true);
     expect("not installed shows an install card with both sources", [&] {
         return installCard->isVisible() && installCard->size() == cardSize &&
             localInstall->isVisible() && localInstall->isEnabled() && linkInstall->isVisible() && !linkInstall->isEnabled() &&
-            !card(home, desktop.id) && !installBanner->isVisible() && !search->isEnabled() &&
+            !card(home, desktop.id) && categoryView->accessibleName() == "Not Installed" && !installBanner->isVisible() && search->isEnabled() &&
             !child<QLabel>(home, "PluginRuntimeHomeNoMatchingExtensions")->isVisible();
     });
     const auto fileControl = boundsIn(installCard, localInstall);
@@ -741,7 +744,7 @@ void extensionDetails()
     });
     if (visibleDetails()) visibleDetails()->close();
     expect("return to home after installation", [] { return !visibleDetails(); });
-    categoryView->setCurrentIndex(0);
+    categoryView->setChecked(false);
     expect("installed shows new and existing local cards", [&] {
         return card(home, business.id) && card(home, desktop.id) && !localInstall->isVisible() &&
             installBanner->isVisible() && search->isEnabled();
@@ -752,11 +755,11 @@ void extensionDetails()
     expect("home search matches publisher and plugin identity", [&] {
         return card(home, business.id) && !card(home, desktop.id);
     });
-    categoryView->setCurrentIndex(1);
+    categoryView->setChecked(true);
     expect("not installed does not apply the local query to the install card", [&] {
-        return localInstall->isVisible() && !card(home, business.id) && !search->isEnabled();
+        return localInstall->isVisible() && !card(home, business.id) && search->isEnabled();
     });
-    categoryView->setCurrentIndex(0);
+    categoryView->setChecked(false);
     expect("returning to installed restores the local query", [&] {
         return card(home, business.id) && !card(home, desktop.id) && search->isEnabled() &&
             search->text() == QStringLiteral("test publisher SAMPLE.EDITOR");
@@ -790,25 +793,23 @@ void extensionDetails()
         (*refresh)();
         expect("extension cards keep equal sizes and align text and actions with long rows", [&] {
             if (desktopCard->size() != editorCard->size()) return false;
-            for (const auto* row : {"PluginRuntimePluginTitle", "PluginRuntimePluginStatus", "PluginRuntimePluginActivation"}) {
+            for (const auto* row : {"PluginRuntimePluginTitle", "PluginRuntimePluginPackage", "PluginRuntimePluginActivation"}) {
                 if (child<QWidget>(desktopCard, row)->mapTo(desktopCard, QPoint{}).y() !=
                     child<QWidget>(editorCard, row)->mapTo(editorCard, QPoint{}).y()) return false;
             }
             return true;
         });
         const auto cardTitle = child<QLabel>(editorCard, "PluginRuntimePluginTitle");
-        const auto cardStatus = child<QLabel>(editorCard, "PluginRuntimePluginStatus");
-        const auto desktopIdentity = child<QLabel>(desktopCard, "PluginRuntimePluginIdentity");
         const auto fitsOneLine = [](QLabel* label, const QString& original) {
             return !label->wordWrap() && label->text().size() < original.size() &&
                    label->fontMetrics().horizontalAdvance(label->text()) <= label->contentsRect().width() &&
                    label->accessibleName() == original;
         };
-        require(fitsOneLine(cardTitle, longTitle) && fitsOneLine(cardStatus, longStatus) &&
+        require(fitsOneLine(cardTitle, longTitle) && editorCard->accessibleDescription().contains(longStatus) &&
                 editorCard->toolTip().contains(longStatus.toHtmlEscaped()),
                 "long rows are elided on one line with full accessible and hover text");
-        require(desktopIdentity->text().startsWith(QStringLiteral("PluginRuntime · 1.0")) &&
-                desktopIdentity->accessibleName().contains(QStringLiteral("Loom Installation")),
+        require(desktopCard->toolTip().contains(QStringLiteral("PluginRuntime · 1.0")) &&
+                desktopCard->accessibleDescription().contains(QStringLiteral("Loom Installation")),
                 "publisher and version lead the card metadata while the source remains accessible");
         QImage outline(desktopCard->size(), QImage::Format_ARGB32_Premultiplied);
         outline.fill(Qt::transparent);
@@ -845,8 +846,7 @@ void extensionDetails()
         expect("home turns off the same switch after disabling", [&] {
             return !visibleDetails() && activationOnCard->isVisible() && activationOnCard->isEnabled() &&
                 activationOnCard->toolTip() == QStringLiteral("Enable") && !activationOnCard->getIsToggled() &&
-                child<QLabel>(editorCard, "PluginRuntimePluginStatus")->accessibleName() ==
-                    QStringLiteral("Disabled in this workspace");
+                editorCard->accessibleDescription().startsWith(QStringLiteral("Disabled in this workspace"));
         });
         const auto positionAnimation = [activationOnCard]() -> QPropertyAnimation* {
             for (auto animation : activationOnCard->findChildren<QPropertyAnimation*>())
@@ -1127,10 +1127,10 @@ void extensionDetails()
     }
     sections->setCurrentIndex(0);
     auto category = child<QPushButton>(dialog, "PluginRuntimeExtensionCategory");
-    categoryView->setCurrentIndex(1);
+    categoryView->setChecked(true);
     QTest::keyClick(category, Qt::Key_Space);
     expect("category activates an exact filter on home", [&] {
-        return !visibleDetails() && categoryView->currentIndex() == 0 &&
+        return !visibleDetails() && !categoryView->isChecked() &&
                search->text() == QStringLiteral("category:编辑工具") &&
                card(home, business.id) && !card(home, desktop.id);
     });
@@ -1170,7 +1170,9 @@ void extensionDetails()
     reference.actions = {ExtensionAction::Install, ExtensionAction::Uninstall};
     inventory.push_back(reference);
     if (const auto changed = observer.lock()) (*changed)();
-    expect("missing reference is shown on home", [&] { return card(home, business.id); });
+    require(!card(home, business.id), "a retained reference is not an installed package");
+    categoryView->setChecked(true);
+    expect("missing reference is shown under Not Installed", [&] { return card(home, business.id); });
     const auto directRemove = child<QPushButton>(card(home, business.id), "PluginRuntimePluginRemove");
     require(directRemove->isVisible() && directRemove->isEnabled() && directRemove->text() == QStringLiteral("Remove"),
             "the missing card offers removal beside install");
@@ -1202,6 +1204,7 @@ void extensionDetails()
                child<QLabel>(missingDetails, "PluginRuntimeExtensionStatus")->text() == QStringLiteral("Workspace reference removed.");
     });
     missingDetails->close();
+    categoryView->setChecked(false);
 
     const auto reviewUninstallChoices = [&](bool reload, bool purgeAvailable = false) {
         if (reload) {
@@ -1435,7 +1438,7 @@ void extensionDetails()
     }
     expect("service notification refreshes both open details and the home card", [&] {
         const auto languageCard = card(home, language.id);
-        return languageCard && child<QLabel>(languageCard, "PluginRuntimePluginStatus")->text() == inventory.back().state &&
+        return languageCard && languageCard->accessibleDescription().startsWith(inventory.back().state) &&
             child<QTextEdit>(dialog, "PluginRuntimeExtensionState")->toPlainText() == inventory.back().state;
     });
     require(originalFlow && originalFlow == cardGrid->layout(), "a status refresh keeps the current layout");

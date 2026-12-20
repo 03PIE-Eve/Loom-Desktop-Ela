@@ -327,8 +327,7 @@ void providerHomeReplace()
     CHECK(current.valid() && current != original && !oldPage && !proxy->onSnapshot);
     timer->start(1);
     until([&] {
-        const auto identity = scene.card()->findChild<QLabel*>("PluginRuntimePluginIdentity");
-        return identity && identity->text().contains(QString::number(current.value()));
+        return scene.card()->accessibleDescription().contains(QString::number(current.value()));
     });
     timer->stop();
     const auto cards = scene.find<QWidget>("PluginRuntimeWelcomePage")->findChildren<QWidget*>("PluginRuntimePluginCard");
@@ -386,7 +385,7 @@ void disabled()
     auto child = scene.toggle("r/c");
     CHECK(child->getIsToggled());
     CHECK(scene.activations == 0);
-    CHECK(scene.card("r/c")->findChild<QLabel*>("PluginRuntimePluginStatus")->text() == QString::fromUtf8("Parent Disabled"));
+    CHECK(scene.card("r/c")->accessibleDescription().startsWith(QStringLiteral("Parent Disabled")));
     auto op = scene.shell.management()->setConfigurationEnabled("r/c", false, 1).value();
     CHECK(!scene.operation(op).error);
     CHECK(scene.activations == 0 && scene.route->snapshot().value().entries.size() == 2);
@@ -586,7 +585,7 @@ void layout()
     scene.apply();
     scene.toggle();
     until(
-        [&] { return scene.card()->findChild<QLabel*>("PluginRuntimePluginStatus")->text() == QString::fromUtf8("Running"); });
+        [&] { return scene.card()->accessibleDescription().startsWith(QStringLiteral("Running")); });
     for (auto theme : {ElaThemeType::Light, ElaThemeType::Dark}) {
         eTheme->setThemeMode(theme);
         scene.window->resize(1200, 800);
