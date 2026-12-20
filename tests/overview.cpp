@@ -7,6 +7,10 @@
 #include <ElaTheme.h>
 #include <QApplication>
 #include <QAction>
+#include <QContextMenuEvent>
+#include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QMenu>
 #include <QLayout>
 #include <QLineEdit>
@@ -355,6 +359,135 @@ private Q_SLOTS:
         reset->trigger();
         QCOMPARE(order(), QStringLiteral("system a latest"));
         QVERIFY(retained && retained == cards->layout()->itemAt(1)->widget());
+    }
+
+    /** @brief 在真实首页验证文件夹投影、搜索和逐个更新，整理动作不得写入插件。 */
+    void appFolders()
+    {
+        HomePage home;
+        home.resize(970, 600);
+        home.setProperty("PluginRuntimeReducedMotion", true);
+        ExtensionItem first, second, system;
+        first.id = first.pluginId = "example.first";
+        first.name = "One";
+        first.version = "1.0.0";
+        first.update = ExtensionUpdate{"1.1.0"};
+        first.actions = {ExtensionAction::Disable, ExtensionAction::Uninstall};
+        second.id = second.pluginId = "example.second";
+        second.name = "Two";
+        second.actions = {ExtensionAction::Enable};
+        system.id = system.name = "system";
+        system.builtin = true;
+        std::vector<ExtensionItem> inventory{first, second, system};
+        QString opened, updated;
+        int calls = 0;
+        const auto refresh = [&] {
+            home.setExtensions(inventory, true, {}, [&](const QString& id, const QString&) { opened = id; },
+                [&](const QString& id, ExtensionAction action) {
+                    ++calls;
+                    if (action == ExtensionAction::Update) updated = id;
+                    return plugin_runtime::Result<void>::success();
+                });
+            home.setPlugins({}, {}, [](const auto& action) { action(); }, {});
+        };
+        refresh();
+        home.show();
+        auto* layout = home.findChild<QAction*>("PluginRuntimeAppLayout");
+        auto* search = home.findChild<QLineEdit*>("PluginRuntimeHomeExtensionSearch");
+        auto* category = home.findChild<QToolButton*>("PluginRuntimeHomeExtensionCategory");
+        auto* apps = home.findChild<QWidget*>("PluginRuntimeExtensionApps");
+        QVERIFY(layout && category && apps && search && !layout->isChecked() && !apps->isVisible());
+        const auto find = [&](const QString& name) -> QAbstractButton* {
+            for (auto* tile : apps->findChildren<QAbstractButton*>())
+                if (tile->isVisible() && tile->accessibleName() == name) return tile;
+            return nullptr;
+        };
+        const auto menu = [&]() -> QMenu* {
+            for (auto* popup : apps->findChildren<QMenu*>("PluginRuntimeAppActions"))
+                if (popup->isVisible()) return popup;
+            return nullptr;
+        };
+        const auto context = [](QAbstractButton* tile) {
+            QContextMenuEvent event(QContextMenuEvent::Keyboard, tile->rect().center());
+            QApplication::sendEvent(tile, &event);
+        };
+        layout->trigger();
+        QTRY_VERIFY(find(first.name) && find(second.name) && find(system.name));
+        context(find(system.name));
+        QTRY_VERIFY(menu());
+        for (auto* action : menu()->actions()) QVERIFY(!action->property("PluginRuntimeExtensionAction").isValid());
+        if (auto* active = menu()) active->close();
+        context(find(first.name));
+        QTRY_VERIFY(menu());
+        auto* create = menu()->findChild<QAction*>("PluginRuntimeNewFolder");
+        QVERIFY(create);
+        create->trigger();
+        if (auto* active = menu()) active->close();
+        auto* name = home.findChild<QInputDialog*>("PluginRuntimeNameFolder");
+        QVERIFY(name);
+        name->setTextValue(QStringLiteral("组合"));
+        name->accept();
+        QTRY_VERIFY(find(QStringLiteral("组合")) && find(first.name));
+        QCOMPARE(layout->data().toJsonObject().value(QStringLiteral("组合")).toArray(), QJsonArray{first.id});
+        context(find(second.name));
+        QTRY_VERIFY(menu());
+        auto* submenu = menu()->findChild<QMenu*>();
+        QVERIFY(submenu);
+        auto* move = submenu->actions().last();
+        QCOMPARE(move->text(), QStringLiteral("组合"));
+        move->trigger();
+        if (auto* active = menu()) active->close();
+        const QJsonObject folders{{QStringLiteral("组合"), QJsonArray{first.id, second.id}}};
+        QCOMPARE(layout->data().toJsonObject(), folders);
+        QCOMPARE(calls, 0);
+        QTest::keyClick(find(QStringLiteral("组合")), Qt::Key_Space);
+        QTRY_VERIFY(!find(first.name) && !find(second.name) && find(system.name));
+        home.focusExtensions();
+        search->setText(first.id);
+        QTRY_VERIFY(find(first.name) && !find(second.name) && !find(QStringLiteral("组合")));
+        QTest::keyClick(find(first.name), Qt::Key_Space);
+        QCOMPARE(opened, first.id);
+        search->setText(QStringLiteral("组合"));
+        QTRY_VERIFY(find(first.name) && find(second.name) && !find(system.name));
+        search->clear();
+        QVERIFY(find(QStringLiteral("组合")));
+        find(QStringLiteral("组合"))->click();
+        QTRY_VERIFY(find(first.name) && find(second.name));
+        QPointer<QAbstractButton> previous = find(first.name);
+        refresh();
+        QCOMPARE(previous.data(), find(first.name));
+        auto* manage = home.findChild<QToolButton*>("PluginRuntimeManageFolder");
+        QVERIFY(manage && manage->isVisible());
+        manage->click();
+        QTRY_VERIFY(menu());
+        for (auto* entry : menu()->actions())
+            if (entry->property("PluginRuntimeExtensionId").toString() == first.id) entry->trigger();
+        if (auto* active = menu()) active->close();
+        QCOMPARE(calls, 1);
+        QCOMPARE(updated, first.id);
+        inventory.erase(inventory.begin());
+        refresh();
+        QTRY_VERIFY(!find(first.name) && find(second.name));
+        inventory.push_back(first);
+        refresh();
+        QTRY_VERIFY(find(first.name));
+        QCOMPARE(layout->data().toJsonObject(), folders);
+        category->setChecked(true);
+        QVERIFY(!apps->isVisible());
+        category->setChecked(false);
+        QTRY_VERIFY(find(QStringLiteral("组合")));
+        context(find(QStringLiteral("组合")));
+        QTRY_VERIFY(menu());
+        auto* dissolve = menu()->findChild<QAction*>("PluginRuntimeDissolveFolder");
+        QVERIFY(dissolve);
+        dissolve->trigger();
+        if (auto* active = menu()) active->close();
+        QVERIFY(layout->data().toJsonObject().isEmpty());
+        QTRY_VERIFY(find(first.name) && find(second.name));
+        QCOMPARE(calls, 1);
+        layout->trigger();
+        QVERIFY(!apps->isVisible());
+        QVERIFY(home.findChild<QWidget*>("PluginRuntimePluginCards")->isVisible());
     }
 
     /** @brief 复用卡片时按管理器授权区分移除引用、卸载损坏安装和补装。 */

@@ -20,6 +20,7 @@ class QScrollArea;
 class QToolButton;
 namespace plugin_runtime::ui::detail {
 class StartBackdrop;
+class ExtensionApps;
 /** @brief 首页只保存插件值快照及宿主操作，不持有插件工厂或上下文。 */
 class HomePage final : public QWidget {
 public:
@@ -64,6 +65,8 @@ private:
     QToolButton* filter_ = nullptr;
     QToolButton* category_ = nullptr;
     QActionGroup* sort_ = nullptr;
+    QAction* appLayout_ = nullptr;
+    ExtensionApps* apps_ = nullptr;
     bool orderDirty_ = false;
     QWidget* searchBar_ = nullptr;
     QVariantAnimation searchMotion_;

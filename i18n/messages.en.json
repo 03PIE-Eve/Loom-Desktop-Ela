@@ -1,4 +1,12 @@
 {
+  "extensions.appLayout": "App icons and folders",
+  "extensions.newFolder": "New folder…",
+  "extensions.renameFolder": "Rename folder…",
+  "extensions.folderName": "Folder name (up to 32 characters)",
+  "extensions.invalidFolderName": "Choose a unique name with 1–32 characters.",
+  "extensions.dissolveFolder": "Dissolve folder and keep all extensions",
+  "extensions.moveOut": "Move out of folder",
+  "extensions.moveToFolder": "Move to folder",
   "extensions.installTogether": "Install together",
   "extensions.companionRequired": "Required",
   "extensions.companionOptional": "Optional",

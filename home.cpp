@@ -7,6 +7,7 @@
 #include "brand_p.hpp"
 #include "extension_actions_p.hpp"
 #include "home_p.hpp"
+#include "extension_apps_p.hpp"
 #include "start_backdrop_p.hpp"
 #include "theme_palette_p.hpp"
 #include <QMenu>
@@ -687,26 +688,6 @@ private:
     int origin_ = 0;
     double rotation_ = 180;
 };
-/** @brief 实例标识决定卡片配色，使用 Ela 图标，不借用插件提供的图像对象。 */
-QPixmap pluginIcon(const QString& id, int pixels)
-{
-    const QColor colors[]{QColor("#3476cb"), QColor("#7c5cc4"), QColor("#168c96"), QColor("#c17b38")};
-    const auto size = std::max(96, pixels);
-    const auto scale = size / 96.0;
-    QPixmap pixmap(size, size);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(colors[qHash(id) % 4]);
-    painter.drawRoundedRect(pixmap.rect(), 20 * scale, 20 * scale);
-    const auto inset = qRound(24 * scale);
-    const auto glyphSize = qRound(48 * scale);
-    const auto glyph = workbenchSymbol(ElaIconType::PuzzlePiece, qRound(42 * scale), Qt::white);
-    painter.drawPixmap(inset, inset, glyph.pixmap(glyphSize, glyphSize));
-    return pixmap;
-}
-
 class PluginCardIcon final : public ElaText {
 public:
     explicit PluginCardIcon(QWidget* parent) : ElaText(parent)
@@ -736,12 +717,7 @@ protected:
 private:
     void renderAtScale(qreal scale)
     {
-        const auto pixels = size() * scale;
-        QPixmap art;
-        if (!source_.isEmpty()) art.loadFromData(source_, "PNG");
-        if (art.isNull()) art = pluginIcon(id_, pixels.width());
-        auto image = art.scaled(pixels, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        image.setDevicePixelRatio(scale);
+        const auto image = extensionArtwork(id_, source_, width(), scale);
         renderedScale_ = scale;
         setPixmap(image);
     }
@@ -866,6 +842,7 @@ HomePage::HomePage()
         connect(action, &QAction::toggled, this, [this](bool active) {
             if (!active || !flow_) return;
             orderCards();
+            if (appLayout_ && appLayout_->isChecked()) applyExtensionFilter(false);
             plugins_->verticalScrollBar()->setValue(0);
         });
         return action;
@@ -874,6 +851,10 @@ HomePage::HomePage()
     option("PluginRuntimeSortDefault", desktopText("extensions.defaultSelection"), {})->setChecked(true);
     option("PluginRuntimeSortNewest", time + QStringLiteral("  ↓"), QStringLiteral("newest"));
     option("PluginRuntimeSortOldest", time + QStringLiteral("  ↑"), QStringLiteral("oldest"));
+    menu->addSeparator();
+    appLayout_ = menu->addAction(desktopText("extensions.appLayout"));
+    appLayout_->setObjectName("PluginRuntimeAppLayout");
+    appLayout_->setCheckable(true);
     connect(settings, &QToolButton::clicked, menu, [settings, menu] {
         menu->popup(settings->mapToGlobal({settings->width() - menu->sizeHint().width(), settings->height() + 4}));
     });
@@ -900,6 +881,10 @@ HomePage::HomePage()
     installCard_ = new InstallCard(cards_);
     flow_->addWidget(installCard_);
     installCard_->hide();
+    apps_ = new ExtensionApps(appLayout_, content);
+    apps_->inspect = [this](const QString& id) { openCard(id, {}); };
+    apps_->request = [this](const QString& id, ExtensionAction action) { requestCardAction(id, action); };
+    layout->addWidget(apps_);
     layout->addWidget(cards_);
     empty_ = new QWidget(content);
     empty_->setObjectName("PluginRuntimeEmptyInstances");
@@ -917,6 +902,7 @@ HomePage::HomePage()
     noMatches_->hide();
     layout->addWidget(noMatches_);
     layout->addStretch();
+    connect(appLayout_, &QAction::changed, this, [this] { applyExtensionFilter(true); });
     connect(search_, &QLineEdit::textChanged, this, [this] { applyExtensionFilter(false); });
     plugins_->setWidget(content);
     content->setAutoFillBackground(false);
@@ -1133,6 +1119,9 @@ void HomePage::focusInstance(const QString& key)
     if (!owner) return;
     category_->setChecked(owner->property("PluginRuntimeUninstalled").toBool());
     if (owner->isHidden()) search_->clear();
+    if (!apps_->isHidden()) {
+        if (auto* tile = apps_->reveal(owner->property("PluginRuntimeExtensionId").toString())) target = tile;
+    }
     plugins_->ensureWidgetVisible(target);
     target->setFocus(Qt::OtherFocusReason);
 }
@@ -1186,23 +1175,37 @@ void HomePage::applyExtensionFilter(bool layoutChanged)
     const auto terms = query.split(QLatin1Char(' '), Qt::SkipEmptyParts);
     const bool filterCategory = query.startsWith(QStringLiteral("category:"), Qt::CaseInsensitive);
     const auto category = query.mid(9).trimmed();
-    bool hasMatch = false;
-    for (auto card : items_) {
+    const bool applications = showDetails_ && !uninstalled && appLayout_->isChecked();
+    QHash<QString, const ExtensionItem*> candidates;
+    if (applications)
+        for (const auto& item : extensions_) candidates.insert(item.id, &item);
+    std::vector<const ExtensionItem*> visibleApps;
+    bool hasCards = false;
+    // 以既有排序后的布局为准。没有管理器身份的实例继续使用原卡片。
+    for (int index = 0; index < flow_->count(); ++index) {
+        auto* card = flow_->itemAt(index)->widget();
+        if (card == installCard_) continue;
         if (!card) continue;
-        const auto text = card->property("PluginRuntimeExtensionSearchText").toString();
+        const auto id = card->property("PluginRuntimeExtensionId").toString();
+        auto text = card->property("PluginRuntimeExtensionSearchText").toString();
+        if (applications && !terms.isEmpty()) text += QLatin1Char('\n') + apps_->folderFor(id);
         const bool matches = card->property("PluginRuntimeUninstalled").toBool() == uninstalled && (filterCategory
             ? card->property("PluginRuntimeExtensionCategories").toStringList().contains(category, Qt::CaseInsensitive)
             : std::all_of(terms.begin(), terms.end(), [&](const QString& term) {
             return text.contains(term, Qt::CaseInsensitive);
             }));
-        hasMatch |= matches;
-        layoutChanged |= card->isHidden() == matches;
-        // 新卡片在布局稍后自动显示前就应用本次筛选。
-        card->setVisible(matches);
+        const auto* app = candidates.value(id);
+        if (app && matches) visibleApps.push_back(app);
+        const bool visible = matches && !app;
+        hasCards |= visible;
+        layoutChanged |= card->isHidden() == visible;
+        card->setVisible(visible);
     }
+    if (applications || !apps_->isHidden()) apps_->sync(visibleApps, !terms.isEmpty(), canRestart_);
+    const bool hasMatch = hasCards || !visibleApps.empty();
     layoutChanged |= installCard_->isHidden() == uninstalled;
     installCard_->setVisible(uninstalled);
-    cards_->setVisible(hasMatch || uninstalled);
+    cards_->setVisible(hasCards || uninstalled);
     empty_->setVisible(!uninstalled && !hasMatch && terms.isEmpty());
     noMatches_->setVisible(!hasMatch && !terms.isEmpty());
     if (layoutChanged) {

@@ -12,6 +12,7 @@
 #include <QTimer>
 #include <functional>
 class ElaWindow;
+class QAction;
 class QActionGroup;
 class QImage;
 class QTabWidget;
@@ -91,6 +92,7 @@ class WorkbenchPreferences final : public QObject
     QPointer<ElaWindow> window_;
     QPointer<QTabWidget> panel_;
     QPointer<QActionGroup> extensionSort_;
+    QPointer<QAction> appLayout_;
     QPointer<QSplitter> splitter_;
     QPointer<QWidget> wallpaper_;
     QPixmap background_;

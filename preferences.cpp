@@ -10,6 +10,7 @@
 #include <ElaDialog.h>
 #include <ElaTheme.h>
 #include <ElaWindow.h>
+#include "extension_apps_p.hpp"
 #include <QActionGroup>
 #include <QDesktopServices>
 #include <QDir>
@@ -98,6 +99,7 @@ bool validSettings(const QJsonObject& value)
            integer("workbench.navigationWidth", navigationWidthPixels.minimum, navigationWidthPixels.maximum) &&
            integer("workbench.panelHeight", panelHeightPixels.minimum, panelHeightPixels.maximum) &&
            choice("extensions.cardOrder", {"newest", "oldest"}) &&
+           choice("extensions.layout", {"apps"}) && validExtensionFolders(value.value("extensions.folders")) &&
            choice("workbench.windowMaterial", materialNames) && choice("workbench.pageTransition", transitionNames);
 }
 
@@ -308,6 +310,9 @@ WorkbenchPreferences::WorkbenchPreferences(ElaWindow* window, QTabWidget* panel,
     connect(&timer_, &QTimer::timeout, this, [this] {
         if (fileGuard_) fileGuard_([this] { flush(); });
     });
+    appLayout_ = window_->findChild<QAction*>("PluginRuntimeAppLayout");
+    if (appLayout_)
+        connect(appLayout_, &QAction::changed, this, [this] { changed(); });
     extensionSort_ = window_->findChild<QActionGroup*>("PluginRuntimeExtensionSort");
     if (extensionSort_)
         connect(extensionSort_, &QActionGroup::triggered, this, [this] { changed(); });
@@ -413,6 +418,10 @@ void WorkbenchPreferences::apply(const QJsonObject& value)
     setUserCardVisible(value.value("workbench.showUserCard").toBool(true));
     window_->setProperty("PluginRuntimeDoNotDisturb", value.value("notifications.doNotDisturb").toBool());
     window_->setProperty("PluginRuntimeOutputSource", value.value("output.source").toString());
+    if (appLayout_) {
+        appLayout_->setData(value.value("extensions.folders").toObject());
+        appLayout_->setChecked(value.value("extensions.layout").toString() == "apps");
+    }
     if (extensionSort_) {
         const auto order = value.value("extensions.cardOrder").toString();
         for (auto* option : extensionSort_->actions())
@@ -593,6 +602,11 @@ QJsonObject WorkbenchPreferences::snapshot() const
     if (window_->property("PluginRuntimeDoNotDisturb").toBool()) value.insert("notifications.doNotDisturb", true);
     const auto source = window_->property("PluginRuntimeOutputSource").toString();
     if (!source.isEmpty()) value.insert("output.source", source);
+    if (appLayout_) {
+        if (appLayout_->isChecked()) value.insert("extensions.layout", "apps");
+        const auto groups = appLayout_->data().toJsonObject();
+        if (!groups.isEmpty()) value.insert("extensions.folders", groups);
+    }
     if (extensionSort_ && extensionSort_->checkedAction()) {
         const auto order = extensionSort_->checkedAction()->data().toString();
         if (!order.isEmpty()) value.insert("extensions.cardOrder", order);

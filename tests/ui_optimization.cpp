@@ -19,6 +19,7 @@
 #include <ElaToggleSwitch.h>
 #include <ElaWindow.h>
 #include <QAction>
+#include <QJsonArray>
 #include <QAccessible>
 #include <QApplication>
 #include <QClipboard>
@@ -204,10 +205,21 @@ void userSettingsFile()
     original->trigger();
     until([&] { return !read(path).contains("extensions.cardOrder"); });
     CHECK(original->isChecked());
+    const auto apps = scene.find<QAction>("PluginRuntimeAppLayout");
+    const QJsonObject folders{{QStringLiteral("Example"), QJsonArray{"one", "two"}}};
+    apps->setData(folders);
+    apps->trigger();
+    until([&] {
+        const auto saved = read(path);
+        return saved.value("extensions.layout").toString() == "apps" &&
+               saved.value("extensions.folders").toObject() == folders;
+    });
+    CHECK(read(path).value("vendor.option").toBool());
     replaceSettings(path, R"({"workbench.navigationWidth":315,"workbench.theme":"dark","output.source":"configured/test-source","extensions.cardOrder":"oldest","vendor.option":true})");
     until([&] { return width->value() == 315 && eTheme->getThemeMode() == ElaThemeType::Dark; });
     CHECK(scene.find<QComboBox>("PluginRuntimeOutputTarget")->currentData().toString() == "configured/test-source");
     CHECK(oldest->isChecked() && !original->isChecked());
+    CHECK(!apps->isChecked() && apps->data().toJsonObject().isEmpty());
 
     auto configured = read(path);
     configured.insert("workbench.wallpaper", directory.filePath("missing.png"));
