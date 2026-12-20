@@ -114,7 +114,8 @@ private:
     void dispatch(ExtensionAction action);
     void presentWorkspaceAction(ExtensionAction action, const QString& plugin, const QString& path);
     void submit(ExtensionAction action, const QString& id, const QString& path, const QString& digest);
-    void showFailure(const ErrorInfo& error, std::function<void()> retry);
+    /** @brief 只有未找到兼容发行时，目录才将本地选择器作为明确的后续操作。 */
+    void showFailure(const ErrorInfo& error, std::function<void()> retry, QString retryLabel = {});
     void clearFeedback();
     void render();
     void renderRepositoryStars(const ExtensionItem* item);
@@ -142,6 +143,7 @@ private:
     QString installingPackage_;
     std::optional<RemovalReview> removal_;
     std::function<void()> retry_;
+    QString retryLabel_;
     std::shared_ptr<std::atomic_bool> cancelled_;
     ExtensionAction packageAction_ = ExtensionAction::Uninstall;
     std::optional<ExtensionAction> contextAction_;

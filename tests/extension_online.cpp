@@ -3,6 +3,7 @@
  */
 #include "ela_shell_p.hpp"
 #include "extension_catalog_p.hpp"
+#include "desktop_text.hpp"
 #include "platform_update_access_p.hpp"
 #include <plugin_runtime/ui/extensions.hpp>
 #include <ElaInteractiveCard.h>
@@ -1326,6 +1327,8 @@ void extensionCatalogFlow()
     const auto* registered = plugin_runtime::ui::detail::catalogEntry("org.loom.ai.ui");
     need(registered && registered->online && !catalog.isEmpty(), "shipped UI registration");
     const auto& target = registered->item;
+    const auto* language = plugin_runtime::ui::detail::catalogEntry("community.pluginruntime.language.zh-cn");
+    need(language && language->online, "language catalog registration");
     const auto* local = plugin_runtime::ui::detail::catalogEntry("org.loom.platform.storage");
     need(local && !local->online, "multi-module source uses explicit local import");
     ExtensionPreview imported;
@@ -1338,7 +1341,7 @@ void extensionCatalogFlow()
     imported.item = local->item;
     imported.installedHash = "concurrent-install";
     need(!matches(), "local import cannot overwrite an intervening installation");
-    ExtensionRelease release{target.repository, "1.0.0", "asset.pluginpkg", "digest", {}, target.id, registered->repositoryId, 80};
+    ExtensionRelease release{target.repository, "0.14.3", "asset.pluginpkg", "digest", {}, target.id, registered->repositoryId, 80};
     auto second = release;
     second.moduleId = "other";
     need(!plugin_runtime::ui::detail::catalogRelease(*registered, {release, release}) &&
@@ -1366,18 +1369,31 @@ void extensionCatalogFlow()
     controls->apply = [](auto, auto, auto, auto) -> Task<void> { throw std::runtime_error("catalog bypassed confirmation"); };
     controls->preview = [](QString) -> Task<ExtensionPreview> { throw std::runtime_error("unexpected local preview"); };
     controls->findGitHub = [&](QString url) {
-        ++lookups;
-        need(url == target.repository, "the catalog uses its registered repository");
-        auto incoming = release;
-        if (lookups == 1) ++incoming.repositoryId;
         Promise<std::vector<ExtensionRelease>> response;
-        response.resolve({second, incoming});
+        if (url == language->item.repository + "/releases/latest") {
+            response.resolve({});
+            return response.task();
+        }
+        ++lookups;
+        if (url == target.repository) {
+            // 管理器按仓库枚举所有历史版本。同一个模块会有多个符合契约的发行描述。
+            auto previous = release;
+            previous.version = "0.14.2";
+            previous.sha256 = "old";
+            response.resolve({release, previous});
+        } else {
+            need(url == target.repository + "/releases/latest", "only query the designated latest release");
+            auto incoming = release;
+            if (lookups == 1) ++incoming.repositoryId;
+            response.resolve({second, incoming});
+        }
         return response.task();
     };
     Promise<ExtensionPreview> slow;
     ExtensionCancellation cancelled;
     controls->previewGitHub = [&](ExtensionRelease selected, ExtensionCancellation cancel, ExtensionProgress progress) {
-        need(selected.moduleId == target.id && selected.repositoryId == release.repositoryId, "one exact source");
+        need(selected.moduleId == target.id && selected.repositoryId == release.repositoryId &&
+             selected.version == release.version && selected.sha256 == release.sha256, "one exact release");
         ++downloads;
         if (downloads == 1) {
             cancelled = std::move(cancel);
@@ -1429,13 +1445,22 @@ void extensionCatalogFlow()
     search->setText(target.id);
     need(!find(local->item.id) && find(target.id) && !lookups, "catalog search is offline");
     search->clear();
-    find(target.id)->click();
+    need(find(language->item.id), "language appears in the catalog");
+    find(language->item.id)->click();
     auto* details = dialog("PluginRuntimeExtensionDialog");
     need(details, "catalog lookup opens the existing review surface");
     auto* retry = child<QPushButton>(details, "PluginRuntimeExtensionRetry");
     auto* confirm = child<QPushButton>(details, "PluginRuntimeExtensionConfirm");
     auto* cancel = child<QPushButton>(details, "PluginRuntimeExtensionCancel");
-    until("wrong repository identity rejected", [&] { return retry->isVisible(); });
+    until("incompatible descriptor offers explicit same-module import", [&] {
+        return retry->isVisible() && retry->text() == desktopText("extensions.installLocalCatalog");
+    });
+    need(!lookups && !downloads && !installed && !confirm->isVisible(), "no implicit fallback to a different release");
+    details->close();
+    find(target.id)->click();
+    until("wrong repository identity rejected", [&] {
+        return retry->isVisible() && retry->text() == desktopText("extensions.retry");
+    });
     need(downloads == 0 && !confirm->isVisible() && !installed, "never download an unrelated release");
     retry->click();
     until("catalog lookup can be cancelled", [&] { return downloads == 1 && cancel->isEnabled(); });

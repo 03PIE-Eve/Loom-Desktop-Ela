@@ -734,7 +734,8 @@ Result<void> ExtensionDialog::requestAction(const QString& moduleId, Action acti
     } else if (action == Action::Install && !item_ && catalogEntry(moduleId)) {
         const auto& source = *catalogEntry(moduleId);
         if (source.online && controls_->findGitHub && controls_->previewGitHub && controls_->installReviewed)
-            findGitHub(source.item.repository, moduleId);
+            // 目录跟随发布者指定的正式版本。通用地址输入才枚举全部历史。
+            findGitHub(source.item.repository + QStringLiteral("/releases/latest"), moduleId);
         else choosePackage(moduleId, true);
     } else if (!offers(action)) {
         return Result<void>::failure(makeError(ErrorCode::InvalidArgument,
@@ -893,7 +894,8 @@ void ExtensionDialog::render()
     status_->setVisible(!message.isEmpty());
     downloadProgress_->setVisible(bool(cancelled_));
     if (!cancelled_) downloadProgress_->setMaximum(100);
-    const auto retryCaption = preview_ ? plugin_runtime::desktopText("extensions.previewAgain") : plugin_runtime::desktopText("extensions.retry");
+    const auto retryCaption = !retryLabel_.isEmpty() ? retryLabel_ :
+        desktopText(preview_ ? "extensions.previewAgain" : "extensions.retry");
     retryButton_->setText(retryCaption);
     retryButton_->setAccessibleName(retryCaption);
     retryButton_->setVisible(actionable && bool(retry_));
@@ -1205,7 +1207,14 @@ void ExtensionDialog::findGitHub(const QString& url, const QString& catalogId)
             const auto error = result.hasValue()
                 ? makeError(ErrorCode::InvalidArgument, plugin_runtime::desktopText("extensions.noGitHubPackages").toStdString())
                 : result.error();
-            self->showFailure(error, [self, url, catalogId] { if (self) self->findGitHub(url, catalogId); });
+            if (result.hasValue() && !catalogId.isEmpty()) {
+                // 空结果表示本次发布没有兼容包。只帮用户打开文件选择器，不绕过身份核对。
+                self->showFailure(error, [self, catalogId] {
+                    if (self) self->choosePackage(catalogId, true);
+                }, desktopText("extensions.installLocalCatalog"));
+            } else {
+                self->showFailure(error, [self, url, catalogId] { if (self) self->findGitHub(url, catalogId); });
+            }
             return;
         }
         const auto& releases = result.value();
@@ -1646,10 +1655,11 @@ void ExtensionDialog::completePreview(quint64 ticket, const Result<ExtensionPrev
     render();
     if (self && ticket == presentation_) confirm_->setFocus();
 }
-void ExtensionDialog::showFailure(const ErrorInfo& error, std::function<void()> retry)
+void ExtensionDialog::showFailure(const ErrorInfo& error, std::function<void()> retry, QString retryLabel)
 {
     message_ = QString::fromStdString(error.message);
     retry_ = std::move(retry);
+    retryLabel_ = std::move(retryLabel);
     render();
 }
 void ExtensionDialog::clearFeedback()
