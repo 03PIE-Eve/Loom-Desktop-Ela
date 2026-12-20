@@ -300,6 +300,6 @@ void KnotProgress::paintEvent(QPaintEvent*)
     const bool reduced = window()->property("PluginRuntimeReducedMotion").toBool();
     const double fraction = reduced ? std::max(0, value()) / 100. : shown_;
     const auto mark = KnotFrame::installation(maximum() ? fraction : 0.);
-    mark.paint(painter, QRectF((width() - 32) * .5, (height() - 16) * .5, 32, 16), dark);
+    mark.paint(painter, rect(), dark);
 }
 }
