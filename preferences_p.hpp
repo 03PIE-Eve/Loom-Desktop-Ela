@@ -31,7 +31,7 @@ struct SystemSurfaceSettings {
     bool transparencyEnabled = true;
 };
 /** @brief 每次原子提交前同步复核目标，写锁与版本判定由调用方管理。
- * Windows 短暂拒绝重命名时最多重试两次。复核失败、写入失败或持续占用均保留原文件。
+ * Windows 短暂拒绝重命名时最多重试四次。复核失败、写入失败或持续占用均保留原文件。
  */
 [[nodiscard]] bool commitSettingsFile(const QString& path, const QByteArray& bytes,
                                       const std::function<bool()>& unchanged);

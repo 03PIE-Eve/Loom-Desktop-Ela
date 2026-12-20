@@ -12,6 +12,7 @@
 #include <ElaWindow.h>
 #include "extension_apps_p.hpp"
 #include <QActionGroup>
+#include <QDebug>
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
@@ -36,6 +37,7 @@
 #include <QTabWidget>
 #include <QUrl>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <utility>
 
@@ -43,19 +45,28 @@ namespace plugin_runtime::ui::detail {
 /** @brief 不嵌套处理界面事件。一次提交失败后创建新的暂存文件，旧的检查结果不能跨越等待。 */
 bool commitSettingsFile(const QString& path, const QByteArray& bytes, const std::function<bool()>& unchanged)
 {
-    for (int attempt = 0;; ++attempt) {
+    for (std::size_t attempt = 0;; ++attempt) {
         QSaveFile file(path);
         file.setDirectWriteFallback(false);
-        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !unchanged())
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()) {
+            qWarning() << "settings staging failed" << file.error();
             return false;
+        }
+        if (!unchanged()) {
+            qWarning() << "settings target changed or unreadable before commit";
+            return false;
+        }
         if (file.commit())
             return true;
 #ifdef Q_OS_WIN
-        if (file.error() == QFileDevice::RenameError && attempt < 2) {
-            QThread::msleep(25);
+        // 首次尽早重试。持续占用时限制总等待时间，关闭过程中不嵌套分发事件。
+        constexpr std::array<unsigned long, 4> delaysMs{10, 20, 35, 60};
+        if (file.error() == QFileDevice::RenameError && attempt < delaysMs.size()) {
+            QThread::msleep(delaysMs[attempt]);
             continue;
         }
 #endif
+        qWarning() << "settings commit failed" << file.error() << "attempts" << attempt + 1;
         return false;
     }
 }
@@ -131,7 +142,10 @@ bool writeSettings(const QString& path, const QJsonObject& value, const Settings
     const auto bytes = QJsonDocument(value).toJson(QJsonDocument::Indented);
     if (bytes.size() > maximumSettingsBytes || !QDir().mkpath(QFileInfo(path).absolutePath())) return false;
     QLockFile lock(path + QStringLiteral(".lock"));
-    if (!lock.tryLock(0)) return false;
+    if (!lock.tryLock(0)) {
+        qWarning() << "settings lock unavailable" << lock.error();
+        return false;
+    }
     return commitSettingsFile(path, bytes, [&] {
         const auto current = readSettings(path);
         return current.problem.isEmpty() && current.exists == expected.exists && current.bytes == expected.bytes;
