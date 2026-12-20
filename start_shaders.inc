@@ -106,6 +106,7 @@ float rounded(vec2 p,vec2 halfSize,float radius){
  vec2 q=abs(p)-halfSize+radius;return min(max(q.x,q.y),0.)+length(max(q,0.))-radius;
 }
 vec3 dispersion(vec2 sampleP,vec3 values,float origin){
+ if(uChromatic<=0.)return vec3(origin);
  vec2 flow=values.gb*2.-1.;
  vec2 grad=vec2(wave(sampleP+vec2(.033,0.))-wave(sampleP-vec2(.033,0.)),
                 wave(sampleP+vec2(0.,.033))-wave(sampleP-vec2(0.,.033)));

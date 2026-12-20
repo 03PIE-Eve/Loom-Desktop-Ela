@@ -126,7 +126,7 @@ void StartBackdrop::readViewHints()
     const auto bottom = view_ ? view_->property(readingProperty) : QVariant{};
     const int readingBottom = bottom.type() == QVariant::Int ? bottom.toInt() : 0;
     const auto strength = view_ ? view_->property(strengthProperty).toString() : QString{};
-    const double level = strength == QStringLiteral("light") ? .25 :
+    const double level = strength == QStringLiteral("light") ? 0. :
                          strength == QStringLiteral("strong") ? 1. : .50;
     if (next == activity_ && readingBottom == readingBottom_ && level == strength_) return;
     strength_ = level;

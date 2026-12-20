@@ -192,6 +192,8 @@ Dot illuminate(const Field& field, float u, float v, float weave, float base, fl
     }
     alpha += (1 - alpha) * glow;
     if (alpha < .5f / 255.f) return {};
+    const float radius = LiquidPreset::dot * std::min(1.f, .12f + std::pow(value, .68f) * 1.06f);
+    if (chromatic <= 0.f) return {radius, value, value, value, alpha};
 
     // 绳结与展开态沿同一梯度分开 RGB 三个采样点。
     const float gx = field.at(u + .033f, v) - field.at(u - .033f, v);
@@ -203,8 +205,7 @@ Dot illuminate(const Field& field, float u, float v, float weave, float base, fl
     const auto band = [&](float distance, float gain) {
         return mix(value, gain * field.at(u + dx * distance, v + dy * distance), sep);
     };
-    return {LiquidPreset::dot * std::min(1.f, .12f + std::pow(value, .68f) * 1.06f),
-            band(1, .96f), band(.06f, 1), band(-1.20f, 1.04f), alpha};
+    return {radius, band(1, .96f), band(.06f, 1), band(-1.20f, 1.04f), alpha};
 }
 
 /** @brief 各分区只写自己的像素行，跨界圆点按原有次序分别裁切。 */

@@ -42,8 +42,8 @@ void timing()
     motion.advance(.2, StartActivity::Idle, true, 1.);
     QVERIFY(std::abs(motion.chatMix - std::exp(-1.)) < 1e-8);
     QVERIFY(std::abs(motion.strength - (1. - .50 * std::exp(-.92))) < 1e-8);
-    motion.advance(2., StartActivity::Idle, false, .25);
-    QVERIFY(motion.strength == .25 && motion.chatMix == 1.);
+    motion.advance(2., StartActivity::Idle, false, 0.);
+    QVERIFY(motion.strength == 0. && motion.chatMix == 1.);
     // 静止时工作与审批展开度相同。恢复时审批延用低速，工作延用高速。
     motion.settle(StartActivity::Work, false);
     const auto running = motion;
@@ -156,6 +156,9 @@ void binding()
 {
     QWidget host;
     host.resize(480, 240);
+    auto palette = host.palette();
+    palette.setColor(QPalette::Window, QColor(38, 38, 38));
+    host.setPalette(palette);
     host.setProperty("PluginRuntimeReducedMotion", true);
     QWidget first, next;
     StartBackdrop backdrop(&host);
@@ -186,6 +189,17 @@ void binding()
     const auto strong = frame();
     first.setProperty(strength, QStringLiteral("light"));
     QTRY_VERIFY(frame() != strong && frame() != work);
+    // 中性底色上应只剩材质自身的冷色偏移（0.014 × 255），没有分色彩边。
+    const auto light = frame().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    int maxSpread = 0;
+    for (int y = 0; y < light.height(); ++y) {
+        const auto* row = reinterpret_cast<const QRgb*>(light.constScanLine(y));
+        for (int x = 0; x < light.width(); ++x) {
+            const auto range = std::minmax({qRed(row[x]), qGreen(row[x]), qBlue(row[x])});
+            maxSpread = std::max(maxSpread, range.second - range.first);
+        }
+    }
+    QVERIFY(maxSpread <= 4);
     first.setProperty(strength, QStringLiteral("normal"));
     QTRY_COMPARE(frame(), work);
     first.setProperty(strength, QStringLiteral("strong"));
@@ -240,10 +254,10 @@ private Q_SLOTS:
         for (auto state : {StartActivity::Idle, StartActivity::Work, StartActivity::Approval}) {
             StartMotion fixed, moving;
             fixed.settle(state, false);
-            moving.settle(state, false, .25);
+            moving.settle(state, false, 0.);
             QCOMPARE(fixed.chromatic(), .8f);
-            QCOMPARE(moving.chromatic(), .4f);
-            for (double target : {1., .25, .5, 1.}) {
+            QCOMPARE(moving.chromatic(), 0.f);
+            for (double target : {1., 0., .5, 1.}) {
                 const auto before = moving.chromatic();
                 fixed.advance(.1, state, false);
                 moving.advance(.1, state, false, target);
@@ -316,7 +330,7 @@ private Q_SLOTS:
             }
             return sum / (frame.width() * frame.height());
         };
-        QVERIFY(std::abs(contrast(.25) - 3.595) < .3);
+        QVERIFY(std::abs(contrast(0.) - .402) < .3);
         QVERIFY(std::abs(contrast(.50) - 6.034) < .3);
         QVERIFY(std::abs(contrast(1.) - 8.229) < .3);
     }

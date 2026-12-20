@@ -20,7 +20,7 @@ struct StartMotion {
     /** @brief 减少动效时直接到达目标形态。 */
     void settle(StartActivity activity, bool browsing, double targetStrength = .50);
 
-    /** @brief 模型面板三档按原型色散上限的 25%、50%、100% 分开 RGB 采样点。 */
+    /** @brief 模型面板三档按原型色散上限的 0%、50%、100% 分开 RGB 采样点。 */
     float chromatic() const { return float(LiquidPreset::chromatic * strength); }
 
     double phase = .34;
