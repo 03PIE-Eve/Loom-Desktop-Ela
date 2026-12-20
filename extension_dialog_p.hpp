@@ -50,7 +50,7 @@ public:
     Result<void> requestAction(const QString& moduleId, ExtensionAction action);
     /** @brief 预览同一文件夹中的候选，提交仍逐项使用管理器的已审阅接口。 */
     Result<void> reviewUpdates(const QStringList& ids);
-    void choosePackage(const QString& expectedId = {});
+    void choosePackage(const QString& expectedId = {}, bool catalogInstall = false);
     void chooseGitHub();
     QMap<QString, QString> projectCardUpdates(std::vector<ExtensionItem>& inventory);
     bool hasPackageUpdates() const { return !packageOperations_.isEmpty() || !groupReview_.isNull(); }
@@ -87,7 +87,7 @@ private:
     void showWindow();
     void reloadItem(QString id, bool committed = false);
     void applyInventory(const QString& id, const std::vector<ExtensionItem>& inventory, bool committed = false);
-    void previewFile(const QString& path, const QString& expectedId, const QString& legacyPlugin);
+    void previewFile(const QString& path, const QString& expectedId, const QString& legacyPlugin, bool catalogInstall);
     void findGitHub(const QString& url, const QString& catalogId = {});
     void previewGitHub(const ExtensionRelease& release, bool catalogInstall = false);
     void showCompanions();
@@ -136,7 +136,8 @@ private:
     quint64 starsRequest_ = 0;
     std::optional<ExtensionItem> item_;
     std::optional<ExtensionPreview> preview_;
-    std::optional<ExtensionRelease> onlineRelease_;
+    // 保存完整的重新审阅入口，避免失败重试丢失目录身份或既有引用。
+    std::function<void()> repeatPreview_;
     QMap<QString, PackageOperation> packageOperations_;
     QString installingPackage_;
     std::optional<RemovalReview> removal_;

@@ -72,6 +72,14 @@ QVector<const ExtensionItem*> discoverExtensions(const std::vector<ExtensionItem
     return result;
 }
 
+bool matchesCatalogInstall(const QString& id, const ExtensionPreview& preview)
+{
+    const auto* target = catalogEntry(id);
+    return target && preview.item.id == id && preview.item.pluginId == target->item.pluginId &&
+        !preview.item.builtin && !preview.item.missing && !preview.sha256.isEmpty() &&
+        preview.installedHash.isEmpty() && preview.installedVersion.isEmpty();
+}
+
 std::optional<ExtensionRelease> catalogRelease(const CatalogEntry& source, const std::vector<ExtensionRelease>& releases)
 {
     if (!source.online) return {};

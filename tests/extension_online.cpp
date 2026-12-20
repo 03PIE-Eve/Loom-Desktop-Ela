@@ -1286,6 +1286,16 @@ void extensionCatalogFlow()
     const auto& target = registered->item;
     const auto* local = plugin_runtime::ui::detail::catalogEntry("org.loom.platform.storage");
     need(local && !local->online, "multi-module source uses explicit local import");
+    ExtensionPreview imported;
+    imported.item = local->item;
+    imported.sha256 = "package";
+    const auto matches = [&] { return plugin_runtime::ui::detail::matchesCatalogInstall(local->item.id, imported); };
+    need(matches(), "import is tied to its selected module and plugin");
+    imported.item.pluginId = "other";
+    need(!matches(), "unrelated plugin cannot use the same module name");
+    imported.item = local->item;
+    imported.installedHash = "concurrent-install";
+    need(!matches(), "local import cannot overwrite an intervening installation");
     ExtensionRelease release{target.repository, "1.0.0", "asset.pluginpkg", "digest", {}, target.id, registered->repositoryId, 80};
     auto second = release;
     second.moduleId = "other";
@@ -1340,7 +1350,8 @@ void extensionCatalogFlow()
         review.sourceRepository = selected.repository;
         review.sourceRepositoryId = selected.repositoryId;
         review.download = std::make_shared<int>(1);
-        if (downloads == 2) review.installedHash = "installed-during-download";
+        if (downloads == 2 || downloads == 4) review.installedHash = "installed-during-download";
+        if (downloads == 5) review.item.pluginId = "wrong-plugin";
         Promise<ExtensionPreview> response;
         response.resolve(review);
         return response.task();
@@ -1348,6 +1359,11 @@ void extensionCatalogFlow()
     controls->installReviewed = [&](const ExtensionPreview& review) {
         need(review.item.id == target.id && review.installedHash.isEmpty() && review.download,
              "commit must use the reviewed new-install lease");
+        if (downloads == 3) {
+            Promise<void> refused;
+            refused.reject(makeError(ErrorCode::ConfigConflict, "write failed"));
+            return refused.task();
+        }
         ++installed;
         inventory.push_back(review.item);
         return completedTask();
@@ -1391,6 +1407,15 @@ void extensionCatalogFlow()
     retry->click();
     until("review the actual package before the first write", [&] { return confirm->isVisible() && confirm->isEnabled(); });
     need(downloads == 3 && installed == 0 && inventory.empty(), "reviewing is read only");
+    confirm->click();
+    until("failed commit asks for a fresh preview", [&] { return retry->isVisible() && !confirm->isEnabled(); });
+    for (int attempt : {4, 5}) {
+        retry->click();
+        until("retries preserve the original intent", [&] { return downloads == attempt && retry->isVisible(); });
+        need(!confirm->isVisible() && !installed, "retry cannot broaden a new installation into an update");
+    }
+    retry->click();
+    until("retry completes only on the same package", [&] { return downloads == 6 && confirm->isEnabled(); });
     confirm->click();
     until("the installed extension is removed from discovery", [&] { return installed == 1 && !find(target.id); });
     const auto closed = shell.close();

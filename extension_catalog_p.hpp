@@ -18,6 +18,8 @@ const QVector<CatalogEntry>& extensionCatalog();
 const CatalogEntry* catalogEntry(const QString& id);
 /** @brief 缺包引用、遗留实例和安装冲突均优先于目录展示。 */
 QVector<const ExtensionItem*> discoverExtensions(const std::vector<ExtensionItem>& inventory);
+/** @brief 发现页只允许首次安装目标，同一模块下的不同插件也不能替代。 */
+bool matchesCatalogInstall(const QString& id, const ExtensionPreview& preview);
 /** @brief 筛掉非登记来源或非登记模块，歧义一律不猜。 */
 std::optional<ExtensionRelease> catalogRelease(const CatalogEntry& source, const std::vector<ExtensionRelease>& releases);
 } // namespace plugin_runtime::ui::detail
