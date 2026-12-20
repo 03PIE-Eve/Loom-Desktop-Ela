@@ -3,6 +3,7 @@
 ## 2.2.5
 
 - Let the Start header, extension list and conversation share the workbench window background. Switching themes, enabling a window material or clearing a wallpaper keeps the same surface behind the knot and the controls.
+- Keep a visible outline around the workbench update knot. At zero or unknown progress, the outline is empty. The processing indicator keeps its original growth animation.
 
 ## 2.2.4
 

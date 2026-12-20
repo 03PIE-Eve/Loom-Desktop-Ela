@@ -7,9 +7,11 @@
 #include <QVariantAnimation>
 
 namespace plugin_runtime::ui::detail {
+/** @brief 生长标记只画当前绳股，安装标记在完整描边上叠加进度。 */
 struct KnotFrame {
+    enum class Style { Growth, Installation };
     double first, second;
-    bool underpass;
+    Style style = Style::Growth;
     /** @brief 每 4240 毫秒轮换先进入的绳股，时间由可见页面提供。 */
     static KnotFrame growth(qint64 milliseconds);
     /** @brief 将 [0, 1] 的实际安装进度映射到两股绳。 */

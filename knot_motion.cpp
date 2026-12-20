@@ -124,11 +124,11 @@ KnotFrame KnotFrame::growth(qint64 milliseconds)
         return 1. + 1.05 * bump(.49, .077) + .13 * (bump(.271, .053) + bump(.711, .053));
     });
     const int t = int(milliseconds % 4240);
-    KnotFrame frame{1, 1, true};
-    if (t < 970) frame = {enter.sample(t / 970.), 0, true};
+    KnotFrame frame{1, 1};
+    if (t < 970) frame = {enter.sample(t / 970.), 0};
     else if (t < 2070) frame.second = crossing.distance(follow.sample((t - 970) / 1100.));
-    else if (t >= 4140) frame = {0, 0, true};
-    else if (t >= 3430) frame = {0, 1. - leave.sample((t - 3430) / 710.), true};
+    else if (t >= 4140) frame = {0, 0};
+    else if (t >= 3430) frame = {0, 1. - leave.sample((t - 3430) / 710.)};
     else if (t >= 2660) frame.first = crossing.distance(1. - leave.sample((t - 2660) / 770.));
     if ((milliseconds / 4240) % 2) std::swap(frame.first, frame.second);
     return frame;
@@ -136,16 +136,17 @@ KnotFrame KnotFrame::growth(qint64 milliseconds)
 
 KnotFrame KnotFrame::installation(double progress)
 {
-    return {std::clamp(progress / .49, 0., 1.), std::clamp((progress - .49) / .51, 0., 1.), false};
+    return {std::clamp(progress / .49, 0., 1.), std::clamp((progress - .49) / .51, 0., 1.), Style::Installation};
 }
 
 void KnotFrame::paint(QPainter& painter, QRectF area, bool dark) const
 {
-    if (area.isEmpty() || (first == 0 && second == 0)) return;
+    if (area.isEmpty() || (style == Style::Growth && first == 0 && second == 0)) return;
     const auto ink = dark ? Qt::white : Qt::black;
     const double ratio = painter.device()->devicePixelRatioF();
     // 小图标放大两倍再下采样，避免一像素宽的交叉间隙在缩放时闪烁。
-    const auto size = (area.size() * (2 * ratio)).toSize().expandedTo(QSize(1, 1));
+    const double density = 2 * ratio;
+    const auto size = (area.size() * density).toSize().expandedTo(QSize(1, 1));
     QImage layer(size, QImage::Format_ARGB32_Premultiplied);
     if (layer.isNull()) return;
     layer.fill(Qt::transparent);
@@ -154,13 +155,25 @@ void KnotFrame::paint(QPainter& painter, QRectF area, bool dark) const
     p.translate(size.width() * .5, size.height() * .5);
     const double scale = std::min(size.width() / 858.8657, size.height() / 427.6193);
     p.scale(scale, scale);
-    const auto outline = [&](bool other) {
+    if (style == Style::Installation) {
+        // 八段共用一次描边，保留交叉间隙。原型线宽为 3.8，标题栏至少留 0.7 个逻辑像素。
+        static const auto track = [] {
+            QPainterPath path;
+            for (const auto& segment : knotOutlines()) path.addPath(segment);
+            return QTransform::fromScale(1, -1).map(path);
+        }();
+        QColor edge(ink);
+        edge.setAlphaF(.46);
+        const double width = std::max(3.8, .7 * density / scale);
+        p.strokePath(track, QPen(edge, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    }
+    const auto fillStrand = [&](bool other) {
         const double length = other ? second : first;
         if (length <= 0) return;
         p.save();
         if (length < 1) p.setClipPath(ribbon(length, other));
         const double peer = other ? first : second;
-        if (underpass && peer < 1) {
+        if (style == Style::Growth && peer < 1) {
             p.fillPath(solid(other), ink);
             if (peer > 0) {
                 const auto mask = ribbon(peer, !other);
@@ -176,8 +189,8 @@ void KnotFrame::paint(QPainter& painter, QRectF area, bool dark) const
     };
     // 先处理尚未闭合的遮罩，再覆盖已进入交叉处的绳股。
     const bool secondLeads = second > first;
-    outline(secondLeads);
-    outline(!secondLeads);
+    fillStrand(secondLeads);
+    fillStrand(!secondLeads);
     p.end();
     painter.save();
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
@@ -203,7 +216,7 @@ KnotProgress::KnotProgress(QWidget* parent) : QProgressBar(parent)
     connect(this, &QProgressBar::valueChanged, this, [this](int percent) {
         transition_.stop();
         const auto next = std::max(0, percent) / 100.;
-        if (!isVisible() || maximum() == 0 || window()->property("PluginRuntimeReducedMotion").toBool()) {
+        if (!isVisible() || percent <= 0 || maximum() == 0 || window()->property("PluginRuntimeReducedMotion").toBool()) {
             shown_ = next;
             update();
             return;
@@ -225,11 +238,10 @@ void KnotProgress::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
     const bool dark = palette().color(QPalette::Active, QPalette::Window).lightness() < 128;
-    // 服务端未报告长度时以淡色标记等待，不推算虚假百分比。
-    if (!maximum()) painter.setOpacity(.38);
+    // 长度未知时只保留空心轮廓，进度由下载与校验回执驱动。
     const bool reduced = window()->property("PluginRuntimeReducedMotion").toBool();
     const double fraction = reduced ? std::max(0, value()) / 100. : shown_;
-    const auto mark = KnotFrame::installation(maximum() ? fraction : 1.);
+    const auto mark = KnotFrame::installation(maximum() ? fraction : 0.);
     mark.paint(painter, QRectF((width() - 32) * .5, (height() - 16) * .5, 32, 16), dark);
 }
 }

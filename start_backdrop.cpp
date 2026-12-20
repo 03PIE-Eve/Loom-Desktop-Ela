@@ -328,7 +328,7 @@ void StartBackdrop::paintEvent(QPaintEvent* event)
         view_->property("PluginRuntimeStartPageFooter").toInt() == 24) {
         const bool dark = palette().color(QPalette::Window).lightness() < 128;
         const auto mark = window()->property("PluginRuntimeReducedMotion").toBool()
-            ? KnotFrame::installation(1.) : KnotFrame::growth(processingNs_ / 1000000);
+            ? KnotFrame{1., 1.} : KnotFrame::growth(processingNs_ / 1000000);
         mark.paint(painter, QRectF(width() - 48, height() - 21, 36, 18), dark);
     }
     if (folded_ <= .4) return;

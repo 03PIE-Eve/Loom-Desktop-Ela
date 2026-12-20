@@ -64,6 +64,17 @@ int coverage(const QImage& image)
     return count;
 }
 
+/** @brief 在透明画布上分别检查绳结的轮廓与填充。 */
+QImage render(KnotFrame state, bool dark = true)
+{
+    QImage frame(192, 96, QImage::Format_ARGB32_Premultiplied);
+    frame.fill(Qt::transparent);
+    QPainter painter(&frame);
+    state.paint(painter, frame.rect(), dark);
+    painter.end();
+    return frame;
+}
+
 /** @brief 验证 CPU 后端的尺寸、阅读区、亮色和暗色。 */
 void raster()
 {
@@ -195,22 +206,13 @@ private Q_SLOTS:
         QCOMPARE(read(.017), next);
         QCOMPARE(read(0.), read(8.));
     }
-    /** @brief 两轮的领头股互换，安装和处理在同一终点成结。 */
+    /** @brief 两轮的领头股互换，收回后不留下安装进度的轮廓。 */
     void growth()
     {
-        const auto render = [](KnotFrame state, bool dark = true) {
-            QImage frame(192, 96, QImage::Format_ARGB32_Premultiplied);
-            frame.fill(Qt::transparent);
-            QPainter painter(&frame);
-            state.paint(painter, frame.rect(), dark);
-            painter.end();
-            return frame;
-        };
         const auto empty = render(KnotFrame::growth(0));
-        const auto full = render(KnotFrame::installation(1.));
+        const auto full = render(KnotFrame::growth(2070));
         QCOMPARE(coverage(empty), 0);
         QVERIFY(coverage(full) > 3500);
-        QCOMPARE(render(KnotFrame::growth(2070)), full);
         QCOMPARE(render(KnotFrame::growth(2659)), full);
         QCOMPARE(render(KnotFrame::growth(4140)), empty);
         QCOMPARE(render(KnotFrame::growth(4240)), empty);
@@ -225,14 +227,34 @@ private Q_SLOTS:
             QCOMPARE(a.second, b.first);
             QVERIFY(a.first >= 0 && a.first <= 1 && a.second >= 0 && a.second <= 1);
         }
+    }
+    /** @brief 安装从空心轮廓开始，填充只覆盖已经走过的轮廓。 */
+    void installation()
+    {
+        const auto track = render(KnotFrame::installation(0));
+        const auto light = render(KnotFrame::installation(0), false);
+        const auto full = render(KnotFrame::installation(1.));
+        QVERIFY(coverage(track) > 0 && coverage(track) < coverage(full) / 2);
+        QCOMPARE(coverage(light), coverage(track));
+        QVERIFY(light != track);
         const auto mid = KnotFrame::installation(.49);
         QCOMPARE(mid.first, 1.);
         QCOMPARE(mid.second, 0.);
-        QCOMPARE(render(KnotFrame::installation(-1)), empty);
+        QCOMPARE(render(KnotFrame::installation(-1)), track);
         QCOMPARE(render(KnotFrame::installation(2)), full);
         QVERIFY(coverage(render(KnotFrame::installation(.12))) < coverage(render(mid)));
         QVERIFY(coverage(render(mid)) < coverage(render(KnotFrame::installation(.77))));
         QVERIFY(render(mid) != render(KnotFrame::growth(970)));
+        const auto fill = render(KnotFrame::growth(2070));
+        const auto half = render(mid);
+        for (int y = 0; y < track.height(); ++y) {
+            for (int x = 0; x < track.width(); ++x) {
+                const int alpha = qAlpha(track.pixel(x, y));
+                QVERIFY(alpha <= 118);
+                QVERIFY(qAlpha(half.pixel(x, y)) >= alpha);
+                QVERIFY(qAlpha(full.pixel(x, y)) >= std::max(alpha, qAlpha(fill.pixel(x, y))));
+            }
+        }
     }
     /** @brief 活动、审批和撤销同步处理标记，动态背景停止时仍能辨识完整结。 */
     void processing()
@@ -270,7 +292,14 @@ private Q_SLOTS:
         window.show();
         QTest::qWait(25);
         const auto waiting = mark.grab().toImage();
+        QImage ink(waiting.size(), QImage::Format_ARGB32_Premultiplied);
+        ink.setDevicePixelRatio(mark.devicePixelRatioF());
+        ink.fill(Qt::transparent);
+        mark.render(&ink, {}, {}, QWidget::DrawChildren);
+        QVERIFY(coverage(ink) > 32);
         mark.setRange(0, 100);
+        mark.setValue(0);
+        QCOMPARE(mark.grab().toImage(), waiting);
         mark.setValue(49);
         QCOMPARE(mark.value(), 49);
         QTRY_VERIFY(mark.grab().toImage() != waiting);

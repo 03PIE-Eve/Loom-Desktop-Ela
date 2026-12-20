@@ -33,9 +33,10 @@ function(plugin_runtime_desktop_hidpi target name case)
 endfunction()
 
 plugin_runtime_desktop_suite(plugin_runtime_backdrop_tests p3.backdrop
-    SOURCES start_backdrop.cpp CASES phases highlights growth processing progress pixels glass composition wallpaper views fallback lifetime)
+    SOURCES start_backdrop.cpp CASES phases highlights growth installation processing progress pixels glass composition wallpaper views fallback lifetime)
 set_target_properties(plugin_runtime_backdrop_tests PROPERTIES AUTOMOC ON)
 plugin_runtime_desktop_hidpi(plugin_runtime_backdrop_tests p3.backdrop_processing_hidpi processing)
+plugin_runtime_desktop_hidpi(plugin_runtime_backdrop_tests p3.backdrop_progress_hidpi progress)
 plugin_runtime_desktop_hidpi(plugin_runtime_backdrop_tests p3.backdrop_views_hidpi views)
 plugin_runtime_desktop_hidpi(plugin_runtime_backdrop_tests p3.backdrop_composition_hidpi composition)
 
