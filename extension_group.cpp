@@ -5,14 +5,20 @@
 #include "extension_review_p.hpp"
 #include "extension_actions_p.hpp"
 #include "theme_palette_p.hpp"
+#include "appearance_p.hpp"
+#include "workbench_styled_controls_p.hpp"
+#include <ElaScrollBar.h>
 #include <ElaDialog.h>
 #include <QCheckBox>
 #include <QDialogButtonBox>
+#include <QFrame>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <utility>
 
 namespace plugin_runtime::ui::detail {
 namespace {
@@ -40,19 +46,22 @@ public:
         setWindowTitle(desktopText("extensions.reviewFolderUpdates"));
         setWindowModality(Qt::WindowModal);
         bindWorkbenchPalette(this);
-        resize(570, 470);
+        resize(620, 570);
         auto* layout = new QVBoxLayout(this);
         layout->setContentsMargins(18, 16, 18, 14);
         auto* intro = report(this);
         intro->setText(desktopText("extensions.folderUpdateScope"));
         layout->addWidget(intro);
         auto* scroll = new QScrollArea(this);
+        scroll->setVerticalScrollBar(new ElaScrollBar(scroll));
         scroll->setWidgetResizable(true);
         scroll->setFrameShape(QFrame::NoFrame);
         layout->addWidget(scroll, 1);
         auto* panel = new QWidget(scroll);
+        panel->setObjectName("PluginRuntimeGroupPanel");
         auto* list = new QVBoxLayout(panel);
-        list->setSpacing(7);
+        list->setSpacing(8);
+        list->setContentsMargins(0, 0, 5, 0);
         scroll->setWidget(panel);
         QSet<QString> shown;
         for (const auto& id : ids) {
@@ -60,43 +69,83 @@ public:
             shown.insert(id);
             const auto item = std::find_if(inventory.begin(), inventory.end(), [&id](const auto& x) { return x.id == id; });
             if (item == inventory.end() || !item->update || item->missing || item->pending) continue;
-            auto* select = new QCheckBox(panel);
-            select->setText(item->name + QStringLiteral("   ") + item->version + QStringLiteral(" → ") + item->update->version);
+            auto* card = new QFrame(panel);
+            card->setObjectName("PluginRuntimeGroupCard");
+            list->addWidget(card);
+            auto* content = new QVBoxLayout(card);
+            content->setContentsMargins(14, 12, 14, 12);
+            content->setSpacing(5);
+            auto* heading = new QHBoxLayout;
+            auto* select = createWorkbenchCheckBox({}, card);
+            const auto versions = item->version + QStringLiteral(" → ") + item->update->version;
+            const auto title = item->name + QStringLiteral("   ") + versions;
+            select->setText(select->fontMetrics().elidedText(item->name, Qt::ElideRight, 240)
+                .replace(QLatin1Char('&'), QStringLiteral("&&")));
+            select->setAccessibleName(title);
+            select->setToolTip(title);
+            select->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
             select->setObjectName("PluginRuntimeGroupMember");
             select->setProperty("PluginRuntimeExtensionId", id);
             select->setEnabled(false);
             connect(select, &QCheckBox::toggled, this, [this] { syncSelection(); });
-            list->addWidget(select);
-            auto* state = report(panel);
+            heading->addWidget(select, 1);
+            auto* badge = new QLabel(card);
+            badge->setTextFormat(Qt::PlainText);
+            badge->setObjectName("PluginRuntimeGroupMode");
+            badge->setProperty("PluginRuntimeExtensionId", id);
+            badge->hide();
+            heading->addWidget(badge);
+            content->addLayout(heading);
+            auto* version = report(card);
+            version->setObjectName("PluginRuntimeGroupVersion");
+            version->setText(versions + QStringLiteral("   ·   ") + item->id);
+            content->addWidget(version);
+            auto* state = report(card);
             state->setObjectName("PluginRuntimeGroupStatus");
             state->setProperty("PluginRuntimeExtensionId", id);
             state->setText(desktopText("extensions.downloadingPackage"));
-            state->setIndent(18);
-            list->addWidget(state);
-            list->addSpacing(8);
-            rows_.push_back({*item, select, state, {}});
+            content->addWidget(state);
+            rows_.push_back({*item, select, state, badge, {}});
         }
         list->addStretch();
         summary_ = report(this);
         summary_->setObjectName("PluginRuntimeGroupSummary");
         layout->addWidget(summary_);
         auto* buttons = new QDialogButtonBox(this);
-        selectLive_ = buttons->addButton(desktopText("extensions.onlyLiveUpdates"), QDialogButtonBox::ActionRole);
+        selectLive_ = new ActionButton(desktopText("extensions.onlyLiveUpdates"), buttons);
+        buttons->addButton(selectLive_, QDialogButtonBox::ActionRole);
         selectLive_->setObjectName("PluginRuntimeOnlyLiveUpdates");
         selectLive_->setEnabled(false);
         selectLive_->setAutoDefault(false);
         connect(selectLive_, &QPushButton::clicked, this, [this] {
             for (auto& row : rows_) row.select->setChecked(row.canReplaceNow());
         });
-        submit_ = buttons->addButton(desktopText("extensions.applySelected"), QDialogButtonBox::ActionRole);
+        submit_ = new ActionButton(desktopText("extensions.applySelected"), buttons);
+        primaryButton(submit_);
+        buttons->addButton(submit_, QDialogButtonBox::ActionRole);
         submit_->setObjectName("PluginRuntimeApplySelected");
         submit_->setEnabled(false);
         submit_->setAutoDefault(false);
-        close_ = buttons->addButton(desktopText("extensions.cancel"), QDialogButtonBox::RejectRole);
+        close_ = new ActionButton(desktopText("extensions.cancel"), buttons);
+        buttons->addButton(close_, QDialogButtonBox::RejectRole);
         close_->setDefault(true);
         connect(submit_, &QPushButton::clicked, this, [this] { apply(); });
         connect(buttons, &QDialogButtonBox::rejected, this, &GroupReview::reject);
         layout->addWidget(buttons);
+        const auto style = [this](ElaThemeType::ThemeMode mode) {
+            const auto color = [mode](ElaThemeType::ThemeColor role) { return eTheme->getThemeColor(mode, role).name(); };
+            setStyleSheet(QStringLiteral(
+                "QDialog#PluginRuntimeGroupReview, QScrollArea, QWidget#PluginRuntimeGroupPanel {background:%1;}"
+                "QFrame#PluginRuntimeGroupCard {border-radius:10px; border:1px solid %2; background:%3;}"
+                "QLabel {color:%4; background:transparent;}"
+                "QLabel#PluginRuntimeGroupVersion {color:%5;}"
+                "QLabel#PluginRuntimeGroupMode {color:%6; background:rgba(65,145,218,24); padding:3px 8px; border-radius:6px;}")
+                .arg(color(ElaThemeType::WindowBase), color(ElaThemeType::BasicBorder),
+                     color(ElaThemeType::BasicBase), color(ElaThemeType::BasicText), color(ElaThemeType::BasicDetailsText),
+                     color(ElaThemeType::PrimaryNormal)));
+        };
+        style(eTheme->getThemeMode());
+        connect(eTheme, &ElaTheme::themeModeChanged, this, style);
     }
 
     /** @brief 退出时同步撤销下载和未提交项，不中止已进入宿主事务的操作。 */
@@ -111,12 +160,14 @@ public:
             const QPointer<GroupReview> self(this);
             if (row.item.builtin) {
                 row.state->setText(desktopText("extensions.reviewBundledSeparately"));
+                row.describeMode("extensions.groupSeparate");
                 continue;
             }
             const auto release = owner_->availablePackageUpdate(row.item);
             if (!self || !active()) return;
             if (!release) {
                 row.state->setText(desktopText("extensions.updateUnavailable"));
+                row.describeMode("extensions.groupBlocked");
                 continue;
             }
             // 取消本次审阅后，后台任务不得马上重提用户未选择的同一版本。
@@ -150,6 +201,10 @@ public:
     void reject() override
     {
         if (applying_) {
+            for (auto* row : std::as_const(pending_)) {
+                row->preview.reset();
+                row->describeMode("configuration.notApplied");
+            }
             pending_.clear();
             close_->setEnabled(false);
             summary_->setText(desktopText("extensions.finishCurrent"));
@@ -171,7 +226,16 @@ private:
         ExtensionItem item;
         QCheckBox* select;
         QLabel* state;
+        QLabel* badge;
         std::optional<ExtensionPreview> preview;
+
+        /** @brief 将决策文字同时呈现给视觉用户与键盘读屏用户。 */
+        void describeMode(const char* key)
+        {
+            badge->setText(desktopText(key));
+            badge->show();
+            select->setAccessibleDescription(badge->text() + QLatin1Char('\n') + state->text());
+        }
 
         /** @brief 宿主给出影响指纹且此刻空闲时，才能由快捷选择勾选。 */
         bool canReplaceNow() const
@@ -188,6 +252,7 @@ private:
     {
         if (!result.hasValue()) {
             row.state->setText(QString::fromStdString(result.error().message));
+            row.describeMode("extensions.groupBlocked");
             return;
         }
         const auto& review = result.value();
@@ -195,10 +260,12 @@ private:
             (review.item.pending && !review.impactFingerprint.isEmpty()) ||
             (review.waitingForIdle && review.impactFingerprint.isEmpty())) {
             row.state->setText(desktopText("extensions.updateUnavailable"));
+            row.describeMode("extensions.groupBlocked");
             return;
         }
         if (!review.companions.empty()) {
             row.state->setText(desktopText("extensions.reviewCompanionsSeparately"));
+            row.describeMode("extensions.groupSeparate");
             return;
         }
         QStringList lines;
@@ -210,11 +277,14 @@ private:
         } else {
             lines << desktopText("extensions.checkAfterInstall");
         }
-        lines << review.item.id << review.sourceRepository << QStringLiteral("SHA-256  ") + review.sha256;
+        lines << review.sourceRepository << QStringLiteral("SHA-256  ") + review.sha256;
         if (review.item.kind != ExtensionKind::Language)
             lines << desktopText("extensions.thisPackageRunsNativeCodeConfirmThat");
         row.state->setText(lines.join(QLatin1Char('\n')));
         row.preview = review;
+        row.describeMode(row.canReplaceNow() ? "extensions.groupLive" :
+            review.waitingForIdle ? "extensions.groupWaiting" :
+            review.item.pending ? "extensions.groupRestart" : "extensions.groupVerify");
         row.select->setEnabled(true);
     }
 
@@ -239,8 +309,12 @@ private:
         close_->setText(desktopText("extensions.cancelRemaining"));
         for (auto& row : rows_) {
             row.select->setEnabled(false);
-            if (row.preview && row.select->isChecked()) pending_.append(&row);
-            else row.preview.reset();
+            if (!row.preview) continue;
+            if (row.select->isChecked()) pending_.append(&row);
+            else {
+                row.preview.reset();
+                row.describeMode("configuration.notApplied");
+            }
         }
         std::stable_partition(pending_.begin(), pending_.end(), [](const auto* row) { return !row->preview->waitingForIdle; });
         nextCommit();
@@ -288,14 +362,17 @@ private:
         if (!result.hasValue()) {
             ++failed_;
             row.state->setText(QString::fromStdString(result.error().message));
+            row.describeMode("configuration.failed");
         } else if (!actual || actual->missing || actual->builtin ||
                    actual->version != review.item.version || actual->packageHash != review.sha256) {
             ++failed_;
             row.state->setText(desktopText("extensions.verifyInventory"));
+            row.describeMode("extensions.groupUnverified");
         } else {
             ++accepted_;
             row.state->setText(actual->state.isEmpty() ? desktopText(actual->pending ? "extensions.folderRestart" :
                                                                                     "extensions.changesApplied") : actual->state);
+            row.describeMode(actual->pending ? "extensions.groupRestart" : "extensions.groupChecked");
             owner_->rememberUpdatedChangelog(actual->id, review.item.version);
         }
         row.preview.reset();
@@ -308,9 +385,9 @@ private:
     std::vector<Row> rows_;
     QList<Row*> pending_;
     std::size_t next_ = 0;
-    QPushButton* selectLive_ = nullptr;
-    QPushButton* submit_ = nullptr;
-    QPushButton* close_ = nullptr;
+    ActionButton* selectLive_ = nullptr;
+    ActionButton* submit_ = nullptr;
+    ActionButton* close_ = nullptr;
     QLabel* summary_ = nullptr;
     bool ready_ = false, applying_ = false;
     int accepted_ = 0, failed_ = 0;

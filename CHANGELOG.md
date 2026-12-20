@@ -1,5 +1,11 @@
 # Ela Desktop
 
+## Unreleased
+
+- Add an optional app grid and folders on Start. Keep the original cards, search, sorting and installation controls.
+- List registered modules in Not Installed, verify their identities on every attempt and keep local imports available.
+- Review folder updates individually. Select ready live updates, defer busy ones and verify each result. Show pending restarts before manual confirmation.
+
 ## 2.2.7
 
 - Keep Install and Check for Updates on the Start toolbar when search is closed, including in the Not Installed view.

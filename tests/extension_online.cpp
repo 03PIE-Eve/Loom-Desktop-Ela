@@ -1139,6 +1139,8 @@ void folderUpdates()
     }
     QStringList installed;
     int previews = 0;
+    bool pauseCommit = false;
+    Promise<void> onCommit;
     bool pause = false;
     Promise<ExtensionPreview> paused;
     ExtensionCancellation aborted;
@@ -1186,6 +1188,7 @@ void folderUpdates()
         const auto& id = preview.item.id;
         need(preview.download && preview.installedHash == locate(id).packageHash, "committed package stays bound");
         installed.append(id);
+        if (pauseCommit) return onCommit.task();
         if (id == "hot" || id == "waiting") {
             need(preview.impactFingerprint == "scope-" + id && preview.waitingForIdle == (id == "waiting") &&
                  preview.affectedInstances == QStringList{"example · 42"}, "hot replacement retains impact");
@@ -1243,6 +1246,22 @@ void folderUpdates()
          status("conflict").contains("Version conflict") && status("restart").contains("Restart workbench") &&
          status("hot").contains("example · 42") && status("waiting").contains("once idle"),
          "group reports distinct modes without granting extra authority");
+    need(member("hot")->accessibleDescription().startsWith("Live update ready") &&
+         member("waiting")->accessibleDescription().startsWith("Waiting for idle") &&
+         member("linked")->accessibleDescription().startsWith("Review separately") &&
+         member("conflict")->accessibleDescription().startsWith("Unavailable"),
+         "each decision is available before submitting through keyboard or pointer");
+    const auto theme = eTheme->getThemeMode();
+    auto* summary = child<QLabel>(review, "PluginRuntimeGroupSummary");
+    for (const auto mode : {ElaThemeType::Dark, ElaThemeType::Light}) {
+        eTheme->setThemeMode(mode);
+        until("group summary and descriptions follow the theme", [&] {
+            const auto ink = eTheme->getThemeColor(mode, ElaThemeType::BasicText).rgb();
+            return summary->palette().color(QPalette::WindowText).rgb() == ink &&
+                child<QLabel>(review, "PluginRuntimeGroupStatus")->palette().color(QPalette::WindowText).rgb() == ink;
+        });
+    }
+    eTheme->setThemeMode(theme);
     for (const auto& key : {"waiting", "restart", "failure"}) member(key)->setChecked(true);
     selectLive()->click();
     for (const auto& key : ids)
@@ -1259,10 +1278,26 @@ void folderUpdates()
     for (const auto& key : {"waiting", "restart", "failure", "unverified"}) member(key)->setChecked(true);
     apply()->click();
     until("mixed operation settles", [&] { return !apply()->isVisible(); });
-    const QStringList expected{"hot", "restart", "failure", "unverified", "waiting"};
+    QStringList expected{"hot", "restart", "failure", "unverified", "waiting"};
     need(installed == expected && locate("restart").pending && !locate("waiting").pending &&
          status("restart").contains("Restart workbench") && status("failure").contains("Changed during review") &&
          status("unverified").contains("Could not verify"), "partial outcome and deferred version remain distinct");
+    review->reject();
+    pauseCommit = true;
+    review = open();
+    until("two retry candidates can be selected", [&] { return member("unverified")->isEnabled(); });
+    member("failure")->setChecked(true);
+    member("unverified")->setChecked(true);
+    apply()->click();
+    expected.append("failure");
+    until("first retry is in flight", [&] { return installed == expected; });
+    review->reject();
+    need(review->isVisible() && member("unverified")->accessibleDescription().startsWith("Not applied"),
+         "cancel leaves the active commit alone and releases later previews");
+    onCommit.reject(makeError(ErrorCode::ConfigConflict, "Last operation failed"));
+    until("cancel keeps the current result", [&] { return !apply()->isVisible(); });
+    need(installed == expected && status("failure").contains("Last operation failed"),
+         "a late failure cannot submit a cancelled member");
     review->reject();
     pause = true;
     review = open();
