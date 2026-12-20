@@ -12,7 +12,6 @@
 namespace plugin_runtime::ui::detail {
 namespace {
 #include "start_shaders.inc"
-constexpr double rotation = -4. * 3.141592653589793 / 180.;
 
 /** @brief 兼容 Qt 动态选择的桌面 OpenGL 和 ANGLE。 */
 bool buildProgram(QOpenGLShaderProgram& program, const char* fragment)
@@ -30,6 +29,18 @@ bool StartGl::initialize()
 {
     if (!flow_.isValid() || !triangle_.create() || !buildProgram(field_, fieldSource)
         || !buildProgram(dots_, dotSource) || !guide_.create()) return false;
+    // 固定参数与 CPU 共用同一来源，每个上下文只上传一次。
+    if (!field_.bind()) return false;
+    field_.setUniformValue("uSwirl", LiquidPreset::swirl);
+    field_.setUniformValue("uScale", LiquidPreset::scale);
+    field_.setUniformValue("uSheen", LiquidPreset::sheen);
+    if (!dots_.bind()) return false;
+    dots_.setUniformValue("uDensity", LiquidPreset::density);
+    dots_.setUniformValue("uRotation", LiquidPreset::rotation);
+    dots_.setUniformValue("uDot", LiquidPreset::dot);
+    dots_.setUniformValue("uFeather", LiquidPreset::feather);
+    dots_.setUniformValue("uCorner", LiquidPreset::corner);
+    dots_.setUniformValue("uVignette", LiquidPreset::vignette);
     auto* gl = QOpenGLContext::currentContext()->functions();
     gl->glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize_);
     gl->glActiveTexture(GL_TEXTURE0);
@@ -49,8 +60,8 @@ bool StartGl::initialize()
     // 一些驱动可以编译着色器，却算错四维噪声。首次绑定时只读回一行，不影响后续帧。
     QOpenGLVertexArrayObject::Binder vao(&triangle_);
     if (!drawField(5.329, 0.f, 0.f, nullptr)) return false;
-    // Loom Liquid 1.1 的 v83 流场样本，y=76，x 从 12 起每隔 32 像素一组亮度和流向。
-    constexpr int samples[][3]{{6,119,103}, {40,108,157}, {71,123,142}, {24,164,134}, {88,3,119}};
+    // 半调液态波浪原型，152² RGBA8，y=76，x 从 12 起每隔 32 像素一组亮度和流向。
+    constexpr int samples[][3]{{7,119,103}, {33,108,157}, {62,123,142}, {65,164,134}, {11,3,119}};
     std::array<GLubyte, 152 * 4> row{};
     gl->glReadPixels(0, 76, 152, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
     for (size_t i = 0; i < std::size(samples); ++i)
@@ -77,7 +88,8 @@ bool StartGl::drawField(double phase, float weave, float offset, const QImage* g
     }
     field_.setUniformValue("uGuide", 0);
     field_.setUniformValue("uPhase", float(std::cos(phase)), float(std::sin(phase)));
-    field_.setUniformValue("uFoldCenter", -float(std::sin(rotation)) * offset, float(std::cos(rotation)) * offset);
+    field_.setUniformValue("uFoldCenter", -float(std::sin(LiquidPreset::radians)) * offset,
+                           float(std::cos(LiquidPreset::radians)) * offset);
     field_.setUniformValue("uIdle", weave);
     gl->glDrawArrays(GL_TRIANGLES, 0, 3);
     return true;
@@ -102,11 +114,7 @@ bool StartGl::draw(QImage& image, const StartMotion& motion, QSize viewport, dou
     const StartLayout layout(motion, viewport, readingBottom);
     const auto w = viewport.width();
     const float offset = float(.10 * layout.virtualHeight / layout.artHeight);
-    // 旋转前后都以网格中心为原点。外扩一格包住浮点舍入和奇数视口。
-    const auto halfHeight = std::max(layout.centerY, viewport.height() - layout.centerY);
-    const double c = std::cos(rotation), s = std::abs(std::sin(rotation));
-    const int nx = 1 + int(std::ceil((w * .5 * c + halfHeight * s) * 180. / layout.artHeight));
-    const int ny = 1 + int(std::ceil((w * .5 * s + halfHeight * c) * 180. / layout.artHeight));
+    const int nx = layout.gridRadius.width(), ny = layout.gridRadius.height();
     // 只有多个物理像素共享一个圆点时才预计算色散。固定上限 4 MiB，超宽或不支持浮点附件时直接绘制。
     // Qt 5.15 的浮点附件分配在 ES 上可能因上传类型不匹配而失败，即便驱动声明支持扩展。
     // ES 始终在最终着色器直接计算色散，保留硬件渲染。
@@ -130,7 +138,8 @@ bool StartGl::draw(QImage& image, const StartMotion& motion, QSize viewport, dou
     dots_.setUniformValue("uSpreadX", float(layout.spread));
     dots_.setUniformValue("uOpen", float(motion.openness));
     dots_.setUniformValue("uWeave", float(layout.weave));
-    dots_.setUniformValue("uChromatic", float(motion.chromatic));
+    dots_.setUniformValue("uChromatic", motion.chromatic());
+    dots_.setUniformValue("uSaturation", motion.saturation());
     dots_.setUniformValue("uDark", int(dark));
     dots_.setUniformValue("uCellOrigin", cache ? float(nx) : 0.f, cache ? float(ny) : 0.f);
     if (cache) {

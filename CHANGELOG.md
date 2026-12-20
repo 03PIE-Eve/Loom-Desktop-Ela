@@ -4,6 +4,8 @@
 
 - Keep Install and Check for Updates on the Start toolbar when search is closed, including in the Not Installed view.
 - Put the magnifier first and open a shorter search field beside it. On narrow windows the field opens below the toolbar. The other buttons stay in place.
+- Use the same 32° halftone pattern and liquid reflections on the Start knot and conversation background. Keep the knot horizontal and slow the flow while waiting for approval.
+- Align dot centers on CPU and OpenGL at fractional display scales, including odd window sizes.
 
 ## 2.2.6
 

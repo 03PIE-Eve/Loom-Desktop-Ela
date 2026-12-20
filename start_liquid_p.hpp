@@ -3,6 +3,7 @@
  */
 #pragma once
 #include "start_knot_p.hpp"
+#include "start_liquid_preset_p.hpp"
 #include <QImage>
 #include <QSemaphore>
 #include <QThreadPool>
@@ -19,12 +20,16 @@ struct StartMotion {
     /** @brief 减少动效时直接到达目标形态。 */
     void settle(StartActivity activity, bool browsing, double dispersion = .50);
 
+    /** @brief 标准档使用原型的最大色散。更强的档位只提高饱和度。 */
+    float chromatic() const;
+    float saturation() const;
+
     double phase = .34;
-    double speed = .19;
+    double speed = LiquidPreset::angularSpeed;
     double weaveSeconds = 0;
     double openness = 0;
     double chatMix = 1;
-    double chromatic = .50;
+    double strength = .50;
 };
 
 /** @brief 两个后端共享的逻辑布局，物理像素只参与最终点阵采样。 */
@@ -36,6 +41,7 @@ struct StartLayout {
     double artHeight;
     double centerY;
     double spread;
+    QSize gridRadius;
 };
 
 /** @brief CPU 工作线程独占的点阵渲染器。 */
