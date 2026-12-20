@@ -64,6 +64,15 @@ int coverage(const QImage& image)
     return count;
 }
 
+/** @brief 统计包含亚像素边缘的总墨量。 */
+int opacity(const QImage& frame)
+{
+    int sum = 0;
+    for (int y = 0; y < frame.height(); ++y)
+        for (int x = 0; x < frame.width(); ++x) sum += qAlpha(frame.pixel(x, y));
+    return sum;
+}
+
 /** @brief 在透明画布上分别检查绳结的轮廓与填充。 */
 QImage render(KnotFrame state, bool dark = true)
 {
@@ -247,6 +256,10 @@ private Q_SLOTS:
         QVERIFY(render(mid) != render(KnotFrame::growth(970)));
         const auto fill = render(KnotFrame::growth(2070));
         const auto half = render(mid);
+        // 换股和收尾不应因突然撤掉裁剪而使整股增亮。
+        const int tolerance = (opacity(full) - opacity(track)) / 1000;
+        QVERIFY(std::abs(opacity(render(KnotFrame::installation(.489999))) - opacity(half)) < tolerance);
+        QVERIFY(std::abs(opacity(render(KnotFrame::installation(.999999))) - opacity(full)) < tolerance);
         for (int y = 0; y < track.height(); ++y) {
             for (int x = 0; x < track.width(); ++x) {
                 const int alpha = qAlpha(track.pixel(x, y));
@@ -281,6 +294,35 @@ private Q_SLOTS:
         backdrop.watch(nullptr);
         QTRY_VERIFY(corner() != busy);
     }
+    /** @brief 逐点上报与合并上报共用同一时间轴，停顿不虚增，重置不留旧帧。 */
+    void progressTimeline()
+    {
+        InstallMotion batch, stream;
+        batch.report(99, 0, true);
+        double previous = 0.;
+        for (int step = 0; step < 99; ++step) {
+            const auto now = step * InstallMotion::frameMs;
+            stream.report(step + 1, now, true);
+            const auto shown = stream.sample(now);
+            QCOMPARE(shown, batch.sample(now));
+            if (step) QVERIFY(shown > previous && shown - previous < .0101);
+            QVERIFY(shown <= (step + 1) / 100.);
+            previous = shown;
+        }
+        QCOMPARE(stream.sample(2000), .99);
+        QVERIFY(!stream.active());
+        QCOMPARE(stream.sample(8000), .99);
+        stream.report(100, 8000, true);
+        QCOMPARE(stream.sample(8135), .995);
+        QCOMPARE(stream.sample(8270), 1.);
+        QVERIFY(!stream.active());
+        batch.report(0, 1600, true);
+        QCOMPARE(batch.sample(1600), 0.);
+        QVERIFY(!batch.active());
+        batch.report(67, 1650, false);
+        QCOMPARE(batch.sample(1650), .67);
+        QVERIFY(!batch.active());
+    }
     /** @brief 安装状态可读值不等待补间，减少动效和重新打开不继承旧百分比。 */
     void progress()
     {
@@ -294,8 +336,12 @@ private Q_SLOTS:
         const auto waiting = mark.grab().toImage();
         QImage ink(waiting.size(), QImage::Format_ARGB32_Premultiplied);
         ink.setDevicePixelRatio(mark.devicePixelRatioF());
-        ink.fill(Qt::transparent);
-        mark.render(&ink, {}, {}, QWidget::DrawChildren);
+        const auto read = [&] {
+            ink.fill(Qt::transparent);
+            mark.render(&ink, {}, {}, QWidget::DrawChildren);
+            return opacity(ink);
+        };
+        const int empty = read();
         QVERIFY(coverage(ink) > 32);
         mark.setRange(0, 100);
         mark.setValue(0);
@@ -312,6 +358,17 @@ private Q_SLOTS:
         const auto full = mark.grab().toImage();
         mark.setValue(49);
         QVERIFY(mark.grab().toImage() != full);
+        // 在标题栏的真实尺寸逐点检查，下穿另一股时也要看得出进度变化。
+        mark.setValue(0);
+        QCOMPARE(read(), empty);
+        int previous = empty;
+        for (int percent = 1; percent <= 100; ++percent) {
+            mark.setValue(percent);
+            const int current = read();
+            QVERIFY2(current > previous, qPrintable(QString::number(percent)));
+            previous = current;
+        }
+        QCOMPARE(mark.grab().toImage(), full);
         mark.setRange(0, 0);
         mark.setValue(0);
         QCOMPARE(mark.grab().toImage(), waiting);

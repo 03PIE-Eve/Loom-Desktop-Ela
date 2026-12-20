@@ -3,6 +3,7 @@
  */
 #include "knot_motion_p.hpp"
 #include "start_knot_p.hpp"
+#include <QVariant>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -13,6 +14,8 @@ namespace {
 constexpr double pi = 3.141592653589793;
 struct EdgePair { double lx, ly, rx, ry; };
 #include "knot_sections.inc"
+constexpr auto sectionCount = 2 * std::size(sections) - 1;
+constexpr double tip = 35;
 
 /** @brief 预积分速度曲线，在交叉处反查距离以放慢绳头。 */
 class Curve {
@@ -53,7 +56,7 @@ struct Section {
 const auto& strand()
 {
     static const auto path = [] {
-        std::array<Section, 2 * std::size(sections) - 1> result;
+        std::array<Section, sectionCount> result;
         double distance = 0;
         for (size_t i = 0; i < result.size(); ++i) {
             const auto& pair = sections[std::min(i, result.size() - i - 1)];
@@ -68,10 +71,43 @@ const auto& strand()
     return path;
 }
 
-/** @brief 截面向前端逐渐收窄，头部保留 35 个原型单位的圆弧。 */
-QPainterPath ribbon(double fraction, bool mirror)
+/** @brief 按可见面积分配安装进度，避免绳头在下穿另一股时连续几个百分点被完全挡住。 */
+double visibleDistance(double fraction, bool mirror)
 {
-    constexpr double tip = 35;
+    if (fraction <= 0 || fraction >= 1) return fraction;
+    static const auto areas = [] {
+        std::array<std::array<double, sectionCount>, 2> result{};
+        const auto& path = strand();
+        for (bool other : {false, true}) {
+            QPainterPath visible;
+            for (int i = other ? 3 : 0; i < (other ? 8 : 3); ++i) visible.addPath(knotOutlines()[i]);
+            auto& area = result[other];
+            for (size_t i = 1; i < path.size(); ++i) {
+                const auto& a = path[i - 1];
+                const auto& b = path[i];
+                const auto center = (a.center + b.center) / 2;
+                const auto width = a.halfWidth + b.halfWidth;
+                const auto point = QPointF(other ? -center.x() : center.x(), -center.y());
+                const auto exposed = visible.contains(point) ? std::hypot(width.x(), width.y()) : 0.;
+                area[i] = area[i - 1] + exposed * (b.distance - a.distance);
+            }
+        }
+        return result;
+    }();
+    const auto& area = areas[mirror];
+    const double target = fraction * area.back();
+    const auto i = std::lower_bound(area.begin(), area.end(), target) - area.begin();
+    const double t = (target - area[i - 1]) / (area[i] - area[i - 1]);
+    const auto& path = strand();
+    const double distance = path[i - 1].distance + t * (path[i].distance - path[i - 1].distance);
+    // 圆头占等宽矩形面积的 π/4，补上缺少的部分，在首尾渐入、渐出。
+    const double offset = std::clamp(tip * (1 - pi / 4), tip - (path.back().distance - distance), distance);
+    return (distance + offset) / (path.back().distance + tip);
+}
+
+/** @brief 截面向前端逐渐收窄，头部保留 35 个原型单位的圆弧。 */
+QPainterPath ribbon(double fraction, bool mirror, double margin = 0.)
+{
     const auto& path = strand();
     const double edge = fraction * (path.back().distance + tip);
     QPolygonF border, opposite;
@@ -83,7 +119,7 @@ QPainterPath ribbon(double fraction, bool mirror)
             break;
         }
         const double t = std::min(1., (edge - row.distance) / tip);
-        const auto width = row.halfWidth * std::sqrt(t * (2. - t));
+        const auto width = row.halfWidth * (std::sqrt(t * (2. - t)) * (1. + t * margin / tip));
         border << row.center + width;
         opposite << row.center - width;
         previous = &row;
@@ -136,7 +172,8 @@ KnotFrame KnotFrame::growth(qint64 milliseconds)
 
 KnotFrame KnotFrame::installation(double progress)
 {
-    return {std::clamp(progress / .49, 0., 1.), std::clamp((progress - .49) / .51, 0., 1.), Style::Installation};
+    return {visibleDistance(std::clamp(progress / .49, 0., 1.), false),
+            visibleDistance(std::clamp((progress - .49) / .51, 0., 1.), true), Style::Installation};
 }
 
 void KnotFrame::paint(QPainter& painter, QRectF area, bool dark) const
@@ -171,7 +208,8 @@ void KnotFrame::paint(QPainter& painter, QRectF area, bool dark) const
         const double length = other ? second : first;
         if (length <= 0) return;
         p.save();
-        if (length < 1) p.setClipPath(ribbon(length, other));
+        // 安装遮罩向外留一个采样像素，防止边缘双重抗锯齿在换股时突然变亮。
+        if (length < 1) p.setClipPath(ribbon(length, other, style == Style::Installation ? 1. / scale : 0.));
         const double peer = other ? first : second;
         if (style == Style::Growth && peer < 1) {
             p.fillPath(solid(other), ink);
@@ -198,38 +236,58 @@ void KnotFrame::paint(QPainter& painter, QRectF area, bool dark) const
     painter.restore();
 }
 
+void InstallMotion::report(int percent, qint64 now, bool animate)
+{
+    percent = std::clamp(percent, 0, 100);
+    if (!animate || percent < target_) {
+        settled_ = target_ = percent;
+        return;
+    }
+    // 合并到达的回执也逐点起步。每帧按实际时间取样，不按定时器触发次数计数。
+    while (target_ < percent) {
+        starts_[target_] = active() ? std::max(now, starts_[target_ - 1] + frameMs) : now;
+        ++target_;
+    }
+}
+
+double InstallMotion::sample(qint64 now)
+{
+    constexpr int duration = 270;
+    while (active() && now - starts_[settled_] >= duration) ++settled_;
+    double position = settled_;
+    for (int i = settled_; i < target_ && starts_[i] < now; ++i) {
+        const double t = double(now - starts_[i]) / duration;
+        position += t * t * (3. - 2. * t);
+    }
+    return position / 100.;
+}
+
 KnotProgress::KnotProgress(QWidget* parent) : QProgressBar(parent)
 {
     setTextVisible(false);
     setAttribute(Qt::WA_TransparentForMouseEvents);
-    transition_.setDuration(270);
-    // 三次贝塞尔的横轴线性，纵轴为 3t² - 2t³。
-    QEasingCurve ease(QEasingCurve::BezierSpline);
-    ease.addCubicBezierSegment({1. / 3., 0.}, {2. / 3., 1.}, {1., 1.});
-    transition_.setEasingCurve(ease);
-    transition_.setStartValue(0.);
-    transition_.setEndValue(1.);
-    connect(&transition_, &QVariantAnimation::valueChanged, this, [this](const QVariant& position) {
-        shown_ = position.toDouble();
-        update();
-    });
-    connect(this, &QProgressBar::valueChanged, this, [this](int percent) {
-        transition_.stop();
-        const auto next = std::max(0, percent) / 100.;
-        if (!isVisible() || percent <= 0 || maximum() == 0 || window()->property("PluginRuntimeReducedMotion").toBool()) {
-            shown_ = next;
-            update();
-            return;
-        }
-        transition_.setStartValue(shown_);
-        transition_.setEndValue(next);
-        transition_.start();
-    });
+    clock_.start();
+    timer_.setTimerType(Qt::PreciseTimer);
+    timer_.setInterval(InstallMotion::frameMs);
+    connect(&timer_, &QTimer::timeout, this, &KnotProgress::advance);
+    connect(this, &QProgressBar::valueChanged, this, &KnotProgress::advance);
+}
+
+void KnotProgress::advance()
+{
+    const auto now = clock_.elapsed();
+    const bool animate = isVisible() && !window()->property("PluginRuntimeReducedMotion").toBool();
+    motion_.report(maximum() ? value() : 0, now, animate);
+    shown_ = motion_.sample(now);
+    if (!motion_.active()) timer_.stop();
+    else if (!timer_.isActive()) timer_.start();
+    update();
 }
 
 void KnotProgress::hideEvent(QHideEvent* event)
 {
-    transition_.stop();
+    timer_.stop();
+    motion_.report(value(), clock_.elapsed(), false);
     shown_ = std::max(0, value()) / 100.;
     QProgressBar::hideEvent(event);
 }
