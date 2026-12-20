@@ -1,5 +1,5 @@
 /** @file home_p.hpp
- * @brief Example 风格首页和状态卡片，电源操作由宿主重新校验。
+ * @brief 单一扩展列表与会话抽屉，操作由宿主重新校验。
  */
 #pragma once
 #include "workbench_p.hpp"
@@ -9,7 +9,7 @@
 #include <QVariantAnimation>
 #include <functional>
 #include <vector>
-class ElaComboBox;
+class QActionGroup;
 class ElaFlowLayout;
 class ElaLineEdit;
 class ElaScrollPageArea;
@@ -25,11 +25,17 @@ class HomePage final : public QWidget {
 public:
     /** @brief 复用 Ela 背景卡、流布局和区域组件创建首页。 */
     HomePage();
+    /** @brief 绑定可打开的会话视图，保持列表筛选与排序。 */
     void attach(QWidget* view, std::function<bool()> available);
+    /** @brief 解绑当前视图并回到同一列表。 */
     void detach(QWidget* view);
+    /** @brief 在绑定仍有效时打开会话。 */
     bool reveal(QWidget* view);
+    /** @brief 定位指定业务实例所在的卡片或实例灯。 */
     void focusInstance(const QString& key);
+    /** @brief 展开并聚焦搜索框，可从详情传入目录中的分类。 */
     void focusExtensions(const QString& category = {});
+    /** @brief 记录扩展目录与宿主权限，随后由 setPlugins 合并实例快照。 */
     void setExtensions(std::vector<ExtensionItem> inventory, bool canRestart, QMap<QString, QString> unreadChangelogs,
                        std::function<void(const QString&, const QString&)> showDetails,
                        std::function<Result<void>(const QString&, ExtensionAction)> requestAction);
@@ -40,40 +46,50 @@ public:
                     std::function<Result<void>(const QString&, bool)> manage);
 
 private:
+    /** @brief 调整抽屉、搜索栏和滚动区域。 */
     void resizeEvent(QResizeEvent* event) override;
+    /** @brief Esc 优先收起搜索，再返回会话。 */
     void keyPressEvent(QKeyEvent* event) override;
+    /** @brief 恢复扩展列表及其工具栏。 */
     void showPlugins(bool focus);
     /** @brief 切换抽屉时从当前位置接续，卸载或减少动效时立即就位。 */
     void moveDrawer(bool animate);
-    bool offersOverview() const;
-    /** @brief 概览只改变扩展卡片的展示密度，完整管理器继续拥有所有写操作。 */
-    void selectExtensionView(bool detailed);
+    /** @brief 按当前搜索状态和窗口的减少动效偏好展开或收起搜索框。 */
+    void moveSearch(bool open);
+    /** @brief 按窗口宽度将搜索栏布置在放大镜左边或工具栏下一行。 */
     void positionSurfaces();
     StartBackdrop* backdrop_ = nullptr;
     QToolButton* drawer_ = nullptr;
     QWidget* controls_ = nullptr;
-    QWidget* overviewTools_ = nullptr;
-    QToolButton* overviewSwitch_ = nullptr;
-    bool detailed_ = false;
+    QToolButton* filter_ = nullptr;
+    QToolButton* category_ = nullptr;
+    QActionGroup* sort_ = nullptr;
+    bool orderDirty_ = false;
+    QWidget* searchBar_ = nullptr;
+    QVariantAnimation searchMotion_;
+    double searchProgress_ = 0.;
     QScrollArea* plugins_ = nullptr;
     QPointer<QWidget> view_;
     std::function<bool()> available_;
     bool browsing_ = true;
     QVariantAnimation drawerMotion_;
     double drawerProgress_ = 1.;
+    /** @brief 复用同一组卡片，在当前安装范围内应用关键词或分类。 */
     void applyExtensionFilter(bool layoutChanged);
+    /** @brief 按目录时间稳定排列已有布局项，保留实例和控件。 */
+    void orderCards();
+    /** @brief 打开单个扩展详情或定位工作区实例。 */
     void openCard(const QString& extension, const QString& instance, bool configure = false);
+    /** @brief 把操作交给宿主，继续使用原有确认流程。 */
     void requestCardAction(const QString& id, ExtensionAction action);
     QPointer<QWidget> cards_;
     QPointer<ElaText> count_;
     QPointer<QWidget> empty_;
-    ElaComboBox* category_ = nullptr;
     ElaLineEdit* search_ = nullptr;
     ElaText* noMatches_ = nullptr;
     ElaPushButton* add_ = nullptr;
-    ElaPushButton* install_ = nullptr;
+    QToolButton* install_ = nullptr;
     QWidget* installCard_ = nullptr;
-    QBoxLayout* bannerRow_ = nullptr;
     QBoxLayout* emptyRow_ = nullptr;
     QPointer<ElaText> error_;
     ElaFlowLayout* flow_ = nullptr;

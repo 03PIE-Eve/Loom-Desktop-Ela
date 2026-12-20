@@ -216,7 +216,10 @@ void runOnlineFlows()
     need(brand->isVisible() && !brand->isEnabled() && !knot->isVisible() && !dot->isVisible(),
          "the stable logo is idle before a release");
     const auto checkAction = child<QAction>(window, "PluginRuntimeCheckUpdates");
+    const auto magnifier = child<QToolButton>(window, "PluginRuntimeOverviewSearch");
     const auto refresh = child<QToolButton>(window, "PluginRuntimeHomeCheckUpdates");
+    need(magnifier->isVisible() && !refresh->isVisible(), "search tools start collapsed");
+    magnifier->click();
     const auto refreshAngle = [refresh] { return refresh->property("ElaIconRotate").toInt(); };
     need(refresh->isVisible() && refresh->isEnabled() && refresh->accessibleName() == checkAction->text(),
          "extension toolbar exposes the update check");
@@ -545,7 +548,7 @@ void runOnlineFlows()
         until("GitHub URL and asset choice begins download", [&] { return downloads == count; });
         picker.stop();
     };
-    child<QComboBox>(window, "PluginRuntimeHomeExtensionCategory")->setCurrentIndex(1);
+    child<QToolButton>(window, "PluginRuntimeHomeExtensionCategory")->setChecked(true);
     until("GitHub install control is visible in the Not Installed card", [&] { return githubInstall->isVisible(); });
     chooseGitHubPackage(4, [githubInstall] { QTest::mouseClick(githubInstall, Qt::LeftButton); });
     need(!QApplication::activePopupWidget(), "the install card opens the GitHub picker directly");
@@ -599,7 +602,7 @@ void runOnlineFlows()
     until("user confirms linked installation", [&] { return installed == 4 && !confirm->isVisible(); });
 
     if (auto visible = dialog("PluginRuntimeExtensionDialog")) visible->reject();
-    child<QComboBox>(window, "PluginRuntimeHomeExtensionCategory")->setCurrentIndex(0);
+    child<QToolButton>(window, "PluginRuntimeHomeExtensionCategory")->setChecked(false);
     pluginDownload = Promise<ExtensionPreview>();
     release.version = "2.3.0";
     release.sha256 = "linked-sha";

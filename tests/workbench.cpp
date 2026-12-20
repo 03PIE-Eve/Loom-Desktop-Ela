@@ -712,7 +712,7 @@ void homeCards()
     auto cards = home->findChildren<ElaScrollPageArea*>("PluginRuntimePluginCard");
     CHECK(cards.size() == 1);
     QPointer<ElaScrollPageArea> card = cards.front();
-    CHECK(card->width() == 280 && card->height() >= 144);
+    CHECK(card->width() == 146 && card->height() == 78);
     QTest::mouseClick(card, Qt::LeftButton);
     CHECK(home->isVisible() && !scene.first->snapshot().value().current);
     scene.second->navigate().value();

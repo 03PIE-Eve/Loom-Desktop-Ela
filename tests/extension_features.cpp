@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QToolButton>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTextEdit>
@@ -208,9 +209,12 @@ void extensionFeatures()
     });
     dialog->close();
 
+    auto* scope = widget<QToolButton>(home, "PluginRuntimeHomeExtensionCategory");
+    scope->setChecked(true);
     dialog = openDetails(home, missing.id);
     require(!featureTabs(dialog)->isTabVisible(featureTab(dialog)), "missing extension has no fabricated features");
     dialog->close();
+    scope->setChecked(false);
     dialog = openDetails(home, service.id);
     openFeatures(dialog);
     require(capabilities->isVisible() && capabilities->text() == service.description &&
@@ -245,7 +249,9 @@ void extensionFeatures()
             QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
         }
     });
-    widget<QPushButton>(home, "PluginRuntimeHomeInstallExtension")->click();
+    auto* search = widget<QToolButton>(home, "PluginRuntimeOverviewSearch");
+    if (!search->isChecked()) search->click();
+    widget<QToolButton>(home, "PluginRuntimeHomeInstallExtension")->click();
     expect("preview exposes static declarations", [] { return details() && featureTabs(details())->isTabVisible(featureTab(details())); });
     dialog = details();
     openFeatures(dialog);

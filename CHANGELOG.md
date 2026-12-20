@@ -1,5 +1,11 @@
 # Ela Desktop
 
+## 2.2.6
+
+- Manage extensions in a single compact list on Start. Each card keeps its title, status and direct actions, with full information in the tooltip and extension details.
+- Open search with the magnifier or Ctrl+Shift+X. Press Escape to clear and close search. Use the Installed / Not Installed switch to find packages or reinstall a retained workspace reference.
+- In the sliders menu, choose newest or oldest installation first. Items without an installation date follow dated items. Default restores catalog order.
+
 ## 2.2.5
 
 - Let the Start header, extension list and conversation share the workbench window background. Switching themes, enabling a window material or clearing a wallpaper keeps the same surface behind the knot and the controls.

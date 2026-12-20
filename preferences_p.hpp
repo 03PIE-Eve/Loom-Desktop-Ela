@@ -12,6 +12,7 @@
 #include <QTimer>
 #include <functional>
 class ElaWindow;
+class QActionGroup;
 class QImage;
 class QTabWidget;
 class QSplitter;
@@ -89,6 +90,7 @@ class WorkbenchPreferences final : public QObject
     bool eventFilter(QObject *watched, QEvent *event) override;
     QPointer<ElaWindow> window_;
     QPointer<QTabWidget> panel_;
+    QPointer<QActionGroup> extensionSort_;
     QPointer<QSplitter> splitter_;
     QPointer<QWidget> wallpaper_;
     QPixmap background_;
