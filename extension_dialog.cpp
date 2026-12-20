@@ -1572,6 +1572,18 @@ void ExtensionDialog::discardUpdatedChangelogs(const QMap<QString, QString>& ent
     if (saved.size() != count) writeUpdatedChangelogs(state, saved);
 }
 
+QMap<QString, QString> ExtensionDialog::newApplications() const
+{
+    QMap<QString, QString> packages;
+    if (!preview_ || !preview_->installedHash.isEmpty() || !preview_->installedVersion.isEmpty()) return packages;
+    packages.insert(preview_->item.id, preview_->sha256);
+    for (const auto& member : preview_->companions) {
+        if (member.selected && !member.reuse && member.installedHash.isEmpty() && member.installedVersion.isEmpty() &&
+            !member.sha256.isEmpty()) packages.insert(member.item.id, member.sha256);
+    }
+    return packages;
+}
+
 void ExtensionDialog::showCompanions()
 {
     delete companions_->takeWidget();
@@ -1583,7 +1595,17 @@ void ExtensionDialog::showCompanions()
     auto heading = label(page, 14, "PluginRuntimeExtensionCompanionTitle");
     heading->setIsBold(true);
     heading->setText(plugin_runtime::desktopText("extensions.installTogether"));
-    layout->addWidget(heading);
+    auto* title = new QHBoxLayout;
+    title->addWidget(heading);
+    title->addStretch();
+    if (organizeInstalled && newApplications().size() >= 2) {
+        organize_ = createWorkbenchCheckBox(desktopText("extensions.organizeInstalled"), page);
+        organize_->setObjectName("PluginRuntimeOrganizeCompanions");
+        organize_->setToolTip(desktopText("extensions.organizeInstalledHint"));
+        organize_->setChecked(false);
+        title->addWidget(organize_);
+    }
+    layout->addLayout(title);
     for (std::size_t i = 0; i < preview_->companions.size(); ++i) {
         const auto& row = preview_->companions[i];
         const bool available = !row.sha256.isEmpty();
@@ -1601,6 +1623,10 @@ void ExtensionDialog::showCompanions()
             if (preview_ && i < preview_->companions.size()) {
                 auto& entry = preview_->companions[i];
                 if (entry.optional && !entry.sha256.isEmpty()) entry.selected = checked;
+                if (organize_) {
+                    organize_->setEnabled(newApplications().size() >= 2);
+                    if (!organize_->isEnabled()) organize_->setChecked(false);
+                }
             }
         });
         auto details = label(page, 13, "PluginRuntimeExtensionCompanionSource");
@@ -1758,6 +1784,7 @@ void ExtensionDialog::submit(Action action, const QString& id, const QString& pa
     const auto install = preview ? std::optional{*preview} : std::nullopt;
     const auto repeat = install ? repeatPreview_ : std::function<void()>{};
     const auto lease = install ? install->download : std::shared_ptr<void>{};
+    const auto folder = install && organize_ && organize_->isChecked() ? newApplications() : QMap<QString, QString>{};
     const bool clearingWorkspaceSettings = action == Action::UninstallAndRemoveWorkspaceConfig;
     const bool deletingPluginData = action == Action::UninstallAndDeleteData;
     const bool removingPackage = isRemovalAction(action);
@@ -1777,7 +1804,7 @@ void ExtensionDialog::submit(Action action, const QString& id, const QString& pa
     const auto task = install && host->installReviewed ? host->installReviewed(*install) :
                                                         host->apply(action, target, archive, reviewed);
     task.thenOn(scheduler,
-        [self, ticket, action, target, archive, reviewed, repeat, lease,
+        [self, ticket, action, target, archive, reviewed, repeat, lease, folder,
          clearingWorkspaceSettings, deletingPluginData, removingPackage, removingActiveLanguage,
          removingWorkspaceReference](const Result<void>& result) {
             (void)lease;
@@ -1827,6 +1854,8 @@ void ExtensionDialog::submit(Action action, const QString& id, const QString& pa
                 : removingPackage ? plugin_runtime::desktopText("extensions.extensionUninstalled")
                                   : QString{};
             self->reloadItem(target, !removingPackage && !removingWorkspaceReference);
+            if (self && ticket == self->presentation_ && folder.size() >= 2 && self->organizeInstalled)
+                self->organizeInstalled(folder);
         });
 }
 }

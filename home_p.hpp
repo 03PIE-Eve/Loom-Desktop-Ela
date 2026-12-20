@@ -36,6 +36,8 @@ public:
     void focusInstance(const QString& key);
     /** @brief 展开并聚焦搜索框，可从详情传入目录中的分类。 */
     void focusExtensions(const QString& category = {});
+    /** @brief 用户主动选择时，仅为已读回的本次新装应用提供建组入口。 */
+    void organizeInstalled(const QMap<QString, QString>& packages);
     /** @brief 记录扩展目录与宿主权限，随后由 setPlugins 合并实例快照。 */
     void setExtensions(std::vector<ExtensionItem> inventory, bool canRestart, QMap<QString, QString> unreadChangelogs,
                        std::function<void(const QString&, const QString&)> showDetails,

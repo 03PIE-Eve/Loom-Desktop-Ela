@@ -58,6 +58,7 @@ public:
     void managerOffline();
     void syncInventory(const std::vector<ExtensionItem>& inventory);
     std::function<void(const QString&)> categorySelected;
+    std::function<void(const QMap<QString, QString>&)> organizeInstalled;
     QString visibleWorkspacePlugin() const;
     void refreshWorkspace(const QString& plugin, const ExtensionWorkspace& workspace);
 private:
@@ -91,6 +92,8 @@ private:
     void findGitHub(const QString& url, const QString& catalogId = {});
     void previewGitHub(const ExtensionRelease& release, bool catalogInstall = false);
     void showCompanions();
+    /** @brief 只标记用户选中的新装项，不移动已装、复用或未选的成员。 */
+    QMap<QString, QString> newApplications() const;
     void completePreview(quint64 ticket, const Result<ExtensionPreview>& result, const QString& expectedId,
                          const QString& legacyPlugin, std::function<void()> retry);
     bool startReading(const QString& message, bool remote);
@@ -164,6 +167,7 @@ private:
     QWidget* metadataRow_;
     QPlainTextEdit* impact_;
     QScrollArea* companions_;
+    QPointer<QCheckBox> organize_;
     ElaText* stars_;
     ExtensionIntroduction* body_;
     ExtensionReadmeView* changelog_;

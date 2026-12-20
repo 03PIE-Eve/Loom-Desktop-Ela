@@ -21,6 +21,7 @@
 #include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QImage>
+#include <QInputDialog>
 #include <QLabel>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -608,14 +609,42 @@ void runOnlineFlows()
             companions.back()->isEnabled() && companions.back()->isChecked(),
          "required and reused rows are fixed and optional package is selected by default");
     companions.back()->click();
+    auto* organize = child<QCheckBox>(details, "PluginRuntimeOrganizeCompanions");
+    need(organize->isVisible() && organize->isEnabled() && !organize->isChecked(), "grouping must be opt-in");
+    auto* appLayout = child<QAction>(window, "PluginRuntimeAppLayout");
+    const QJsonObject previousFolders{{"Existing", QJsonArray{"session"}}};
+    appLayout->setData(previousFolders);
+    organize->click();
+    const auto previousList = controls->list;
     controls->installReviewed = [&](const ExtensionPreview& selected) {
         need(selected.companions.size() == 3 && selected.companions.front().selected &&
             selected.companions[1].reuse && !selected.companions.back().selected, "review preserves selection");
+        need(appLayout->data().toJsonObject() == previousFolders && !appLayout->isChecked(),
+             "submitting an installation must not move applications");
+        std::vector<ExtensionItem> installedItems{item, firstInstall};
+        for (const auto& companion : selected.companions) {
+            auto member = companion.item;
+            member.packageHash = companion.sha256;
+            installedItems.push_back(member);
+        }
+        controls->list = [installedItems] { return Result<std::vector<ExtensionItem>>::success(installedItems); };
         ++installed;
         return completedTask();
     };
     confirm->click();
     until("user confirms linked installation", [&] { return installed == 4 && !confirm->isVisible(); });
+    until("offer a new folder after readback", [&] { return window->findChild<QInputDialog*>("PluginRuntimeNameFolder"); });
+    auto* folder = child<QInputDialog>(window, "PluginRuntimeNameFolder");
+    need(appLayout->data().toJsonObject() == previousFolders, "folder name must be confirmed");
+    folder->setTextValue("Suite");
+    folder->accept();
+    auto expectedFolders = previousFolders;
+    expectedFolders.insert("Suite", QJsonArray{firstInstall.id, "ui"});
+    need(appLayout->isChecked() && appLayout->data().toJsonObject() == expectedFolders,
+         "group only new, selected applications after successful installation");
+    appLayout->setChecked(false);
+    controls->list = previousList;
+    notify();
 
     if (auto visible = dialog("PluginRuntimeExtensionDialog")) visible->reject();
     child<QToolButton>(window, "PluginRuntimeHomeExtensionCategory")->setChecked(false);
@@ -644,6 +673,8 @@ void runOnlineFlows()
         return confirm->isVisible() && confirm->isEnabled() && confirm->text() == "Confirm Update";
     });
     need(installed == 4, "single-package update cannot authorize additional packages");
+    need(!details->findChild<QCheckBox*>("PluginRuntimeOrganizeCompanions"),
+         "a linked update must not rearrange an existing installation");
     child<QPushButton>(details, "PluginRuntimeExtensionCancel")->click();
     pluginDownload = Promise<ExtensionPreview>();
     release.version = "2.4.0";

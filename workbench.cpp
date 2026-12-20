@@ -1026,6 +1026,10 @@ std::vector<QAction*> bindWorkbenchExtensions(const std::shared_ptr<WorkbenchCon
         installMenu->addAction(installOnline);
         commands.push_back(installOnline);
     }
+    if (auto* page = dynamic_cast<HomePage*>(control->window->findChild<QWidget*>("PluginRuntimeWelcomePage")))
+        dialog->organizeInstalled = [home = QPointer<HomePage>(page)](const QMap<QString, QString>& packages) {
+            if (home) home->organizeInstalled(packages);
+        };
     dialog->categorySelected = [show = QPointer<QAction>(open), window = control->window](const QString& category) {
         if (!show) return;
         show->trigger();

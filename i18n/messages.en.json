@@ -23,6 +23,8 @@
   "extensions.installLocalCatalog": "Import package…",
   "extensions.catalogMismatch": "No unique package matches the registered module and repository. Check the source and try again.",
   "extensions.appLayout": "App icons and folders",
+  "extensions.organizeInstalled": "Group new apps after install…",
+  "extensions.organizeInstalledHint": "Name a folder for the newly installed apps and switch to app icons. Existing apps stay in place.",
   "extensions.newFolder": "New folder…",
   "extensions.renameFolder": "Rename folder…",
   "extensions.folderName": "Folder name (up to 32 characters)",

@@ -493,9 +493,9 @@ QWidget* ExtensionApps::reveal(const QString& id)
     return tile;
 }
 
-void ExtensionApps::move(const QStringList& ids, const QString& destination)
+bool ExtensionApps::move(const QStringList& ids, const QString& destination)
 {
-    if (ids.isEmpty()) return;
+    if (ids.isEmpty()) return false;
     auto settings = preference_->data().toJsonObject();
     for (const auto& name : settings.keys()) {
         QJsonArray keep;
@@ -510,12 +510,14 @@ void ExtensionApps::move(const QStringList& ids, const QString& destination)
         for (const auto& id : ids) members.append(id);
         settings.insert(destination, members);
     }
-    if (!validExtensionFolders(settings)) return;
+    if (!validExtensionFolders(settings)) return false;
     expanded_ = destination;
     preference_->setData(settings);
+    return true;
 }
 
-void ExtensionApps::nameFolder(QStringList ids, QString previous)
+void ExtensionApps::nameFolder(QStringList ids, QString previous, std::function<bool()> current,
+                               std::function<void()> created)
 {
     const auto before = preference_->data().toJsonObject();
     auto* dialog = new QInputDialog(this);
@@ -525,14 +527,16 @@ void ExtensionApps::nameFolder(QStringList ids, QString previous)
     dialog->setWindowTitle(desktopText(previous.isEmpty() ? "extensions.newFolder" : "extensions.renameFolder"));
     dialog->setLabelText(desktopText("extensions.folderName"));
     dialog->setTextValue(previous);
-    connect(dialog, &QInputDialog::textValueSelected, this, [this, before, ids, previous](const QString& value) {
+    connect(dialog, &QInputDialog::textValueSelected, this,
+            [this, before, ids, previous, current, created](const QString& value) {
         const auto name = value.trimmed();
         if (name == previous || preference_->data().toJsonObject() != before) return;
         if (!validName(name) || before.contains(name)) {
             QToolTip::showText(mapToGlobal(rect().center()), desktopText("extensions.invalidFolderName"), this);
             return;
         }
-        move(ids, name);
+        if (current && !current()) return;
+        if (move(ids, name) && created) created();
     });
     dialog->open();
 }

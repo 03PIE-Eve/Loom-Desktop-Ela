@@ -31,6 +31,9 @@ public:
     QWidget* reveal(const QString& id);
     /** @brief 返回当前偏好里的文件夹名称，供首页搜索用。 */
     QString folderFor(const QString& id) const;
+    /** @brief 联装和手动整理共用命名入口。确认时重新检查成员，写入成功后才切换布局。 */
+    void nameFolder(QStringList ids, QString previous = {}, std::function<bool()> current = {},
+                    std::function<void()> created = {});
     std::function<void(const QString&)> inspect;
     std::function<void(const QStringList&)> review;
     std::function<void(const QString&, ExtensionAction)> request;
@@ -46,9 +49,7 @@ private:
     /** @brief 按可用宽度放置图标及展开区。 */
     void arrange();
     /** @brief 在最新偏好上提交一个纯排列变化，清理移空的文件夹。 */
-    void move(const QStringList& ids, const QString& destination);
-    /** @brief 在非阻塞输入框中创建文件夹或修改已有名称。 */
-    void nameFolder(QStringList ids, QString previous = {});
+    bool move(const QStringList& ids, const QString& destination);
     /** @brief 为当前扩展或文件夹提供键盘和鼠标共用的菜单。 */
     void showActions(AppTile* tile, const QPoint& position);
     QAction* preference_;

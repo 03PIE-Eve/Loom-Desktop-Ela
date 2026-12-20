@@ -1097,6 +1097,29 @@ void HomePage::setExtensions(std::vector<ExtensionItem> inventory, bool canResta
     positionSurfaces();
 }
 
+void HomePage::organizeInstalled(const QMap<QString, QString>& packages)
+{
+    // 不能让失败的安装、已有文件夹或审阅后发生的换版改变用户的排列。
+    const auto current = [this, packages] {
+        if (!showDetails_ || packages.size() < 2) return false;
+        for (auto it = packages.cbegin(); it != packages.cend(); ++it) {
+            if (it.value().isEmpty() || !apps_->folderFor(it.key()).isEmpty()) return false;
+            const auto found = std::find_if(extensions_.cbegin(), extensions_.cend(),
+                [&](const auto& item) { return item.id == it.key(); });
+            if (found == extensions_.cend() || found->builtin || found->missing || found->packageHash != it.value())
+                return false;
+        }
+        return true;
+    };
+    if (!current()) return;
+    apps_->nameFolder(packages.keys(), {}, current, [this] {
+        appLayout_->setChecked(true);
+        category_->setChecked(false);
+        filter_->setChecked(false);
+        showPlugins(false);
+    });
+}
+
 void HomePage::focusExtensions(const QString& category)
 {
     showPlugins(false);

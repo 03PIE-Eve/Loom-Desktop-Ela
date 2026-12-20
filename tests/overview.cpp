@@ -503,6 +503,73 @@ private Q_SLOTS:
         QVERIFY(home.findChild<QWidget*>("PluginRuntimePluginCards")->isVisible());
     }
 
+    /** @brief 联装后需核对安装结果和命名时的最新状态，不得覆盖既有整理。 */
+    void folderReadback()
+    {
+        HomePage home;
+        home.resize(930, 600);
+        home.setProperty("PluginRuntimeReducedMotion", true);
+        ExtensionItem first, second;
+        first.name = first.id = "primary";
+        first.packageHash = "primary-hash";
+        second.name = second.id = "required";
+        second.packageHash = "required-hash";
+        const QMap<QString, QString> expected{{first.id, first.packageHash}, {second.id, second.packageHash}};
+        const auto refresh = [&] {
+            home.setExtensions({first, second}, true, {}, [](const QString&, const QString&) {}, {});
+            home.setPlugins({}, {}, [](const auto& action) { action(); }, {});
+        };
+        const auto prompt = [&]() -> QInputDialog* {
+            for (auto* dialog : home.findChildren<QInputDialog*>("PluginRuntimeNameFolder"))
+                if (dialog->isVisible()) return dialog;
+            return nullptr;
+        };
+        home.show();
+        auto* layout = home.findChild<QAction*>("PluginRuntimeAppLayout");
+        auto* category = home.findChild<QToolButton*>("PluginRuntimeHomeExtensionCategory");
+        QVERIFY(layout && category);
+        second.missing = true;
+        refresh();
+        home.organizeInstalled(expected);
+        QVERIFY(!prompt());
+        second.missing = false;
+        refresh();
+        const QJsonObject original{{"Old", QJsonArray{second.id}}};
+        layout->setData(original);
+        home.organizeInstalled(expected);
+        QVERIFY(!prompt() && layout->data().toJsonObject() == original);
+        layout->setData(QJsonObject{});
+        category->setChecked(true);
+        home.organizeInstalled(expected);
+        QTRY_VERIFY(prompt());
+        prompt()->reject();
+        QVERIFY(!layout->isChecked() && category->isChecked() && layout->data().toJsonObject().isEmpty());
+        home.organizeInstalled(expected);
+        QTRY_VERIFY(prompt());
+        second.packageHash = "changed";
+        refresh();
+        prompt()->setTextValue("Obsolete");
+        prompt()->accept();
+        QVERIFY(!layout->isChecked() && layout->data().toJsonObject().isEmpty());
+        second.packageHash = expected[second.id];
+        refresh();
+        home.organizeInstalled(expected);
+        QTRY_VERIFY(prompt());
+        layout->setData(original);
+        prompt()->setTextValue("Stale");
+        prompt()->accept();
+        QVERIFY(!layout->isChecked() && layout->data().toJsonObject() == original);
+        layout->setData(QJsonObject{});
+        home.organizeInstalled(expected);
+        QTRY_VERIFY(prompt());
+        prompt()->setTextValue("New");
+        prompt()->accept();
+        QVERIFY(layout->isChecked() && !category->isChecked());
+        QCOMPARE(layout->data().toJsonObject().value("New").toArray(), QJsonArray({first.id, second.id}));
+        QTRY_VERIFY(home.findChild<QWidget*>("PluginRuntimeAppFolder") &&
+                    home.findChild<QWidget*>("PluginRuntimeAppFolder")->isVisible());
+    }
+
     /** @brief 文件夹只允许唯一归属，不能用损坏的外部偏好重排应用。 */
     void folderSettings()
     {
