@@ -173,11 +173,14 @@ private:
 class ExtensionRefreshAppearance final : public QObject {
 public:
     ExtensionRefreshAppearance(ElaToolButton* button, QAction* action, ElaWindow* window)
-        : QObject(button), button_(button), action_(action), window_(window), rotation_(button, "ElaIconRotate")
+        : QObject(button), button_(button), action_(action), window_(window)
     {
         button_->setAccessibleName(action->text());
         button_->setToolTip(action->text());
+        // Qt 绑定时立即检查动态属性，因此先建立初值。
         button_->setProperty("ElaIconRotate", 0);
+        rotation_.setTargetObject(button_);
+        rotation_.setPropertyName("ElaIconRotate");
         rotation_.setStartValue(0);
         rotation_.setEndValue(360);
         rotation_.setDuration(850);

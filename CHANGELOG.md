@@ -8,7 +8,7 @@
 - List registered modules in Not Installed. Check the publisher's latest release, verify identities on every attempt and offer local import when the release has no compatible package.
 - Retry brief Windows file locks when saving layout preferences. Keep changes made by other programs during a retry.
 - Review folder updates individually. Select ready live updates, defer busy ones and verify each result. Show pending restarts before manual confirmation.
-
+- Initialize the refresh icon before binding its animation to avoid a Qt warning on startup.
 - Manage verified suites from a folder. Choose apps explicitly, see the effective order and why a package will be kept. Stop remaining changes and review completed steps. Uninstall never deletes plugin data.
 - Retain the 2.2.8 title bar progress size and the fluid logo animation. Build with Workbench SDK 2.2.7, bundle contract 9.
 
