@@ -2,6 +2,7 @@
  * @brief 检查概览的扩展入口、折叠动作和会话视图重挂。
  */
 #include "home_p.hpp"
+#include "extension_apps_p.hpp"
 
 #include <ElaApplication.h>
 #include <ElaTheme.h>
@@ -413,8 +414,10 @@ private Q_SLOTS:
         };
         layout->trigger();
         QTRY_VERIFY(find(first.name) && find(second.name) && find(system.name));
-        context(find(system.name));
+        QTest::mousePress(find(system.name), Qt::LeftButton);
         QTRY_VERIFY(menu());
+        QTest::mouseRelease(find(system.name), Qt::LeftButton);
+        QVERIFY(opened.isEmpty());
         for (auto* action : menu()->actions()) QVERIFY(!action->property("PluginRuntimeExtensionAction").isValid());
         if (auto* active = menu()) active->close();
         context(find(first.name));
@@ -445,7 +448,7 @@ private Q_SLOTS:
         home.focusExtensions();
         search->setText(first.id);
         QTRY_VERIFY(find(first.name) && !find(second.name) && !find(QStringLiteral("组合")));
-        QTest::keyClick(find(first.name), Qt::Key_Space);
+        QTest::keyClick(find(first.name), Qt::Key_Return);
         QCOMPARE(opened, first.id);
         search->setText(QStringLiteral("组合"));
         QTRY_VERIFY(find(first.name) && find(second.name) && !find(system.name));
@@ -458,6 +461,16 @@ private Q_SLOTS:
         QCOMPARE(previous.data(), find(first.name));
         auto* manage = home.findChild<QToolButton*>("PluginRuntimeManageFolder");
         QVERIFY(manage && manage->isVisible());
+        const auto originalTheme = eTheme->getThemeMode();
+        auto* caption = home.findChild<QLabel*>("PluginRuntimeFolderCaption");
+        QVERIFY(caption && caption->text() == QStringLiteral("组合"));
+        for (const auto mode : {ElaThemeType::Dark, ElaThemeType::Light}) {
+            eTheme->setThemeMode(mode);
+            const auto color = eTheme->getThemeColor(mode, ElaThemeType::BasicText).rgb();
+            QTRY_COMPARE(caption->palette().color(QPalette::WindowText).rgb(), color);
+            QCOMPARE(manage->palette().color(QPalette::ButtonText).rgb(), color);
+        }
+        eTheme->setThemeMode(originalTheme);
         manage->click();
         QTRY_VERIFY(menu());
         for (auto* entry : menu()->actions())
@@ -488,6 +501,21 @@ private Q_SLOTS:
         layout->trigger();
         QVERIFY(!apps->isVisible());
         QVERIFY(home.findChild<QWidget*>("PluginRuntimePluginCards")->isVisible());
+    }
+
+    /** @brief 文件夹只允许唯一归属，不能用损坏的外部偏好重排应用。 */
+    void folderSettings()
+    {
+        QVERIFY(validExtensionFolders(QJsonValue::Undefined));
+        QVERIFY(validExtensionFolders(QJsonObject{}));
+        QVERIFY(validExtensionFolders(QJsonObject{{"a", QJsonArray{"x"}}, {"b", QJsonArray{"y"}}}));
+        QVERIFY(!validExtensionFolders(QJsonArray{}));
+        QVERIFY(!validExtensionFolders(QJsonObject{{"", QJsonArray{"x"}}}));
+        QVERIFY(!validExtensionFolders(QJsonObject{{"a\nb", QJsonArray{"x"}}}));
+        QVERIFY(!validExtensionFolders(QJsonObject{{"a", QJsonArray{}}}));
+        QVERIFY(!validExtensionFolders(QJsonObject{{"a", QJsonArray{false}}}));
+        QVERIFY(!validExtensionFolders(QJsonObject{{"a", QJsonArray{"x", "x"}}}));
+        QVERIFY(!validExtensionFolders(QJsonObject{{"a", QJsonArray{"x"}}, {"b", QJsonArray{"x"}}}));
     }
 
     /** @brief 复用卡片时按管理器授权区分移除引用、卸载损坏安装和补装。 */

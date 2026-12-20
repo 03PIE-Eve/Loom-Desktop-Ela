@@ -38,9 +38,11 @@ public:
 protected:
     /** @brief 按可用宽度重排，同一模块的按钮保持不变。 */
     void resizeEvent(QResizeEvent* event) override;
+    /** @brief 仅为展开的文件夹投影一层跟随主题的底纹。 */
+    void paintEvent(QPaintEvent* event) override;
 private:
     /** @brief 切换当前展开的文件夹，显示全部成员的单独操作。 */
-    void expand(const QString& name);
+    void expand(const QString& name, bool changed = false);
     /** @brief 按可用宽度放置图标及展开区。 */
     void arrange();
     /** @brief 在最新偏好上提交一个纯排列变化，清理移空的文件夹。 */

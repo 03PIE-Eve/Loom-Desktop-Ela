@@ -222,6 +222,11 @@ void userSettingsFile()
     CHECK(!apps->isChecked() && apps->data().toJsonObject().isEmpty());
 
     auto configured = read(path);
+    auto restore = configured;
+    restore.insert("extensions.layout", "apps");
+    restore.insert("extensions.folders", folders);
+    replaceSettings(path, QJsonDocument(restore).toJson());
+    until([&] { return apps->isChecked() && apps->data().toJsonObject() == folders; });
     configured.insert("workbench.wallpaper", directory.filePath("missing.png"));
     auto clearWallpaper = scene.find<QAbstractButton>("PluginRuntimeResetBackground");
     for (auto reset : {clearWallpaper, scene.find<QAbstractButton>("PluginRuntimeSettingsReset")}) {

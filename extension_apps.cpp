@@ -5,6 +5,7 @@
 #include "extension_actions_p.hpp"
 #include "extension_catalog_p.hpp"
 #include "workbench_symbol_p.hpp"
+#include "theme_palette_p.hpp"
 #include <ElaTheme.h>
 #include <QAction>
 #include <QApplication>
@@ -15,6 +16,8 @@
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonArray>
+#include <QKeyEvent>
+#include <QTextLayout>
 #include <QLabel>
 #include <QMenu>
 #include <QMimeData>
@@ -105,7 +108,7 @@ public:
     {
         setObjectName(catalog ? "PluginRuntimeCatalogApp" : group ? "PluginRuntimeAppFolder" : "PluginRuntimeAppIcon");
         setProperty(group ? "PluginRuntimeFolderName" : "PluginRuntimeExtensionId", id);
-        setFixedSize(tileWidth - 4, catalog ? 114 : 102);
+        setFixedSize(tileWidth - 4, 76 + (catalog ? 3 : 2) * fontMetrics().height());
         setFocusPolicy(Qt::StrongFocus);
         setAcceptDrops(!catalog);
         setCursor(Qt::PointingHandCursor);
@@ -135,6 +138,8 @@ public:
         setAccessibleDescription(toolTip());
         update();
     }
+    /** @brief 目录菜单与图标共享同一份安装方式文案。 */
+    const QString& catalogAction() const { return catalogAction_; }
     const QString id;
     const bool folder;
     ExtensionItem item;
@@ -207,13 +212,36 @@ protected:
             painter.drawEllipse(image.topRight(), 4, 4);
         }
         painter.setPen(ink);
-        const auto title = painter.fontMetrics().elidedText(accessibleName(), Qt::ElideRight, width() - 10);
-        painter.drawText(QRect(5, 69, width() - 10, 25), Qt::AlignCenter | Qt::TextSingleLine, title);
+        const int line = painter.fontMetrics().height();
+        const int space = width() - 10;
+        const auto title = accessibleName().simplified();
+        QTextLayout label(title, font());
+        QTextOption wrap;
+        wrap.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        label.setTextOption(wrap);
+        label.beginLayout();
+        auto first = label.createLine();
+        if (first.isValid()) first.setLineWidth(space);
+        label.endLayout();
+        const int split = first.isValid() ? first.textLength() : 0;
+        const auto center = Qt::AlignCenter | Qt::TextSingleLine;
+        painter.drawText(QRect(5, 70, space, line), center, title.left(split).trimmed());
+        if (split < title.size())
+            painter.drawText(QRect(5, 70 + line, space, line), center,
+                             painter.fontMetrics().elidedText(title.mid(split).trimmed(), Qt::ElideRight, space));
         if (catalog_) {
             painter.setPen(accent);
-            painter.drawText(QRect(5, 89, width() - 10, 21), Qt::AlignCenter | Qt::TextSingleLine,
-                             painter.fontMetrics().elidedText(catalogAction_, Qt::ElideRight, width() - 10));
+            painter.drawText(QRect(5, 71 + 2 * line, space, line), center,
+                             painter.fontMetrics().elidedText(catalogAction_, Qt::ElideRight, space));
         }
+    }
+    /** @brief 键盘回车和空格都能进入详情或展开文件夹。 */
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (event->key() != Qt::Key_Return && event->key() != Qt::Key_Enter)
+            return QAbstractButton::keyPressEvent(event);
+        event->accept();
+        if (!event->isAutoRepeat()) click();
     }
     /** @brief 右键或系统菜单键在同一位置打开操作。 */
     void contextMenuEvent(QContextMenuEvent* event) override
@@ -299,13 +327,31 @@ ExtensionApps::ExtensionApps(QAction* preference, QWidget* parent)
     grid_->setSpacing(4);
     grid_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     auto* row = new QHBoxLayout(heading_);
-    row->setContentsMargins(8, 8, 8, 2);
+    row->setContentsMargins(14, 8, 10, 0);
+    caption_->setObjectName("PluginRuntimeFolderCaption");
+    auto font = caption_->font();
+    font.setWeight(QFont::DemiBold);
+    caption_->setFont(font);
     caption_->setTextFormat(Qt::PlainText);
     caption_->setMinimumWidth(0);
     caption_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     row->addWidget(caption_, 1);
     menu_->setText(desktopText("workbench.manage"));
     menu_->setAutoRaise(true);
+    menu_->setCursor(Qt::PointingHandCursor);
+    menu_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    const auto refresh = [this](ElaThemeType::ThemeMode mode) {
+        const auto ink = eTheme->getThemeColor(mode, ElaThemeType::BasicText);
+        heading_->setStyleSheet(QStringLiteral(
+            "QLabel, QToolButton {color:%1; background:transparent;}"
+            "QToolButton {padding:3px 6px; border-radius:6px; border:1px solid rgba(128,128,128,55);}"
+            "QToolButton:hover {background:rgba(128,128,128,45);} QToolButton:focus {border-color:%2;}")
+            .arg(ink.name(), eTheme->getThemeColor(mode, ElaThemeType::PrimaryNormal).name()));
+        menu_->setIcon(workbenchSymbol(ElaIconType::Ellipsis, 14, ink));
+        update();
+    };
+    refresh(eTheme->getThemeMode());
+    connect(eTheme, &ElaTheme::themeModeChanged, this, refresh);
     menu_->setObjectName("PluginRuntimeManageFolder");
     row->addWidget(menu_);
     connect(menu_, &QToolButton::clicked, this, [this] {
@@ -327,8 +373,7 @@ void ExtensionApps::sync(const std::vector<const ExtensionItem*>& ordered, bool 
 {
     searching_ = search;
     canRestart_ = canRestart;
-    top_.clear();
-    inside_.clear();
+    const auto previousTop = std::exchange(top_, {});
     auto oldApps = std::exchange(apps_, {});
     auto oldFolders = std::exchange(folders_, {});
     const auto acquire = [this](const QString& key, bool group) {
@@ -380,14 +425,14 @@ void ExtensionApps::sync(const std::vector<const ExtensionItem*>& ordered, bool 
         folder->setAccessibleDescription(folder->toolTip());
         folder->update();
     }
-    expand(expanded_);
+    expand(expanded_, previousTop != top_);
     setVisible(!ordered.empty());
 }
 
-void ExtensionApps::expand(const QString& name)
+void ExtensionApps::expand(const QString& name, bool changed)
 {
     expanded_ = name;
-    inside_.clear();
+    const auto previous = std::exchange(inside_, {});
     for (auto* folder : std::as_const(folders_)) {
         const bool current = folder->id == name;
         folder->setChecked(current);
@@ -397,7 +442,7 @@ void ExtensionApps::expand(const QString& name)
     heading_->setVisible(!inside_.isEmpty());
     caption_->setText(name);
     caption_->setToolTip(name);
-    arrange();
+    if (changed || previous != inside_) arrange();
 }
 
 void ExtensionApps::arrange()
@@ -418,6 +463,21 @@ void ExtensionApps::arrange()
         for (auto* tile : std::as_const(inside_)) place(tile);
     }
     updateGeometry();
+    update();
+}
+
+void ExtensionApps::paintEvent(QPaintEvent*)
+{
+    if (inside_.isEmpty()) return;
+    auto surface = heading_->geometry();
+    for (const auto* member : inside_) surface = surface.united(member->geometry());
+    auto tint = eTheme->getThemeColor(eTheme->getThemeMode(), ElaThemeType::BasicText);
+    tint.setAlpha(12);
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(tint);
+    painter.drawRoundedRect(surface, 14, 14);
 }
 
 void ExtensionApps::resizeEvent(QResizeEvent* event)
@@ -459,6 +519,7 @@ void ExtensionApps::nameFolder(QStringList ids, QString previous)
 {
     const auto before = preference_->data().toJsonObject();
     auto* dialog = new QInputDialog(this);
+    bindWorkbenchPalette(dialog, ElaThemeType::PopupBase);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setObjectName("PluginRuntimeNameFolder");
     dialog->setWindowTitle(desktopText(previous.isEmpty() ? "extensions.newFolder" : "extensions.renameFolder"));
@@ -479,12 +540,13 @@ void ExtensionApps::nameFolder(QStringList ids, QString previous)
 void ExtensionApps::showActions(AppTile* tile, const QPoint& position)
 {
     auto* menu = new QMenu(this);
+    bindWorkbenchPalette(menu, ElaThemeType::PopupBase);
     menu->setAttribute(Qt::WA_DeleteOnClose);
     menu->setObjectName("PluginRuntimeAppActions");
     const auto id = tile->id;
     if (!preference_) {
         menu->addAction(menuText(tile->item.repository))->setEnabled(false);
-        menu->addAction(desktopText("extensions.install"), this, [this, id] {
+        menu->addAction(tile->catalogAction(), this, [this, id] {
             if (request) request(id, ExtensionAction::Install);
         });
         menu->popup(position);
