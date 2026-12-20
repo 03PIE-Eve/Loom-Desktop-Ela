@@ -14,7 +14,7 @@ in vec2 vUv;out vec4 outColor;
 uniform vec2 uPhase,uFoldCenter;
 uniform sampler2D uGuide;
 uniform float uIdle;
-const float uSwirl=.61,uScale=.25,uSheen=1.3;
+uniform float uSwirl,uScale,uSheen;
 uint hash4(ivec4 x) {
  uvec4 k=uvec4(x)*uvec4(1597334677u,3812015801u,958689733u,2798796415u);
  uint h=k.x^k.y^k.z^k.w;h^=h>>16;h*=2246822519u;h^=h>>13;h*=3266489917u;return h^(h>>16);
@@ -97,7 +97,7 @@ uniform vec2 uCellOrigin;
 uniform vec2 uCss;
 uniform float uArtHeight,uCenterY,uSpreadX;
 uniform float uOpen;
-const float uDensity=180.,uRotation=-4.,uDot=.56,uFeather=.17,uCorner=.26;
+uniform float uDensity,uRotation,uDot,uFeather,uCorner,uVignette;
 uniform float uChromatic;
 uniform bool uDark;
 uniform float uWeave;
@@ -106,23 +106,39 @@ float rounded(vec2 p,vec2 halfSize,float radius){
  vec2 q=abs(p)-halfSize+radius;return min(max(q.x,q.y),0.)+length(max(q,0.))-radius;
 }
 vec3 dispersion(vec2 sampleP,vec3 values,float origin){
+ if(uChromatic<=0.)return vec3(origin);
  vec2 flow=values.gb*2.-1.;
  vec2 grad=vec2(wave(sampleP+vec2(.033,0.))-wave(sampleP-vec2(.033,0.)),
                 wave(sampleP+vec2(0.,.033))-wave(sampleP-vec2(0.,.033)));
  float edgeColor=smoothstep(.008,.11,length(grad))*(1.-.80*smoothstep(.56,.92,origin));
 
- float chromatic=uChromatic*mix(1.,.34,uWeave);
- vec2 split=chromatic*edgeColor*(vec2(.092,-.074)+.126*flow);
+ vec2 split=uChromatic*edgeColor*(vec2(.092,-.074)+.126*flow);
  vec3 bands=vec3(wave(sampleP+split)*.96,wave(sampleP+split*.06),wave(sampleP-split*1.20)*1.04);
- bands=mix(vec3(origin),bands,smoothstep(0.,.24,chromatic)*(.51+.35*edgeColor));
+ bands=mix(vec3(origin),bands,smoothstep(0.,.24,uChromatic)*(.51+.35*edgeColor));
  return bands;
 }
+// 只沿窗口横轴展开。先回到屏幕坐标缩放，再转回流场坐标。
+vec2 samplePoint(vec2 cell,mat2 rot){
+ vec2 p=transpose(rot)*(cell/(.5*uDensity));
+ p.x/=uSpreadX;
+ return rot*p;
+}
 void main(){
+ float a=radians(uRotation);
+ mat2 rot=mat2(cos(a),sin(a),-sin(a),cos(a));
  if(uCellPass){
-  vec2 sampleP=(gl_FragCoord.xy-uCellOrigin)/(.5*uDensity);
-  sampleP.x/=uSpreadX;
+  // 网格包围框旋转后有大片角落在视口外。多留一格，保留跨边缘的圆点和羽化。
+  vec2 p=transpose(rot)*((gl_FragCoord.xy-uCellOrigin)/(.5*uDensity));
+  vec2 mid=vec2(0.,2.*uCenterY-uCss.y)/uArtHeight;
+  float guard=2./uDensity;
+  outColor=vec4(0.);
+  if(any(greaterThan(abs(p-mid),uCss/uArtHeight+guard)))return;
+  p.x/=uSpreadX;
+  if(uWeave==0. && any(greaterThan(abs(p),vec2(1.04,.84)+(.012+guard))))return;
+  vec2 sampleP=rot*p;
   vec3 values=texture(uField,sampleP*.5+.5).rgb;
-  outColor=values.r<=.014 ? vec4(0.) : vec4(dispersion(sampleP,values,values.r),values.r);
+  // 亮度不超过 .018 时，最大透明度 .925 * smoothstep(.014,.19,.018) 不足半个量化级。
+  if(values.r>.018)outColor=vec4(dispersion(sampleP,values,values.r),values.r);
   return;
  }
  float artHeight=uArtHeight;
@@ -132,11 +148,8 @@ void main(){
  vec2 coords=vUv*uCss;
  vec2 p=(vec2(coords.x-mid.x,mid.y-coords.y))*2./artHeight;
  // 以逻辑像素确定圆点间距，fwidth 根据物理像素计算抗锯齿。
- float a=radians(uRotation),gridScale=.5*uDensity;
- mat2 rot=mat2(cos(a),sin(a),-sin(a),cos(a));
- vec2 grid=(rot*p)*gridScale;
- vec2 cell=floor(grid)+.5,within=grid-cell,sampleP=cell/gridScale;
- sampleP.x/=uSpreadX;
+ vec2 grid=(rot*p)*(.5*uDensity);
+ vec2 cell=floor(grid)+.5,within=grid-cell,sampleP=samplePoint(cell,rot);
  float d=length(within),aa=max(.018,length(fwidth(grid)));
  // 每个圆点只有流场样本和色散是常量。边缘、点径和抗锯齿仍按原始像素计算。
  bool cached=uCellOrigin.x>0.;
@@ -146,7 +159,9 @@ void main(){
  if(origin<=.014){outColor=vec4(0.);return;}
  float release=smoothstep(.05,1.,uOpen);
  vec2 frame=vec2(min(.86*aspect,1.04),.84);
- float edge=1.-smoothstep(-uFeather,.012,rounded(vec2(p.x/uSpreadX,p.y),frame,uCorner));
+ vec2 local=vec2(p.x/uSpreadX,p.y);
+ float edge=1.-smoothstep(-uFeather,.012,rounded(local,frame,uCorner));
+ if(uVignette>0.)edge*=1.-uVignette*.84*smoothstep(.22,1.01,length(local/frame)*.707);
  float inBetween=4.*uWeave*(1.-uWeave);
  float baseAlpha=min(.925,.89*release+.15*inBetween)*edge*smoothstep(.014,.19,origin);
  float idleGlow=uWeave*.78*smoothstep(.055,.53,origin);
@@ -159,11 +174,6 @@ void main(){
  float dotMask=1.-smoothstep(radius-aa*.5,radius+aa*.5,d);
  vec3 pixel=vec3(.010,.012,.018)+.033*bands+pow(max(bands,0.),vec3(.93))*dotMask*1.46;
  vec3 reflectRGB=clamp(vec3(.025,.027,.031)+pixel,0.,1.);
- float saturation=1.+.86*(uChromatic-.50);
- if(saturation!=1.){
-  float luminance=dot(reflectRGB,vec3(.299,.587,.114));
-  reflectRGB=clamp(mix(vec3(luminance),reflectRGB,saturation),0.,1.);
- }
  vec3 ink=uDark ? reflectRGB : 1.-reflectRGB;
  // Qt 小端 ARGB32 的内存顺序为 BGRA，省去界面合成时的通道转换。
  outColor=vec4(ink.bgr*alpha,alpha);

@@ -68,7 +68,7 @@ private:
     GlassAreas glass_;
     QVariantAnimation fold_;
     double folded_ = 1.;
-    double dispersion_ = .50;
+    double strength_ = .50;
     bool usingGl_ = false;
     bool rendering_ = false;
     bool refresh_ = false;

@@ -11,16 +11,15 @@
 
 namespace plugin_runtime::ui::detail {
 namespace {
-constexpr double pi = 3.141592653589793;
-const float cosine = std::cos(-4.f * float(pi) / 180.f);
-const float sine = std::sin(-4.f * float(pi) / 180.f);
-constexpr float density = 180.f;
+const float cosine = float(std::cos(LiquidPreset::radians));
+const float sine = float(std::sin(LiquidPreset::radians));
+constexpr float density = LiquidPreset::density;
 
 double targetSpeed(StartActivity activity)
 {
-    if (activity == StartActivity::Work) return pi * .12 * 1.43 / .30;
-    if (activity == StartActivity::Approval) return pi * .12 * .07 / .30;
-    return .19;
+    if (activity == StartActivity::Work) return LiquidPreset::workSpeed;
+    if (activity == StartActivity::Approval) return LiquidPreset::approvalSpeed;
+    return LiquidPreset::idleSpeed;
 }
 
 double approach(double from, double to, double step, double threshold)
@@ -131,20 +130,25 @@ void Field::fill(const QImage* guide, double phase, float weave, float offset, i
         for (int i = 0; i < side; ++i) {
             const float px = (2.f * float(i) + 1.f) / side - 1.f;
             const float py = (2.f * float(j) + 1.f) / side - 1.f;
-            // 空闲时原型的绳结宽度最多为画布高度的 63%，为波峰、偏移采样和外描边保留余量。
-            if (weave == 1.f && (std::abs(py - offset) > .56f || std::abs(px) > .91f)) {
+            // 空闲绳结的包围盒沿屏幕轴对齐，先撤销点阵旋转，再保留波峰和偏移采样的余量。
+            if (weave == 1.f && (std::abs(-sine * px + cosine * py - offset) > .56f
+                                 || std::abs(cosine * px + sine * py) > .91f)) {
                 cells[j * side + i] = {.015f, 0, 0};
                 continue;
             }
             const float x = px + (px + sine * offset) * .94f * weave;
             const float y = py + (py - cosine * offset) * .94f * weave;
-            constexpr float d = 1.12f + .25f * 1.18f;
+            constexpr float d = 1.12f + LiquidPreset::scale * 1.18f;
+            constexpr float flow = .17f + .50f * LiquidPreset::swirl;
+            constexpr float curl = .09f + .24f * LiquidPreset::swirl;
+            constexpr float reliefScale = 1.55f + LiquidPreset::scale * .9f;
+            constexpr float foldScale = 2.8f + LiquidPreset::scale * .86f;
             const float dx = n(x * d, y * d, 2.1f), dy = n(x * d + 2.f, y * d - 1.3f, 6.2f);
-            const float qx = x + .475f * dx, qy = y + .475f * dy;
-            const float u = qx + .2364f * n(qx * d * .82f - 1.4f, qy * d * .82f + .6f, 3.2f);
-            const float v = qy + .2364f * n(qx * d * .96f + .8f, qy * d * .96f + 3.1f, 5.7f);
-            const float relief = n(u * 1.775f, v * 1.775f, .21f);
-            const float fold = n(u * 3.015f + .52f, v * 3.015f - .3f, 4.47f);
+            const float qx = x + flow * dx, qy = y + flow * dy;
+            const float u = qx + curl * n(qx * d * .82f - 1.4f, qy * d * .82f + .6f, 3.2f);
+            const float v = qy + curl * n(qx * d * .96f + .8f, qy * d * .96f + 3.1f, 5.7f);
+            const float relief = n(u * reliefScale, v * reliefScale, .21f);
+            const float fold = n(u * foldScale + .52f, v * foldScale - .3f, 4.47f);
             const float body = 1.f - (1.f - a(u,v) * (.71f + .29f*c)) * (1.f - b(u,v) * (.75f + .23f*s))
                                    * (1.f - k(u,v) * (.71f - .26f*c)) * (1.f - e(u,v) * (.56f - .33f*s));
             float volume = std::max(0.f, body * (1.f - .67f * shade(u,v)) +
@@ -159,7 +163,8 @@ void Field::fill(const QImage* guide, double phase, float weave, float offset, i
                 volume = volume * carry + wake * gather;
             }
             const float sheen = .65f + .47f * relief + .25f * fold;
-            const float light = .015f + .64f * std::pow(volume, 1.42f) + .868f * std::pow(volume, 2.7f) * sheen;
+            const float light = .015f + .64f * std::pow(volume, 1.42f)
+                + (.14f + .56f * LiquidPreset::sheen) * std::pow(volume, 2.7f) * sheen;
             cells[j * side + i] = {std::clamp(light, 0.f, 1.f), dx, dy};
         }
     }
@@ -169,80 +174,102 @@ struct Dot {
     float radius, red, green, blue, alpha;
 };
 
-Dot illuminate(const Field& field, float u, float v, float weave, float base, float edgeX, float px, float py, float dispersion)
+Dot illuminate(const Field& field, float u, float v, float weave, float base, float edgeX, float px, float py, float chromatic)
 {
     const float value = field.at(u, v);
     const float glow = .78f * weave * smooth(.055f, .53f, value);
     float alpha = 0;
     if (base > 0 && value > .014f) {
-        const float x = std::abs(px) - edgeX + .26f;
-        const float y = std::abs(py) - .84f + .26f;
+        const float x = std::abs(px) - edgeX + LiquidPreset::corner;
+        const float y = std::abs(py) - .84f + LiquidPreset::corner;
         const float corner = std::min(std::max(x, y), 0.f) +
-            std::sqrt(std::max(0.f,x) * std::max(0.f,x) + std::max(0.f,y) * std::max(0.f,y)) - .26f;
-        alpha = base * (1 - smooth(-.17f, .012f, corner)) * smooth(.014f, .19f, value);
+            std::sqrt(std::max(0.f,x) * std::max(0.f,x) + std::max(0.f,y) * std::max(0.f,y)) - LiquidPreset::corner;
+        alpha = base * (1 - smooth(-LiquidPreset::feather, .012f, corner)) * smooth(.014f, .19f, value);
+        if constexpr (LiquidPreset::vignette > 0.f) {
+            const float radius = .707f * std::hypot(px / edgeX, py / .84f);
+            alpha *= 1.f - LiquidPreset::vignette * .84f * smooth(.22f, 1.01f, radius);
+        }
     }
     alpha += (1 - alpha) * glow;
     if (alpha < .5f / 255.f) return {};
+    const float radius = LiquidPreset::dot * std::min(1.f, .12f + std::pow(value, .68f) * 1.06f);
+    if (chromatic <= 0.f) return {radius, value, value, value, alpha};
 
-    // 沿流场梯度分开 RGB 三个采样点，绳结收拢后减弱色散。
+    // 绳结与展开态沿同一梯度分开 RGB 三个采样点。
     const float gx = field.at(u + .033f, v) - field.at(u - .033f, v);
     const float gy = field.at(u, v + .033f) - field.at(u, v - .033f);
     const float contrast = smooth(.008f, .11f, std::sqrt(gx * gx + gy * gy)) * (1 - .8f * smooth(.56f, .92f, value));
-    const float chromatic = dispersion * (1 - .66f * weave);
     const float dx = chromatic * contrast * (.092f + .126f * field.at(u, v, &Flow::dx));
     const float dy = chromatic * contrast * (-.074f + .126f * field.at(u, v, &Flow::dy));
     const float sep = smooth(0.f, .24f, chromatic) * (.51f + .35f * contrast);
     const auto band = [&](float distance, float gain) {
         return mix(value, gain * field.at(u + dx * distance, v + dy * distance), sep);
     };
-    return {.56f * std::min(1.f, .12f + std::pow(value, .68f) * 1.06f),
-            band(1, .96f), band(.06f, 1), band(-1.20f, 1.04f), alpha};
+    return {radius, band(1, .96f), band(.06f, 1), band(-1.20f, 1.04f), alpha};
 }
 
 /** @brief 各分区只写自己的像素行，跨界圆点按原有次序分别裁切。 */
-void paintDots(QRgb* bits, QSize size, int begin, int end, const Field& field, float artHeight, float centerY,
-               float spread, float openness, float weave, bool dark, float dispersion)
+void paintDots(QRgb* bits, QSize size, int begin, int end, const Field& field, const StartLayout& layout,
+               const StartMotion& motion, QSize viewport, bool dark)
 {
-    const int w = size.width(), h = size.height();
-    const float centerX = .5f * float(w), pitch = artHeight / density;
-    const float extent = (cosine - sine) * .5f * pitch;
-    const float aa = .70710678f * (cosine - sine) / pitch;
-    const float edgeX = std::min(.86f * float(w) / artHeight, 1.04f);
+    const int w = size.width();
+    // 分数缩放后宽高独立取整，按实际缓冲尺寸还原 GL 的屏幕坐标与 fwidth。
+    const double rx = double(w) / viewport.width(), ry = double(size.height()) / viewport.height();
+    const float centerX = .5f * float(w), centerY = float(layout.centerY * ry);
+    const float pitchX = float(layout.artHeight * rx / density), pitchY = float(layout.artHeight * ry / density);
+    const float spread = float(layout.spread), openness = float(motion.openness), weave = float(layout.weave);
+    const float diagonal = std::abs(cosine) + std::abs(sine);
+    const float extentX = diagonal * .5f * pitchX, extentY = diagonal * .5f * pitchY;
+    const float aa = std::max(.009f, .5f * std::hypot(std::abs(cosine) / pitchX + std::abs(sine) / pitchY,
+                                                      std::abs(sine) / pitchX + std::abs(cosine) / pitchY));
+    const float edgeX = std::min(.86f * float(viewport.width()) / float(layout.artHeight), 1.04f);
     const float base = std::min(.925f, .89f * smooth(.05f, 1.f, openness) + .60f * weave * (1 - weave));
-    // 先在反射色上调整饱和度，再按当前主题反色和预乘。
-    const float saturation = 1.f + .86f * (dispersion - .50f);
-    const int cols = int(std::ceil(std::min(1.08f * spread, (float(w) - sine * 2.f * float(h)) / artHeight) * .5f * density)) + 1;
-    const int rows = int(.5f * density) + int(std::ceil(-sine * float(cols)));
+    const float chromatic = motion.chromatic();
+    const int cols = layout.gridRadius.width(), rows = layout.gridRadius.height();
+    const float halfWidth = (centerX + extentX) / pitchX;
+    const float top = (float(begin) - centerY - extentY) / pitchY;
+    const float bottomEdge = (float(end) - centerY + extentY) / pitchY;
 
     for (int j = -rows; j < rows; ++j) {
         const float y = float(j) + .5f;
-        for (int i = -cols; i < cols; ++i) {
+        // 旋转后每一行只穿过当前分区的一小段。先求与分区相交的列，避免宽屏按宽度平方遍历。
+        float first = -float(cols), last = float(cols);
+        const auto clip = [&](float low, float high, float direction) {
+            if (std::abs(direction) < .0001f) return;
+            const float a = low / direction, b = high / direction;
+            first = std::max(first, std::min(a, b));
+            last = std::min(last, std::max(a, b));
+        };
+        clip(-halfWidth - y * sine, halfWidth - y * sine, cosine);
+        clip(top + y * cosine, bottomEdge + y * cosine, sine);
+        if (first > last) continue;
+        const int limit = int(std::ceil(last));
+        for (int i = int(std::floor(first)); i < limit; ++i) {
             const float x = float(i) + .5f;
-            const float cx = centerX + (x * cosine + y * sine) * pitch;
-            const float cy = centerY + (x * sine - y * cosine) * pitch;
-            if (cx < -extent || cy < float(begin) - extent || cx > float(w) + extent || cy > float(end) + extent) continue;
+            const float wx = x * cosine + y * sine, wy = y * cosine - x * sine;
+            const float cx = centerX + wx * pitchX, cy = centerY - wy * pitchY;
+            if (cx < -extentX || cy < float(begin) - extentY || cx > float(w) + extentX || cy > float(end) + extentY) continue;
             // 流场沿旋转后的点阵采样，外框的羽化仍与窗口边缘对齐。
-            const auto dot = illuminate(field, 2*x / density / spread, 2*y / density, weave, base, edgeX,
-                                        2 * (cx - centerX) / artHeight / spread, 2 * (centerY - cy) / artHeight, dispersion);
+            const float u = 2 * wx / density / spread, v = 2 * wy / density;
+            const auto dot = illuminate(field, cosine * u - sine * v, sine * u + cosine * v,
+                                        weave, base, edgeX, u, v, chromatic);
             if (dot.alpha == 0) continue;
             const float r = 1.46f * std::pow(dot.red, .93f);
             const float g = 1.46f * std::pow(dot.green, .93f);
             const float b = 1.46f * std::pow(dot.blue, .93f);
             const int alpha = qRound(255.f * dot.alpha);
-            const int right = std::min(w, int(cx + extent + .5f)), bottom = std::min(end, int(cy + extent + .5f));
-            for (int py = std::max(begin, int(cy - extent + .5f)); py < bottom; ++py) {
-                for (int px = std::max(0, int(cx - extent + .5f)); px < right; ++px) {
-                    const float dx = (float(px) + .5f - cx) / pitch;
-                    const float dy = (float(py) + .5f - cy) / pitch;
+            const int right = std::min(w, int(cx + extentX + .5f)), bottom = std::min(end, int(cy + extentY + .5f));
+            for (int py = std::max(begin, int(cy - extentY + .5f)); py < bottom; ++py) {
+                for (int px = std::max(0, int(cx - extentX + .5f)); px < right; ++px) {
+                    const float dx = (float(px) + .5f - cx) / pitchX;
+                    const float dy = (float(py) + .5f - cy) / pitchY;
                     const float tx = cosine * dx + sine * dy, ty = sine * dx - cosine * dy;
                     if (tx < -.5f || tx >= .5f || ty < -.5f || ty >= .5f) continue;
                     const float mask = 1 - smooth(dot.radius - aa, dot.radius + aa, std::sqrt(dx*dx + dy*dy));
                     const float red = std::min(1.f, .035f + .033f * dot.red + r * mask);
                     const float green = std::min(1.f, .039f + .033f * dot.green + g * mask);
                     const float blue = std::min(1.f, .049f + .033f * dot.blue + b * mask);
-                    const float luma = saturation == 1.f ? 0.f : .299f * red + .587f * green + .114f * blue;
                     const auto channel = [&](float value) {
-                        if (saturation != 1.f) value = std::clamp(mix(luma, value, saturation), 0.f, 1.f);
                         return qRound(float(alpha) * (dark ? value : 1 - value));
                     };
                     bits[py*w + px] = qRgba(channel(red), channel(green), channel(blue), alpha);
@@ -279,27 +306,27 @@ void bands(QThreadPool* pool, QSemaphore& completed, int height, Render render)
 }
 } // namespace
 
-void StartMotion::advance(double seconds, StartActivity activity, bool browsing, double dispersion)
+void StartMotion::advance(double seconds, StartActivity activity, bool browsing, double targetStrength)
 {
     const double target = targetSpeed(activity);
     const double rate = target < speed ? 2.65 : 2.25;
     // 对速度曲线积分，工作、确认和撤销之间快速切换也不重新起相。
-    phase = std::fmod(phase + target * seconds + (speed - target) * -std::expm1(-rate * seconds) / rate, 2*pi);
+    phase = std::fmod(phase + target * seconds + (speed - target) * -std::expm1(-rate * seconds) / rate, LiquidPreset::turn);
     speed = target + (speed - target) * std::exp(-rate * seconds);
     openness = approach(openness, activity == StartActivity::Idle ? 0. : 1., 1.6 * seconds, .0008);
     chatMix = approach(chatMix, browsing ? 0. : 1., 5 * seconds, .001);
-    chromatic = approach(chromatic, dispersion, 4.6 * seconds, .0005);
+    strength = approach(strength, targetStrength, 4.6 * seconds, .0005);
     if (openness < 1.) weaveSeconds = std::fmod(weaveSeconds + seconds, 8.);
 }
 
-void StartMotion::settle(StartActivity activity, bool browsing, double dispersion)
+void StartMotion::settle(StartActivity activity, bool browsing, double targetStrength)
 {
     phase = .34;
     speed = targetSpeed(activity);
     weaveSeconds = 2.26;
     openness = activity == StartActivity::Idle ? 0. : 1.;
     chatMix = browsing ? 0. : 1.;
-    chromatic = dispersion;
+    strength = targetStrength;
 }
 
 StartLayout::StartLayout(const StartMotion& motion, QSize viewport, int readingBottom)
@@ -315,6 +342,11 @@ StartLayout::StartLayout(const StartMotion& motion, QSize viewport, int readingB
     const double idleY = .5 * (h + (readingHeight - h) * motion.chatMix) + .05 * idleHeight;
     centerY = h * .53 + (idleY - h * .53) * weave;
     spread = 1. + (std::max(1., w / artHeight) - 1.) * (1. - weave) * .88;
+    // 投影视口四角，正负角度、偏心和奇数尺寸都在边缘多留一格。
+    const double hMax = std::max(centerY, h - centerY);
+    const double c = std::abs(cosine), s = std::abs(sine);
+    gridRadius = QSize(1 + int(std::ceil((.5 * w * c + hMax * s) * density / artHeight)),
+                       1 + int(std::ceil((.5 * w * s + hMax * c) * density / artHeight)));
 }
 
 void StartLiquid::render(QImage& image, const StartMotion& motion, QSize viewport, double pixelRatio,
@@ -343,8 +375,7 @@ void StartLiquid::render(QImage& image, const StartMotion& motion, QSize viewpor
     image.fill(Qt::transparent);
     auto* bits = reinterpret_cast<QRgb*>(image.bits());
     bands(pool_.get(), completed_, size.height(), [&](int first, int last) {
-        paintDots(bits, size, first, last, field, float(layout.artHeight * ratio), float(layout.centerY * ratio),
-                  float(layout.spread), float(motion.openness), float(layout.weave), dark, float(motion.chromatic));
+        paintDots(bits, size, first, last, field, layout, motion, viewport, dark);
     });
 }
 }

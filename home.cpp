@@ -799,24 +799,32 @@ HomePage::HomePage()
     add_ = new ActionButton(plugin_runtime::desktopText("home.addPluginInstance"), this);
     add_->setObjectName("PluginRuntimeWelcomePlugins");
     primaryButton(add_);
+    auto* actions = new QHBoxLayout(controls_);
+    actions->setContentsMargins(0, 0, 0, 0);
+    actions->setSpacing(5);
+    filter_ = overviewAction(controls_, "PluginRuntimeOverviewSearch", desktopText("home.searchPlugins"),
+                             ElaIconType::MagnifyingGlass);
+    filter_->setCheckable(true);
+    actions->addWidget(filter_);
+    // 同行时只在放大镜与加号之间给输入框留空，右侧按钮保持原位。
+    actions->addStretch();
     searchBar_ = new QWidget(this);
     searchBar_->setObjectName("PluginRuntimeHomeSearchBar");
     auto* searchRow = new QHBoxLayout(searchBar_);
     searchRow->setContentsMargins(0, 0, 0, 0);
-    searchRow->setSpacing(5);
     searchRow->setSizeConstraint(QLayout::SetNoConstraint);
     search_ = createWorkbenchLineEdit(searchBar_);
     search_->setProperty("ElaTranslucentFill", true);
     search_->setObjectName("PluginRuntimeHomeExtensionSearch");
-    search_->setAccessibleName(plugin_runtime::desktopText("home.searchPlugins"));
+    search_->setAccessibleName(filter_->accessibleName());
     search_->setPlaceholderText(plugin_runtime::desktopText("home.searchByNamePublisherOrID"));
     search_->setMinimumWidth(0);
     search_->setClearButtonEnabled(true);
     searchRow->addWidget(search_, 1);
-    install_ = overviewAction(searchBar_, "PluginRuntimeHomeInstallExtension", desktopText("home.installExtension"),
-                              ElaIconType::Plus);
-    searchRow->addWidget(install_);
-    auto* checkUpdates = new ElaToolButton(searchBar_);
+    searchBar_->hide();
+    actions->addWidget(overviewAction(controls_, "PluginRuntimeHomeInstallExtension", desktopText("home.installExtension"),
+                                      ElaIconType::Plus));
+    auto* checkUpdates = new ElaToolButton(controls_);
     checkUpdates->setObjectName("PluginRuntimeHomeCheckUpdates");
     checkUpdates->setElaIcon(ElaIconType::ArrowsRotate);
     checkUpdates->setIconSize(QSize(15, 15));
@@ -825,14 +833,7 @@ HomePage::HomePage()
     checkUpdates->setFocusPolicy(Qt::StrongFocus);
     checkUpdates->setFixedSize(26, 26);
     checkUpdates->hide();
-    searchRow->addWidget(checkUpdates);
-    searchBar_->hide();
-    auto* actions = new QHBoxLayout(controls_);
-    actions->setContentsMargins(0, 0, 0, 0);
-    actions->setSpacing(5);
-    filter_ = overviewAction(controls_, "PluginRuntimeOverviewSearch", search_->accessibleName(), ElaIconType::MagnifyingGlass);
-    filter_->setCheckable(true);
-    actions->addWidget(filter_);
+    actions->addWidget(checkUpdates);
     category_ = new InstallationSwitch(controls_);
     actions->addWidget(category_);
     auto* settings = overviewAction(controls_, "PluginRuntimeOverviewManage", desktopText("settings.title"), ElaIconType::Sliders);
@@ -1051,15 +1052,17 @@ void HomePage::positionSurfaces()
     const int summaryWidth = ready ? side : (wrapTools ? usable : usable - toolsWidth - 12);
     count_->setGeometry(12, top, std::max(0, summaryWidth), 42);
     setCardText(count_, summary, count_->width());
-    controls_->setGeometry(toolsLeft, toolsTop + 8, toolsWidth, 26);
     if (!showDetails_ && add_->parentWidget() == this)
         add_->setGeometry(toolsLeft, toolsTop + 6, toolsWidth, 30);
     const bool expandedSearch = showDetails_ && (filter_->isChecked() || searchProgress_ > 0.);
-    const int room = (wrapTools ? usable : free) - toolsWidth - 6;
-    const bool below = room < 248;
-    const int barWidth = std::min(380, below ? usable : room);
-    const int barRight = below ? width() - 12 : toolsLeft - 6;
+    const int gap = controls_->layout()->spacing();
+    const int room = (wrapTools ? usable : free) - toolsWidth - gap;
+    const bool below = room < 180;
+    const int barWidth = std::min(216, below ? usable : room);
     const int openWidth = qRound(barWidth * searchProgress_);
+    const int extra = below ? 0 : openWidth + qRound(gap * searchProgress_);
+    controls_->setGeometry(toolsLeft - extra, toolsTop + 8, toolsWidth + extra, 26);
+    const int barRight = below ? width() - 12 : toolsLeft + filter_->width();
     // 搜索换行时同步裁切高度，展开和反向收起的中间帧也不能盖住首行操作。
     const int openHeight = below ? qRound(34 * searchProgress_) : 34;
     searchBar_->setGeometry(barRight - openWidth, toolsTop + (below ? 41 : 4), openWidth, openHeight);
@@ -1180,7 +1183,6 @@ void HomePage::applyExtensionFilter(bool layoutChanged)
 {
     const bool uninstalled = showDetails_ && category_->isChecked();
     const auto query = showDetails_ ? search_->text().trimmed() : QString{};
-    install_->setVisible(!uninstalled);
     const auto terms = query.split(QLatin1Char(' '), Qt::SkipEmptyParts);
     const bool filterCategory = query.startsWith(QStringLiteral("category:"), Qt::CaseInsensitive);
     const auto category = query.mid(9).trimmed();

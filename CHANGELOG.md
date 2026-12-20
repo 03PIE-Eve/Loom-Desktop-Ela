@@ -1,5 +1,13 @@
 # Ela Desktop
 
+## 2.2.7
+
+- Keep Install and Check for Updates on the Start toolbar when search is closed, including in the Not Installed view.
+- Put the magnifier first and open a shorter search field beside it. On narrow windows the field opens below the toolbar. The other buttons stay in place.
+- Use the same 32° halftone pattern on the Start knot and conversation background. Keep the knot horizontal and retain the motion timing from 2.2.6.
+- Adjust color separation in the model picker. Light turns it off, Standard uses half the range and Strong uses the full range. Switching strength preserves motion and leaves model inference settings untouched.
+- Align dot centers on CPU and OpenGL at fractional display scales, including odd window sizes.
+
 ## 2.2.6
 
 - Manage extensions in a single compact list on Start. Each card keeps its title, status and direct actions, with full information in the tooltip and extension details.

@@ -218,8 +218,10 @@ void runOnlineFlows()
     const auto checkAction = child<QAction>(window, "PluginRuntimeCheckUpdates");
     const auto magnifier = child<QToolButton>(window, "PluginRuntimeOverviewSearch");
     const auto refresh = child<QToolButton>(window, "PluginRuntimeHomeCheckUpdates");
-    need(magnifier->isVisible() && !refresh->isVisible(), "search tools start collapsed");
-    magnifier->click();
+    const auto search = child<QLineEdit>(window, "PluginRuntimeHomeExtensionSearch");
+    const auto install = child<QToolButton>(window, "PluginRuntimeHomeInstallExtension");
+    need(magnifier->isVisible() && !search->isVisible() && install->isVisible() && refresh->isVisible(),
+         "install and refresh start visible with the field collapsed");
     const auto refreshAngle = [refresh] { return refresh->property("ElaIconRotate").toInt(); };
     need(refresh->isVisible() && refresh->isEnabled() && refresh->accessibleName() == checkAction->text(),
          "extension toolbar exposes the update check");
@@ -227,6 +229,12 @@ void runOnlineFlows()
     refresh->click();
     need(checks == 1 && platformChecks == 0 && !refresh->isEnabled() && !checkAction->isEnabled(), "plugin check locks both plugin entries only");
     until("refresh icon rotates while the plugin check is pending", [&] { return refreshAngle() != 0; });
+    magnifier->click();
+    until("search opens alongside the pending check", [&] { return search->isVisible() && search->width() > 90; });
+    magnifier->click();
+    until("only the search field closes", [&] { return !search->isVisible(); });
+    need(install->isVisible() && refresh->isVisible() && !refresh->isEnabled(), "pending check survives search");
+    until("refresh still rotates with search collapsed", [&] { return refreshAngle() != 0; });
     refresh->click();
     checkAction->trigger();
     need(checks == 1, "busy toolbar does not repeat the check");

@@ -39,11 +39,11 @@ void timing()
     QVERIFY(motion.openness > .278 && motion.openness < .33);
     motion.advance(5., StartActivity::Idle, false);
     QVERIFY(motion.openness == 0);
-    motion.advance(.2, StartActivity::Idle, true, .92);
+    motion.advance(.2, StartActivity::Idle, true, 1.);
     QVERIFY(std::abs(motion.chatMix - std::exp(-1.)) < 1e-8);
-    QVERIFY(std::abs(motion.chromatic - (.92 - .42 * std::exp(-.92))) < 1e-8);
-    motion.advance(2., StartActivity::Idle, false, .25);
-    QVERIFY(motion.chromatic == .25 && motion.chatMix == 1.);
+    QVERIFY(std::abs(motion.strength - (1. - .50 * std::exp(-.92))) < 1e-8);
+    motion.advance(2., StartActivity::Idle, false, 0.);
+    QVERIFY(motion.strength == 0. && motion.chatMix == 1.);
     // 静止时工作与审批展开度相同。恢复时审批延用低速，工作延用高速。
     motion.settle(StartActivity::Work, false);
     const auto running = motion;
@@ -125,11 +125,40 @@ void raster()
     QVERIFY(open.width() * open.height() < 970000);
 }
 
+/** @brief 以原型的密度和角度定位点心及边角，检查奇数视口在 150% 缩放下的采样。 */
+void verifyGrid(const QImage& frame)
+{
+    QCOMPARE(frame.size(), QSize(899, 509));
+    const double angle = 32. * 3.141592653589793 / 180.;
+    const double c = std::cos(angle), s = std::sin(angle);
+    int centers = 0, corners = 0;
+    double light = 0, dim = 0;
+    for (int y = 0; y < frame.height(); ++y) {
+        const auto* row = reinterpret_cast<const QRgb*>(frame.constScanLine(y));
+        const double v = (.53 - (y + .5) / frame.height()) * 159.;
+        for (int x = 0; x < frame.width(); ++x) {
+            if (qAlpha(row[x]) <= 164) continue;
+            const double u = ((x + .5) / frame.width() - .5) * 599. / 339. * 159.;
+            const auto offset = [](double a) { return a - std::floor(a) - .5; };
+            const double dx = offset(u * c - v * s), dy = offset(u * s + v * c);
+            const double d2 = dx * dx + dy * dy;
+            if (d2 < .04) { ++centers; light += qGreen(row[x]); }
+            if (d2 > .29) { ++corners; dim += qGreen(row[x]); }
+        }
+    }
+    QVERIFY(centers > 19000 && corners > 20000);
+    QVERIFY(std::abs(light / centers - 125.5) < 3.);
+    QVERIFY(std::abs(dim / corners - 37.5) < 2.);
+}
+
 /** @brief 只监听当前视图，检查静帧、停表和重挂。 */
 void binding()
 {
     QWidget host;
     host.resize(480, 240);
+    auto palette = host.palette();
+    palette.setColor(QPalette::Window, QColor(38, 38, 38));
+    host.setPalette(palette);
     host.setProperty("PluginRuntimeReducedMotion", true);
     QWidget first, next;
     StartBackdrop backdrop(&host);
@@ -160,6 +189,21 @@ void binding()
     const auto strong = frame();
     first.setProperty(strength, QStringLiteral("light"));
     QTRY_VERIFY(frame() != strong && frame() != work);
+    // 中性底色上应只剩材质自身的冷色偏移（0.014 × 255），没有分色彩边。
+    const auto light = frame().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    int maxSpread = 0;
+    for (int y = 0; y < light.height(); ++y) {
+        const auto* row = reinterpret_cast<const QRgb*>(light.constScanLine(y));
+        for (int x = 0; x < light.width(); ++x) {
+            const auto range = std::minmax({qRed(row[x]), qGreen(row[x]), qBlue(row[x])});
+            maxSpread = std::max(maxSpread, range.second - range.first);
+        }
+    }
+    QVERIFY(maxSpread <= 4);
+    first.setProperty(strength, QStringLiteral("normal"));
+    QTRY_COMPARE(frame(), work);
+    first.setProperty(strength, QStringLiteral("strong"));
+    QTRY_COMPARE(frame(), strong);
     first.setProperty(strength, QStringLiteral("unknown"));
     QTRY_COMPARE(frame(), work);
     const auto region = QRect(120, 60, 210, 120);
@@ -204,6 +248,32 @@ class BackdropTests : public QObject {
 private Q_SLOTS:
     /** @brief 检查相位和过渡。 */
     void phases() { timing(); }
+    /** @brief 三档直接改变分色距离，切换、重置和反向拖动均保持原时钟。 */
+    void modelStrength()
+    {
+        for (auto state : {StartActivity::Idle, StartActivity::Work, StartActivity::Approval}) {
+            StartMotion fixed, moving;
+            fixed.settle(state, false);
+            moving.settle(state, false, 0.);
+            QCOMPARE(fixed.chromatic(), .8f);
+            QCOMPARE(moving.chromatic(), 0.f);
+            for (double target : {1., 0., .5, 1.}) {
+                const auto before = moving.chromatic();
+                fixed.advance(.1, state, false);
+                moving.advance(.1, state, false, target);
+                const auto middle = moving.chromatic();
+                const auto expected = float(1.6 * target);
+                QVERIFY(middle > std::min(before, expected) && middle < std::max(before, expected));
+                fixed.advance(2., state, false);
+                moving.advance(2., state, false, target);
+                QCOMPARE(moving.chromatic(), expected);
+                QCOMPARE(moving.phase, fixed.phase);
+                QCOMPARE(moving.speed, fixed.speed);
+                QCOMPARE(moving.weaveSeconds, fixed.weaveSeconds);
+                QCOMPARE(moving.openness, fixed.openness);
+            }
+        }
+    }
     /** @brief 按 Loom Liquid 1.1 的 v83.csv 回放 17 秒，切换活动时不重置相位。 */
     void liquidReference()
     {
@@ -243,7 +313,7 @@ private Q_SLOTS:
         motion.phase = 1.804253043519271;
         const QSize viewport(1120, 720);
         const auto contrast = [&](double strength) {
-            motion.chromatic = strength;
+            motion.strength = strength;
             QImage layer, frame(viewport, QImage::Format_RGB32);
             cpu.render(layer, motion, viewport, 1., true, 622);
             frame.fill(QColor(27, 28, 31));
@@ -260,9 +330,29 @@ private Q_SLOTS:
             }
             return sum / (frame.width() * frame.height());
         };
-        QVERIFY(std::abs(contrast(.25) - 2.053) < .3);
-        QVERIFY(std::abs(contrast(.50) - 3.953) < .3);
-        QVERIFY(std::abs(contrast(.92) - 6.250) < .3);
+        QVERIFY(std::abs(contrast(0.) - .402) < .3);
+        QVERIFY(std::abs(contrast(.50) - 6.034) < .3);
+        QVERIFY(std::abs(contrast(1.) - 8.229) < .3);
+    }
+    /** @brief 点阵转动时绳结仍应水平，展开后按屏幕上的网格中心取样。 */
+    void rotatedGrid()
+    {
+        StartMotion motion;
+        StartLiquid cpu;
+        QImage frame;
+        motion.settle(StartActivity::Idle, false);
+        cpu.render(frame, motion, {1120, 720}, 1., true, 622);
+        QRect bounds;
+        for (int y = 0; y < frame.height(); ++y) {
+            const auto* row = reinterpret_cast<const QRgb*>(frame.constScanLine(y));
+            for (int x = 0; x < frame.width(); ++x)
+                if (qAlpha(row[x]) > 51) bounds |= QRect(x, y, 1, 1);
+        }
+        QVERIFY(std::abs(bounds.width() - 350) < 10 && std::abs(bounds.height() - 179) < 10);
+        QVERIFY((bounds.center() - QPoint(560, 311)).manhattanLength() < 8);
+        motion.settle(StartActivity::Work, false, 1.);
+        cpu.render(frame, motion, {599, 339}, 1.5, true);
+        verifyGrid(frame);
     }
     /** @brief 同一个 33 毫秒区间的两帧必须有不同的波峰，回到相同相位应逐像素一致。 */
     void highlights()
@@ -624,6 +714,9 @@ private Q_SLOTS:
         QVERIFY(coverage(wide) > 10000);
         QVERIFY(renderer.render(again, motion, viewport, 2, true, 524));
         QCOMPARE(again, work);
+        motion.settle(StartActivity::Work, false, 1.);
+        QVERIFY(renderer.render(again, motion, {599, 339}, 1.5, true, 0));
+        verifyGrid(again);
         motion.advance(.6, StartActivity::Approval, false);
         context->doneCurrent();
         StartLiquid cpu;
@@ -653,6 +746,9 @@ private Q_SLOTS:
         QVERIFY(renderer.render(work, motion, viewport, 2, true, 524));
         QCOMPARE(work.size(), QSize(1840, 1280));
         QVERIFY(coverage(idle) > 1000 && coverage(work) > 4 * coverage(idle));
+        motion.settle(StartActivity::Work, false, 1.);
+        QVERIFY(renderer.render(work, motion, {599, 339}, 1.5, true, 0));
+        verifyGrid(work);
     }
     /** @brief 独立测量整条显示路径。正常运行要求实际使用 GL，不能用 CPU 兜底通过。 */
     void cadence()

@@ -2,6 +2,7 @@
  * @brief 按 Loom v83 的 idle-knot 生成液态场采样的透明度，颜色由背景绘制器决定。
  */
 #include "start_knot_p.hpp"
+#include "start_liquid_preset_p.hpp"
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
@@ -57,7 +58,8 @@ void StartKnot::place(double scale, double offset)
     offset_ = offset;
     unit_ = std::clamp(scale * 10.5, .20, .58);
     projection_.reset();
-    projection_.translate(side * .5, side * .5).rotate(-4.).translate(0, offset).scale(scale, scale);
+    // 引导图与采样格使用同一角度，屏幕上的绳结保持水平。
+    projection_.translate(side * .5, side * .5).rotate(LiquidPreset::rotation).translate(0, offset).scale(scale, scale);
 
     steady_.fill(Qt::transparent);
     QPainter painter(&steady_);

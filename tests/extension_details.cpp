@@ -705,7 +705,8 @@ void extensionDetails()
     expect("magnifier collapses the field in place", [&] { return !search->isVisible(); });
     require(categoryView->isVisible() && categoryView->isCheckable() && !categoryView->isChecked() &&
             categoryView->accessibleName() == QStringLiteral("Installed") && magnifier->isVisible() &&
-            !search->isVisible() && !localInstall->isVisible(), "one scope switch next to collapsed search");
+            !search->isVisible() && installBanner->isVisible() && !localInstall->isVisible(),
+            "install stays available with search collapsed");
     child<QAction>(window, "PluginRuntimeOpenExtensions")->trigger();
     expect("extension shortcut opens inline search with install controls", [&] {
         return search->isVisible() && search->width() > 90 && installBanner->isVisible() &&
@@ -716,7 +717,7 @@ void extensionDetails()
     expect("not installed shows an install card with both sources", [&] {
         return installCard->isVisible() && installCard->size() == cardSize &&
             localInstall->isVisible() && localInstall->isEnabled() && linkInstall->isVisible() && !linkInstall->isEnabled() &&
-            !card(home, desktop.id) && categoryView->accessibleName() == "Not Installed" && !installBanner->isVisible() && search->isEnabled() &&
+            !card(home, desktop.id) && categoryView->accessibleName() == "Not Installed" && installBanner->isVisible() && search->isEnabled() &&
             !child<QLabel>(home, "PluginRuntimeHomeNoMatchingExtensions")->isVisible();
     });
     const auto fileControl = boundsIn(installCard, localInstall);
