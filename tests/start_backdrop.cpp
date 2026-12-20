@@ -20,40 +20,30 @@ using namespace plugin_runtime::ui::detail;
 void timing()
 {
     StartMotion motion;
-    QCOMPARE(motion.chromatic(), 1.6f);
-    QCOMPARE(motion.saturation(), 1.f);
-    for (auto activity : {StartActivity::Idle, StartActivity::Work}) {
-        StartMotion loop;
-        loop.settle(activity, false);
-        const auto start = loop.phase;
-        loop.advance(5. / 1.5, activity, false);
-        QVERIFY(std::abs(loop.phase - start) < 1e-10);
-    }
     motion.advance(8, StartActivity::Idle, false);
     QVERIFY(motion.weaveSeconds == 0 && motion.openness == 0);
     motion.advance(.8, StartActivity::Work, false);
     QVERIFY(std::abs(motion.openness - .72196) < .0001);
     motion.advance(4., StartActivity::Work, false);
-    QVERIFY(motion.openness == 1 && std::abs(motion.speed - 1.885) < .001);
+    QVERIFY(motion.openness == 1 && std::abs(motion.speed - 1.797) < .001);
     const double phase = motion.phase;
     motion.advance(.04, StartActivity::Approval, false);
     QVERIFY(motion.phase > phase && motion.phase - phase < .073);
     motion.advance(3.96, StartActivity::Approval, false);
     QVERIFY(motion.openness == 1 && std::abs(motion.speed - .088) < .001);
     motion.advance(2.4, StartActivity::Work, false);
-    QVERIFY(motion.openness == 1 && motion.speed > 1.87);
+    QVERIFY(motion.openness == 1 && motion.speed > 1.78);
     motion.advance(.8, StartActivity::Idle, false);
     QVERIFY(std::abs(motion.openness - .27804) < .0001);
     motion.advance(.04, StartActivity::Work, false);
     QVERIFY(motion.openness > .278 && motion.openness < .33);
     motion.advance(5., StartActivity::Idle, false);
     QVERIFY(motion.openness == 0);
-    motion.advance(.2, StartActivity::Idle, true, .92);
+    motion.advance(.2, StartActivity::Idle, true, 1.);
     QVERIFY(std::abs(motion.chatMix - std::exp(-1.)) < 1e-8);
-    QVERIFY(std::abs(motion.strength - (.92 - .42 * std::exp(-.92))) < 1e-8);
-    QVERIFY(motion.chromatic() == 1.6f && motion.saturation() > 1.f);
+    QVERIFY(std::abs(motion.strength - (1. - .50 * std::exp(-.92))) < 1e-8);
     motion.advance(2., StartActivity::Idle, false, .25);
-    QVERIFY(motion.chromatic() == .8f && motion.saturation() < 1.f && motion.chatMix == 1.);
+    QVERIFY(motion.strength == .25 && motion.chatMix == 1.);
     // 静止时工作与审批展开度相同。恢复时审批延用低速，工作延用高速。
     motion.settle(StartActivity::Work, false);
     const auto running = motion;
@@ -196,6 +186,10 @@ void binding()
     const auto strong = frame();
     first.setProperty(strength, QStringLiteral("light"));
     QTRY_VERIFY(frame() != strong && frame() != work);
+    first.setProperty(strength, QStringLiteral("normal"));
+    QTRY_COMPARE(frame(), work);
+    first.setProperty(strength, QStringLiteral("strong"));
+    QTRY_COMPARE(frame(), strong);
     first.setProperty(strength, QStringLiteral("unknown"));
     QTRY_COMPARE(frame(), work);
     const auto region = QRect(120, 60, 210, 120);
@@ -240,7 +234,33 @@ class BackdropTests : public QObject {
 private Q_SLOTS:
     /** @brief 检查相位和过渡。 */
     void phases() { timing(); }
-    /** @brief 沿用 v83 的 17 秒活动序列，按半调液面的五秒基准换算相位。 */
+    /** @brief 三档直接改变分色距离，切换、重置和反向拖动均保持原时钟。 */
+    void modelStrength()
+    {
+        for (auto state : {StartActivity::Idle, StartActivity::Work, StartActivity::Approval}) {
+            StartMotion fixed, moving;
+            fixed.settle(state, false);
+            moving.settle(state, false, .25);
+            QCOMPARE(fixed.chromatic(), .8f);
+            QCOMPARE(moving.chromatic(), .4f);
+            for (double target : {1., .25, .5, 1.}) {
+                const auto before = moving.chromatic();
+                fixed.advance(.1, state, false);
+                moving.advance(.1, state, false, target);
+                const auto middle = moving.chromatic();
+                const auto expected = float(1.6 * target);
+                QVERIFY(middle > std::min(before, expected) && middle < std::max(before, expected));
+                fixed.advance(2., state, false);
+                moving.advance(2., state, false, target);
+                QCOMPARE(moving.chromatic(), expected);
+                QCOMPARE(moving.phase, fixed.phase);
+                QCOMPARE(moving.speed, fixed.speed);
+                QCOMPARE(moving.weaveSeconds, fixed.weaveSeconds);
+                QCOMPARE(moving.openness, fixed.openness);
+            }
+        }
+    }
+    /** @brief 按 Loom Liquid 1.1 的 v83.csv 回放 17 秒，切换活动时不重置相位。 */
     void liquidReference()
     {
         StartMotion motion;
@@ -256,18 +276,18 @@ private Q_SLOTS:
             QVERIFY(std::abs(layout.centerY - center) < 1e-8);
         };
         advance(180, StartActivity::Idle);
-        check(5.99486677646, 1.88495559215, 550., 338.5);
+        check(.91, .19, 550., 338.5);
         advance(205, StartActivity::Work);
-        check(.49707963268, 1.88495559215, 631.57945586143, 359.18279145663);
+        check(1.22421990196, 1.16768428108, 631.57945586143, 359.18279145663);
         advance(420, StartActivity::Work);
         advance(600, StartActivity::Approval);
-        check(1.91008298046, .08859832504, 720., 381.6);
+        check(2.00915576328, .08856723331, 720., 381.6);
         advance(780, StartActivity::Work);
-        check(.48431825018, 1.88285227404, 720., 381.6);
+        check(.35853304701, 1.79499063928, 720., 381.6);
         advance(820, StartActivity::Idle);
-        check(1.74022908744, 1.88448627845, 596.54618344440, 350.30082650855);
+        check(.98734876651, .46429564928, 596.54618344440, 350.30082650855);
         advance(1020, StartActivity::Idle);
-        check(1.74002061893, 1.88495533258, 550.00140643437, 338.50035657248);
+        check(1.72417480147, .19003998996, 550.00140643437, 338.50035657248);
         QVERIFY(std::abs(motion.weaveSeconds - 3.45) < 1e-8);
     }
     /** @brief 对照参考第 485 帧的平均通道极差，保留 Qt 预乘取整和 CPU 点阵边缘的余量。 */
@@ -276,7 +296,7 @@ private Q_SLOTS:
         StartLiquid cpu;
         StartMotion motion;
         motion.openness = 1.;
-        motion.phase = 1.7033072467639707;
+        motion.phase = 1.804253043519271;
         const QSize viewport(1120, 720);
         const auto contrast = [&](double strength) {
             motion.strength = strength;
@@ -296,9 +316,9 @@ private Q_SLOTS:
             }
             return sum / (frame.width() * frame.height());
         };
-        QVERIFY(std::abs(contrast(.25) - 4.466) < .3);
-        QVERIFY(std::abs(contrast(.50) - 7.389) < .3);
-        QVERIFY(std::abs(contrast(.92) - 9.792) < .3);
+        QVERIFY(std::abs(contrast(.25) - 3.595) < .3);
+        QVERIFY(std::abs(contrast(.50) - 6.034) < .3);
+        QVERIFY(std::abs(contrast(1.) - 8.229) < .3);
     }
     /** @brief 点阵转动时绳结仍应水平，展开后按屏幕上的网格中心取样。 */
     void rotatedGrid()
@@ -316,7 +336,7 @@ private Q_SLOTS:
         }
         QVERIFY(std::abs(bounds.width() - 350) < 10 && std::abs(bounds.height() - 179) < 10);
         QVERIFY((bounds.center() - QPoint(560, 311)).manhattanLength() < 8);
-        motion.settle(StartActivity::Work, false);
+        motion.settle(StartActivity::Work, false, 1.);
         cpu.render(frame, motion, {599, 339}, 1.5, true);
         verifyGrid(frame);
     }
@@ -680,7 +700,7 @@ private Q_SLOTS:
         QVERIFY(coverage(wide) > 10000);
         QVERIFY(renderer.render(again, motion, viewport, 2, true, 524));
         QCOMPARE(again, work);
-        motion.settle(StartActivity::Work, false);
+        motion.settle(StartActivity::Work, false, 1.);
         QVERIFY(renderer.render(again, motion, {599, 339}, 1.5, true, 0));
         verifyGrid(again);
         motion.advance(.6, StartActivity::Approval, false);
@@ -712,7 +732,7 @@ private Q_SLOTS:
         QVERIFY(renderer.render(work, motion, viewport, 2, true, 524));
         QCOMPARE(work.size(), QSize(1840, 1280));
         QVERIFY(coverage(idle) > 1000 && coverage(work) > 4 * coverage(idle));
-        motion.settle(StartActivity::Work, false);
+        motion.settle(StartActivity::Work, false, 1.);
         QVERIFY(renderer.render(work, motion, {599, 339}, 1.5, true, 0));
         verifyGrid(work);
     }

@@ -17,8 +17,9 @@ constexpr float density = LiquidPreset::density;
 
 double targetSpeed(StartActivity activity)
 {
-    if (activity == StartActivity::Approval) return LiquidPreset::turn * .07 / 5.;
-    return LiquidPreset::angularSpeed;
+    if (activity == StartActivity::Work) return LiquidPreset::workSpeed;
+    if (activity == StartActivity::Approval) return LiquidPreset::approvalSpeed;
+    return LiquidPreset::idleSpeed;
 }
 
 double approach(double from, double to, double step, double threshold)
@@ -222,8 +223,7 @@ void paintDots(QRgb* bits, QSize size, int begin, int end, const Field& field, c
                                                       std::abs(sine) / pitchX + std::abs(cosine) / pitchY));
     const float edgeX = std::min(.86f * float(viewport.width()) / float(layout.artHeight), 1.04f);
     const float base = std::min(.925f, .89f * smooth(.05f, 1.f, openness) + .60f * weave * (1 - weave));
-    // 先在反射色上调整饱和度，再按当前主题反色和预乘。
-    const float saturation = motion.saturation(), chromatic = motion.chromatic();
+    const float chromatic = motion.chromatic();
     const int cols = layout.gridRadius.width(), rows = layout.gridRadius.height();
     const float halfWidth = (centerX + extentX) / pitchX;
     const float top = (float(begin) - centerY - extentY) / pitchY;
@@ -268,9 +268,7 @@ void paintDots(QRgb* bits, QSize size, int begin, int end, const Field& field, c
                     const float red = std::min(1.f, .035f + .033f * dot.red + r * mask);
                     const float green = std::min(1.f, .039f + .033f * dot.green + g * mask);
                     const float blue = std::min(1.f, .049f + .033f * dot.blue + b * mask);
-                    const float luma = saturation == 1.f ? 0.f : .299f * red + .587f * green + .114f * blue;
                     const auto channel = [&](float value) {
-                        if (saturation != 1.f) value = std::clamp(mix(luma, value, saturation), 0.f, 1.f);
                         return qRound(float(alpha) * (dark ? value : 1 - value));
                     };
                     bits[py*w + px] = qRgba(channel(red), channel(green), channel(blue), alpha);
@@ -307,17 +305,7 @@ void bands(QThreadPool* pool, QSemaphore& completed, int height, Render render)
 }
 } // namespace
 
-float StartMotion::chromatic() const
-{
-    return float(LiquidPreset::chromatic * std::min(1., 2. * strength));
-}
-
-float StartMotion::saturation() const
-{
-    return 1.f + .86f * (float(strength) - .50f);
-}
-
-void StartMotion::advance(double seconds, StartActivity activity, bool browsing, double dispersion)
+void StartMotion::advance(double seconds, StartActivity activity, bool browsing, double targetStrength)
 {
     const double target = targetSpeed(activity);
     const double rate = target < speed ? 2.65 : 2.25;
@@ -326,18 +314,18 @@ void StartMotion::advance(double seconds, StartActivity activity, bool browsing,
     speed = target + (speed - target) * std::exp(-rate * seconds);
     openness = approach(openness, activity == StartActivity::Idle ? 0. : 1., 1.6 * seconds, .0008);
     chatMix = approach(chatMix, browsing ? 0. : 1., 5 * seconds, .001);
-    strength = approach(strength, dispersion, 4.6 * seconds, .0005);
+    strength = approach(strength, targetStrength, 4.6 * seconds, .0005);
     if (openness < 1.) weaveSeconds = std::fmod(weaveSeconds + seconds, 8.);
 }
 
-void StartMotion::settle(StartActivity activity, bool browsing, double dispersion)
+void StartMotion::settle(StartActivity activity, bool browsing, double targetStrength)
 {
     phase = .34;
     speed = targetSpeed(activity);
     weaveSeconds = 2.26;
     openness = activity == StartActivity::Idle ? 0. : 1.;
     chatMix = browsing ? 0. : 1.;
-    strength = dispersion;
+    strength = targetStrength;
 }
 
 StartLayout::StartLayout(const StartMotion& motion, QSize viewport, int readingBottom)

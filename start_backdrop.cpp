@@ -126,10 +126,10 @@ void StartBackdrop::readViewHints()
     const auto bottom = view_ ? view_->property(readingProperty) : QVariant{};
     const int readingBottom = bottom.type() == QVariant::Int ? bottom.toInt() : 0;
     const auto strength = view_ ? view_->property(strengthProperty).toString() : QString{};
-    const double dispersion = strength == QStringLiteral("light") ? .25 :
-                              strength == QStringLiteral("strong") ? .92 : .50;
-    if (next == activity_ && readingBottom == readingBottom_ && dispersion == dispersion_) return;
-    dispersion_ = dispersion;
+    const double level = strength == QStringLiteral("light") ? .25 :
+                         strength == QStringLiteral("strong") ? 1. : .50;
+    if (next == activity_ && readingBottom == readingBottom_ && level == strength_) return;
+    strength_ = level;
     if (next != activity_) {
         processingNs_ = 0;
         update();
@@ -201,7 +201,7 @@ void StartBackdrop::syncMotion()
         frame_.stop();
         fold_.stop();
         folded_ = browsing_ ? 1. : 0.;
-        motion_.settle(activity_, browsing_, dispersion_);
+        motion_.settle(activity_, browsing_, strength_);
     } else if (!frame_.isActive()) {
         clock_.start();
         frame_.start();
@@ -247,14 +247,14 @@ void StartBackdrop::requestFrame()
     if (frame_.isActive()) {
         const auto elapsed = std::min<qint64>(clock_.nsecsElapsed(), 90000000);
         clock_.restart();
-        motion_.advance(double(elapsed) * 1e-9, activity_, browsing_, dispersion_);
+        motion_.advance(double(elapsed) * 1e-9, activity_, browsing_, strength_);
         if (!browsing_ && activity_ == StartActivity::Work) processingNs_ += elapsed;
     }
     if (!renderer_) {
         worker_.start();
         if (!worker_.isRunning()) {
             frame_.stop();
-            motion_.settle(activity_, browsing_, dispersion_);
+            motion_.settle(activity_, browsing_, strength_);
             StartLiquid{}.render(front_.clear, motion_, size, devicePixelRatioF(), dark, bottom);
             front_.frost(size, panels, messages);
             update();

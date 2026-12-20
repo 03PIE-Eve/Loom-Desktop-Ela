@@ -139,7 +139,6 @@ bool StartGl::draw(QImage& image, const StartMotion& motion, QSize viewport, dou
     dots_.setUniformValue("uOpen", float(motion.openness));
     dots_.setUniformValue("uWeave", float(layout.weave));
     dots_.setUniformValue("uChromatic", motion.chromatic());
-    dots_.setUniformValue("uSaturation", motion.saturation());
     dots_.setUniformValue("uDark", int(dark));
     dots_.setUniformValue("uCellOrigin", cache ? float(nx) : 0.f, cache ? float(ny) : 0.f);
     if (cache) {

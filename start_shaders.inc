@@ -98,7 +98,7 @@ uniform vec2 uCss;
 uniform float uArtHeight,uCenterY,uSpreadX;
 uniform float uOpen;
 uniform float uDensity,uRotation,uDot,uFeather,uCorner,uVignette;
-uniform float uChromatic,uSaturation;
+uniform float uChromatic;
 uniform bool uDark;
 uniform float uWeave;
 float wave(vec2 p){return texture(uField,p*.5+.5).r;}
@@ -126,9 +126,18 @@ void main(){
  float a=radians(uRotation);
  mat2 rot=mat2(cos(a),sin(a),-sin(a),cos(a));
  if(uCellPass){
-  vec2 sampleP=samplePoint(gl_FragCoord.xy-uCellOrigin,rot);
+  // 网格包围框旋转后有大片角落在视口外。多留一格，保留跨边缘的圆点和羽化。
+  vec2 p=transpose(rot)*((gl_FragCoord.xy-uCellOrigin)/(.5*uDensity));
+  vec2 mid=vec2(0.,2.*uCenterY-uCss.y)/uArtHeight;
+  float guard=2./uDensity;
+  outColor=vec4(0.);
+  if(any(greaterThan(abs(p-mid),uCss/uArtHeight+guard)))return;
+  p.x/=uSpreadX;
+  if(uWeave==0. && any(greaterThan(abs(p),vec2(1.04,.84)+(.012+guard))))return;
+  vec2 sampleP=rot*p;
   vec3 values=texture(uField,sampleP*.5+.5).rgb;
-  outColor=values.r<=.014 ? vec4(0.) : vec4(dispersion(sampleP,values,values.r),values.r);
+  // 亮度不超过 .018 时，最大透明度 .925 * smoothstep(.014,.19,.018) 不足半个量化级。
+  if(values.r>.018)outColor=vec4(dispersion(sampleP,values,values.r),values.r);
   return;
  }
  float artHeight=uArtHeight;
@@ -164,10 +173,6 @@ void main(){
  float dotMask=1.-smoothstep(radius-aa*.5,radius+aa*.5,d);
  vec3 pixel=vec3(.010,.012,.018)+.033*bands+pow(max(bands,0.),vec3(.93))*dotMask*1.46;
  vec3 reflectRGB=clamp(vec3(.025,.027,.031)+pixel,0.,1.);
- if(uSaturation!=1.){
-  float luminance=dot(reflectRGB,vec3(.299,.587,.114));
-  reflectRGB=clamp(mix(vec3(luminance),reflectRGB,uSaturation),0.,1.);
- }
  vec3 ink=uDark ? reflectRGB : 1.-reflectRGB;
  // Qt 小端 ARGB32 的内存顺序为 BGRA，省去界面合成时的通道转换。
  outColor=vec4(ink.bgr*alpha,alpha);
