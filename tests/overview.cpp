@@ -359,6 +359,10 @@ private Q_SLOTS:
         category->click();
         for (const auto& id : {first.id, second.id}) {
             QTRY_VERIFY(card(id) && card(id)->isVisible());
+            auto* title = card(id)->findChild<QLabel*>("PluginRuntimePluginTitle");
+            QVERIFY(title && title->text().endsWith(id.right(2)));
+            QCOMPARE(title->accessibleName(), id);
+            QVERIFY(card(id)->toolTip().contains(id));
             auto* remove = card(id)->findChild<QPushButton*>("PluginRuntimePluginRemove");
             auto* install = card(id)->findChild<QPushButton*>("PluginRuntimePluginPackage");
             auto* toggle = card(id)->findChild<QWidget*>("PluginRuntimePluginActivation");

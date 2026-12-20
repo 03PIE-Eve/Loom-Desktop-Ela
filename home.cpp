@@ -1443,7 +1443,9 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
         const auto identityText =
             plugin.identity.isEmpty() ? plugin_runtime::desktopText("home.instance").arg(plugin.id) : plugin.identity;
         const int titleWidth = cardHeaderTextWidth - (card.instances.empty() ? lampSize : lamps->width() + cardHeaderSpacing);
-        setCardText(title, plugin.title, titleWidth);
+        // 引用缺失时目录用模块或插件 ID 作标题。同一命名空间下要保留可辨认的末段。
+        const bool identifier = !standalone && (plugin.title == card.extensionId || plugin.title == plugin.pluginId);
+        setCardText(title, plugin.title, titleWidth, identifier ? Qt::ElideLeft : Qt::ElideRight);
         title->setAccessibleName(plugin.title);
         const auto state = plugin.busy ? plugin_runtime::desktopText("home.working").arg(plugin.subtitle) : plugin.subtitle;
         auto description = state + '\n' + identityText;
