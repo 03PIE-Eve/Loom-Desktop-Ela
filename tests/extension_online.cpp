@@ -342,6 +342,8 @@ void runOnlineFlows()
         dialog("PluginRuntimePlatformUpdateDialog")->accept();
     };
     confirmPlatform();
+    need(knot->size() == brand->iconSize() && !knot->size().isEmpty(),
+         "the progress outline occupies exactly the idle logo area");
     need(platformDownloads == 1 && knot->isVisible() && knot->maximum() == 0 && !dot->isVisible() &&
          knot->mapTo(window, knot->rect().center()) == initialPosition && brandPosition() == initialPosition,
          "the centered download knot is immediately visible while waiting for progress");
@@ -372,7 +374,8 @@ void runOnlineFlows()
     platformDownload.resolve();
     until("accepted platform update handed off", [&] { return platformInstalled == 1 && !brand->isEnabled(); });
     activateWhileBusy();
-    need(knot->isVisible() && knot->value() == 100 && !dot->isVisible(),
+    need(knot->isVisible() && knot->value() == 100 && !dot->isVisible() &&
+         knot->size() == brand->iconSize() && knot->mapTo(window, knot->rect().center()) == initialPosition,
          "the fully downloaded update remains busy until handoff, without another confirmation");
     shell.cancelCloseRequest().value();
     need(brand->isEnabled() && dot->isVisible() && !knot->isVisible(),

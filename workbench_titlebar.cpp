@@ -40,9 +40,16 @@ public:
     explicit UpdateButton(QWidget* parent) : ElaToolButton(parent), progress_(new KnotProgress(this))
     {
         progress_->setObjectName("PluginRuntimePlatformUpdateProgress");
-        progress_->setFixedSize(brandWidth, controlHeight);
         bindWorkbenchPalette(progress_);
         progress_->hide();
+    }
+
+    void setBrandSize(const QSize& size)
+    {
+        setIconSize(size);
+        // 与 Ela 图标使用同一个居中矩形，点击区域保持不变。
+        progress_->setGeometry((width() - size.width()) / 2, (height() - size.height()) / 2,
+                               size.width(), size.height());
     }
 private:
     void paintEvent(QPaintEvent* event) override
@@ -241,7 +248,7 @@ private:
         // Match the visible menu capitals, with a small optical allowance for the mark.
         const int height = std::min(controlHeight - 6, menus_->fontMetrics().capHeight() + 2);
         // Ela paints QIcon into iconSize verbatim, so preserve the artwork's aspect ratio.
-        update_->setIconSize(art.actualSize(QSize(brandWidth - 4, height)));
+        update_->setBrandSize(art.actualSize(QSize(brandWidth - 4, height)));
         auto artworkSizes = art.availableSizes();
         if (artworkSizes.isEmpty()) artworkSizes.append(update_->iconSize() * update_->devicePixelRatioF());
         for (const auto& size : artworkSizes) art.addPixmap(art.pixmap(size), QIcon::Disabled);
@@ -298,7 +305,8 @@ private:
 
     ElaAppBar* appBar_;
     ElaMenuBar* menus_;
-    ElaToolButton *back_, *forward_, *quickOpen_, *navigation_, *panel_, *overflow_, *update_;
+    ElaToolButton *back_, *forward_, *quickOpen_, *navigation_, *panel_, *overflow_;
+    UpdateButton* update_;
     QWidget *left_, *center_, *right_;
     bool updating_ = false;
 };
