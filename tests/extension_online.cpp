@@ -1491,8 +1491,10 @@ void folderLifecycle()
     need(pending->stop && review->isVisible(), "stop after current step");
     pending->completed.append(ids[1]);
     pending->current.clear();
-    deferred.reject(makeError(ErrorCode::OperationCancelled, "stopped"));
+    deferred.reject(makeError(ErrorCode::OperationCancelled, "stopped <step>"));
     until("receipt after stop", [&] { return close()->isEnabled() && summary().contains('2') && summary().contains('3'); });
+    need(child<QLabel>(review, "PluginRuntimeSuiteSummary")->toolTip().contains("stopped &lt;step&gt;"),
+         "receipt keeps escaped failure details");
     close()->click();
     const auto closed = shell.close();
     until("suite workbench closes", [&] { return closed.isReady(); });

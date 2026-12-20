@@ -664,6 +664,9 @@ private:
                 if (result.error().code == ErrorCode::OperationCancelled) self->stopped_ = true;
                 else if (result.error().code == ErrorCode::ConfigConflict) self->invalid_ = true;
                 else self->failed_ = true;
+                const auto& error = result.error();
+                const auto detail = QString::fromStdString(error.phase + " " + error.message).trimmed();
+                if (!detail.isEmpty()) self->summary_->setToolTip("<qt>" + detail.toHtmlEscaped() + "</qt>");
             }
             self->project();
             self->close_->setEnabled(true);
