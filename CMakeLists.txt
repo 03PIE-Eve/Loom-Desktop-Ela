@@ -35,7 +35,7 @@ add_library(plugin_runtime_desktop_impl STATIC
     pages.cpp services.cpp notifications.cpp management.cpp workbench.cpp workbench_titlebar.cpp workbench_dividers.cpp workbench_updates.cpp workbench_github_account.cpp
     home.cpp extension_apps.cpp start_backdrop.cpp start_glass.cpp start_knot.cpp knot_motion.cpp start_liquid.cpp start_gl.cpp
     preferences.cpp desktop_language.cpp brand.cpp output.cpp panel.cpp settings_page.cpp settings_controls.cpp about_dialog.cpp
-    extension_dialog.cpp extension_readme.cpp extension_features.cpp extension_facts.cpp
+    extension_dialog.cpp extension_group.cpp extension_readme.cpp extension_features.cpp extension_facts.cpp
     accessible_toggle.cpp output_view.cpp workbench_status.cpp workbench_styled_controls.cpp status_contributions.cpp)
 target_include_directories(plugin_runtime_desktop_impl PRIVATE "${WorkbenchHost_PRIVATE_INCLUDE_DIR}")
 target_link_libraries(plugin_runtime_desktop_impl PUBLIC PluginRuntime::Ui PRIVATE Ela::WidgetTools)

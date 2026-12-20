@@ -1072,7 +1072,8 @@ void HomePage::keyPressEvent(QKeyEvent* event)
 
 void HomePage::setExtensions(std::vector<ExtensionItem> inventory, bool canRestart, QMap<QString, QString> unreadChangelogs,
                              std::function<void(const QString&, const QString&)> showDetails,
-                             std::function<Result<void>(const QString&, ExtensionAction)> requestAction)
+                             std::function<Result<void>(const QString&, ExtensionAction)> requestAction,
+                             std::function<Result<void>(const QStringList&)> reviewUpdates)
 {
     extensions_ = std::move(inventory);
     orderDirty_ = true;
@@ -1080,6 +1081,12 @@ void HomePage::setExtensions(std::vector<ExtensionItem> inventory, bool canResta
     unreadChangelogs_ = std::move(unreadChangelogs);
     showDetails_ = std::move(showDetails);
     requestExtensionAction_ = std::move(requestAction);
+    apps_->review = {};
+    if (reviewUpdates) {
+        apps_->review = [this, review = std::move(reviewUpdates)](const QStringList& ids) {
+            dispatchRequest([review, ids] { return review(ids); });
+        };
+    }
     controls_->setVisible(browsing_ && bool(showDetails_));
     add_->setVisible(browsing_ && !showDetails_);
     if (!showDetails_) filter_->setChecked(false);
@@ -1148,12 +1155,17 @@ void HomePage::openCard(const QString& extension, const QString& instance, bool 
 
 void HomePage::requestCardAction(const QString& id, ExtensionAction action)
 {
+    if (requestExtensionAction_)
+        dispatchRequest([request = requestExtensionAction_, id, action] { return request(id, action); });
+}
+
+void HomePage::dispatchRequest(std::function<Result<void>()> request)
+{
     const auto access = access_;
-    const auto request = requestExtensionAction_;
-    if (!access || !request) return;
+    if (!access) return;
     const QPointer<ElaText> message(error_);
-    access([message, request, id, action] {
-        const auto result = request(id, action);
+    access([message = QPointer<ElaText>(error_), request = std::move(request)] {
+        const auto result = request();
         if (message && !result.hasValue()) message->setText(QString::fromStdString(result.error().message));
         if (message) message->setVisible(!result.hasValue());
     });

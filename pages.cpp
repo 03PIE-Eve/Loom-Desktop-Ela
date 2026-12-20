@@ -291,7 +291,7 @@ struct ShellControl : PagesEndpoint, std::enable_shared_from_this<ShellControl> 
         if (!open || !extensionDialog) return;
         if (!items.hasValue()) {
             if (items.error().code == ErrorCode::DependencyMissing) {
-                setWorkbenchHomeExtensions(workbench, {}, false, {}, {}, {});
+                setWorkbenchHomeExtensions(workbench, {}, false, {}, {}, {}, {});
                 if (open && extensionDialog) extensionDialog->managerOffline();
             }
             (void)appendOutput(output, {}, "platform", items.error().message, OutputLevel::Error);
@@ -306,6 +306,11 @@ struct ShellControl : PagesEndpoint, std::enable_shared_from_this<ShellControl> 
             },
             [dialog](const QString& id, ExtensionAction action) {
                 if (dialog) return dialog->requestAction(id, action);
+                return Result<void>::failure(makeError(ErrorCode::ContextClosing,
+                    plugin_runtime::desktopText("extensions.workspaceClosed").toStdString()));
+            },
+            [dialog](const QStringList& ids) {
+                if (dialog) return dialog->reviewUpdates(ids);
                 return Result<void>::failure(makeError(ErrorCode::ContextClosing,
                     plugin_runtime::desktopText("extensions.workspaceClosed").toStdString()));
             });

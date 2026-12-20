@@ -39,7 +39,8 @@ public:
     /** @brief 记录扩展目录与宿主权限，随后由 setPlugins 合并实例快照。 */
     void setExtensions(std::vector<ExtensionItem> inventory, bool canRestart, QMap<QString, QString> unreadChangelogs,
                        std::function<void(const QString&, const QString&)> showDetails,
-                       std::function<Result<void>(const QString&, ExtensionAction)> requestAction);
+                       std::function<Result<void>(const QString&, ExtensionAction)> requestAction,
+                       std::function<Result<void>(const QStringList&)> reviewUpdates = {});
     /** @brief 增量更新卡片，未变化的实例保持悬停、布局和焦点。 */
     void setPlugins(const std::vector<HomePlugin>& plugins,
                     std::function<Result<void>(const QString&, bool, std::uint64_t)> power,
@@ -85,6 +86,8 @@ private:
     void openCard(const QString& extension, const QString& instance, bool configure = false);
     /** @brief 把操作交给宿主，继续使用原有确认流程。 */
     void requestCardAction(const QString& id, ExtensionAction action);
+    /** @brief 宿主访问期间允许同步重入，返回后只更新仍存在的错误提示。 */
+    void dispatchRequest(std::function<Result<void>()> request);
     QPointer<QWidget> cards_;
     QPointer<ElaText> count_;
     QPointer<QWidget> empty_;

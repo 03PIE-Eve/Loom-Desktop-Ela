@@ -6,6 +6,7 @@
 #include <plugin_runtime/ui/extensions.hpp>
 #include "workbench_p.hpp"
 #include <QMap>
+#include <QPointer>
 #include <QObject>
 #include <QSet>
 #include <QSize>
@@ -20,6 +21,7 @@ class ElaProgressBar;
 class ElaText;
 class ElaToolButton;
 class QCheckBox;
+class QDialog;
 class QPlainTextEdit;
 class QScrollArea;
 class QTabWidget;
@@ -46,10 +48,12 @@ public:
     ~ExtensionDialog() override;
     void openItem(const QString& moduleId, const QString& instanceKey = {});
     Result<void> requestAction(const QString& moduleId, ExtensionAction action);
+    /** @brief 预览同一文件夹中的候选，提交仍逐项使用管理器的已审阅接口。 */
+    Result<void> reviewUpdates(const QStringList& ids);
     void choosePackage(const QString& expectedId = {});
     void chooseGitHub();
     QMap<QString, QString> projectCardUpdates(std::vector<ExtensionItem>& inventory);
-    bool hasPackageUpdates() const { return !packageOperations_.isEmpty(); }
+    bool hasPackageUpdates() const { return !packageOperations_.isEmpty() || !groupReview_.isNull(); }
     /** @brief 管理器下线时撤销本代审阅、下载及详情入口。 */
     void managerOffline();
     void syncInventory(const std::vector<ExtensionItem>& inventory);
@@ -57,6 +61,8 @@ public:
     QString visibleWorkspacePlugin() const;
     void refreshWorkspace(const QString& plugin, const ExtensionWorkspace& workspace);
 private:
+    class GroupReview;
+    QPointer<QDialog> groupReview_;
     struct PackageOperation {
         ExtensionUpdate progress;
         std::shared_ptr<std::atomic_bool> cancelled;

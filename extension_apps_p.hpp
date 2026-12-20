@@ -32,6 +32,7 @@ public:
     /** @brief 返回当前偏好里的文件夹名称，供首页搜索用。 */
     QString folderFor(const QString& id) const;
     std::function<void(const QString&)> inspect;
+    std::function<void(const QStringList&)> review;
     std::function<void(const QString&, ExtensionAction)> request;
 
 protected:

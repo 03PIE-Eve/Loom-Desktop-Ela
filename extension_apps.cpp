@@ -470,6 +470,14 @@ void ExtensionApps::showActions(AppTile* tile, const QPoint& position)
     const auto group = preference_->data().toJsonObject();
     if (tile->folder) {
         const auto ids = group.value(id).toVariant().toStringList();
+        const bool available = std::any_of(tile->members.cbegin(), tile->members.cend(), [](const auto* member) {
+            return !member->item.pending && extensionOffers(&member->item, ExtensionAction::Update);
+        });
+        if (available && review) {
+            menu->addAction(desktopText("extensions.reviewFolderUpdates"), this, [this, group, ids] {
+                if (review && preference_->data().toJsonObject() == group) review(ids);
+            })->setObjectName("PluginRuntimeReviewFolderUpdates");
+        }
         menu->addAction(desktopText("extensions.renameFolder"), this, [this, ids, id] { nameFolder(ids, id); });
         menu->addAction(desktopText("extensions.dissolveFolder"), this, [this, ids, group] {
             if (preference_->data().toJsonObject() == group) move(ids, {});

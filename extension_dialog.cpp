@@ -5,6 +5,7 @@
 #include "workbench_styled_controls_p.hpp"
 #include "brand_p.hpp"
 #include "extension_dialog_p.hpp"
+#include "extension_review_p.hpp"
 #include "appearance_p.hpp"
 #include "extension_actions_p.hpp"
 #include "extension_facts_p.hpp"
@@ -127,16 +128,10 @@ void renderImpact(QPlainTextEdit& view, const ExtensionPreview* preview)
         view.setAccessibleName({});
         return;
     }
-    const auto& item = preview->item;
-    const auto& module = item.moduleId.isEmpty() ? item.id : item.moduleId;
-    const auto heading = desktopText(preview->waitingForIdle ? "extensions.liveUpdateBusy" :
-                                                             "extensions.liveUpdateWhenIdle").arg(module);
-    const auto count = desktopText("extensions.liveUpdateInstances").arg(preview->affectedInstances.size());
-    QStringList lines{heading, count};
-    lines.append(preview->affectedInstances);
+    const auto lines = impactLines(*preview);
     const auto report = lines.join('\n');
     if (view.toPlainText() != report) {
-        view.setAccessibleName(heading + ' ' + count);
+        view.setAccessibleName(lines.at(0) + ' ' + lines.at(1));
         view.setPlainText(report);
         const auto height = std::clamp(view.blockCount() + 1, 4, 7) * view.fontMetrics().lineSpacing() + 12;
         view.setFixedHeight(height);
@@ -650,6 +645,7 @@ void ExtensionDialog::reloadItem(QString id, bool committed)
 }
 void ExtensionDialog::managerOffline()
 {
+    if (groupReview_) groupReview_->done(QDialog::Rejected);
     for (const auto& operation : std::as_const(packageOperations_)) operation.cancelled->store(true);
     packageOperations_.clear();
     installingPackage_.clear();
@@ -1260,7 +1256,7 @@ void ExtensionDialog::cancelReading()
 
 bool ExtensionDialog::packageActionsBusy(Action action) const
 {
-    return reading_ || applying_ || pickingPackage_ || preview_ || removal_ ||
+    return groupReview_ || reading_ || applying_ || pickingPackage_ || preview_ || removal_ ||
         (action != Action::Update && hasPackageUpdates());
 }
 
@@ -1424,9 +1420,7 @@ void ExtensionDialog::startPackageUpdate(const ExtensionItem& installed, const E
                     plugin_runtime::desktopText("extensions.theSelectedPackageHasADifferentExtension").toStdString())));
                 return;
             }
-            if (selection.item.version != release.version || selection.sha256 != release.sha256 ||
-                selection.sourceRepository != release.repository || selection.sourceRepositoryId != release.repositoryId ||
-                selection.installedVersion != installedVersion || selection.installedHash != installedHash || !selection.download) {
+            if (!matchesUpdate(selection, release, installedVersion, installedHash)) {
                 self->finishPackageUpdate(target, Result<void>::failure(makeError(ErrorCode::ConfigConflict,
                     plugin_runtime::desktopText("extensions.updateUnavailable").toStdString())));
                 return;

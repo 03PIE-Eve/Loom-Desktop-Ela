@@ -20,6 +20,9 @@
 #include <QFontDatabase>
 #include <QImage>
 #include <QLabel>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QMenu>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QProgressBar>
@@ -1112,4 +1115,157 @@ void parallelExtensionUpdates(bool manualRequests)
         until("relaunched workbench closes", [&] { return close.isReady(); });
         close.tryResult()->value();
     }
+}
+
+/** @brief 同组的独立热更新、延后换版、配套与冲突不可共用一次授权。 */
+void folderUpdates()
+{
+    auto scheduler = std::make_shared<qt::QtScheduler>();
+    auto controls = std::make_shared<ExtensionControls>();
+    QTemporaryDir profile;
+    need(profile.isValid(), "private group preferences");
+    const QStringList ids{"waiting", "hot", "restart", "linked", "conflict", "stale", "failure", "unverified"};
+    std::vector<ExtensionItem> inventory;
+    for (const auto& id : ids) {
+        ExtensionItem item;
+        item.id = item.name = item.pluginId = id;
+        item.version = "1.0.0";
+        item.packageHash = "before-" + id;
+        item.repository = "https://github.com/example/" + id;
+        item.update = ExtensionUpdate{"1.1.0"};
+        inventory.push_back(item);
+    }
+    QStringList installed;
+    int previews = 0;
+    bool pause = false;
+    Promise<ExtensionPreview> paused;
+    ExtensionCancellation aborted;
+    const auto locate = [&](const QString& id) -> ExtensionItem& {
+        return inventory.at(static_cast<std::size_t>(ids.indexOf(id)));
+    };
+    controls->list = [&] { return Result<std::vector<ExtensionItem>>::success(inventory); };
+    controls->observe = [](auto) { return std::make_shared<int>(1); };
+    controls->apply = [](auto, auto, auto, auto) -> Task<void> { throw std::runtime_error("unexpected unreviewed apply"); };
+    controls->preview = [](QString) -> Task<ExtensionPreview> { throw std::runtime_error("unexpected local preview"); };
+    controls->availableUpdate = [&](const QString& id) -> std::optional<ExtensionRelease> {
+        auto& item = locate(id);
+        if (!item.update) return {};
+        return ExtensionRelease{item.repository, item.update->version, "test.pluginpkg", "after-" + id, {}, id, 12, 128};
+    };
+    controls->previewGitHub = [&](ExtensionRelease release, ExtensionCancellation cancel, ExtensionProgress progress) {
+        ++previews;
+        progress(128, 128);
+        if (pause) {
+            aborted = std::move(cancel);
+            return paused.task();
+        }
+        const auto& id = release.moduleId;
+        const auto& current = locate(id);
+        ExtensionPreview preview{current, "test.pluginpkg", release.sha256, current.version, current.packageHash,
+                                 release.repository, release.repositoryId, std::make_shared<int>(1)};
+        preview.item.version = release.version;
+        preview.item.packageHash = release.sha256;
+        preview.item.update.reset();
+        if (id == "hot" || id == "waiting") {
+            preview.impactFingerprint = "scope-" + id;
+            preview.waitingForIdle = id == "waiting";
+            preview.affectedInstances = QStringList{"example · 42"};
+        } else if (id == "restart") {
+            preview.item.pending = true;
+            preview.item.state = "Restart workbench to replace running 1.0.0";
+        } else if (id == "linked") preview.companions.emplace_back();
+        else if (id == "stale") preview.installedHash = "other";
+        Promise<ExtensionPreview> result;
+        if (id == "conflict") result.reject(makeError(ErrorCode::ConfigConflict, "Version conflict"));
+        else result.resolve(preview);
+        return result.task();
+    };
+    controls->installReviewed = [&](const ExtensionPreview& preview) {
+        const auto& id = preview.item.id;
+        need(preview.download && preview.installedHash == locate(id).packageHash, "committed package stays bound");
+        installed.append(id);
+        if (id == "hot" || id == "waiting") {
+            need(preview.impactFingerprint == "scope-" + id && preview.waitingForIdle == (id == "waiting") &&
+                 preview.affectedInstances == QStringList{"example · 42"}, "hot replacement retains impact");
+        }
+        if (id == "failure") {
+            Promise<void> rejected;
+            rejected.reject(makeError(ErrorCode::ConfigConflict, "Changed during review"));
+            return rejected.task();
+        }
+        if (id != "unverified") locate(id) = preview.item;
+        return completedTask();
+    };
+    ElaShell shell(scheduler, profile.filePath("preferences.json").toStdString());
+    shell.bindExtensions(controls).value();
+    shell.show().value();
+    QWidget* window = nullptr;
+    for (auto* widget : QApplication::topLevelWidgets())
+        if (widget->isVisible() && qobject_cast<ElaWindow*>(widget)) window = widget;
+    need(window, "folder test workbench");
+    auto* layout = child<QAction>(window, "PluginRuntimeAppLayout");
+    layout->setData(QJsonObject{{"Group", QJsonArray::fromStringList(ids)}});
+    layout->setChecked(true);
+    auto* folder = child<QAbstractButton>(window, "PluginRuntimeAppFolder");
+    folder->click();
+    const auto open = [&] {
+        auto* manage = child<QToolButton>(window, "PluginRuntimeManageFolder");
+        need(manage->isVisible(), "group header");
+        manage->click();
+        QMenu* popup = nullptr;
+        for (auto* menu : window->findChildren<QMenu*>("PluginRuntimeAppActions"))
+            if (menu->isVisible()) popup = menu;
+        need(popup, "group menu");
+        const QPointer<QMenu> menu(popup);
+        child<QAction>(menu, "PluginRuntimeReviewFolderUpdates")->trigger();
+        if (menu && menu->isVisible()) menu->close();
+        until("group review opens", [] { return dialog("PluginRuntimeGroupReview"); });
+        return dialog("PluginRuntimeGroupReview");
+    };
+    auto* review = open();
+    const auto member = [&](const QString& id) -> QCheckBox* {
+        for (auto* box : review->findChildren<QCheckBox*>("PluginRuntimeGroupMember"))
+            if (box->property("PluginRuntimeExtensionId").toString() == id) return box;
+        return nullptr;
+    };
+    const auto status = [&](const QString& id) -> QString {
+        for (auto* text : review->findChildren<QLabel*>("PluginRuntimeGroupStatus"))
+            if (text->property("PluginRuntimeExtensionId").toString() == id) return text->text();
+        return {};
+    };
+    const auto apply = [&] { return child<QPushButton>(review, "PluginRuntimeApplySelected"); };
+    until("each candidate has a preview", [&] { return previews == ids.size() && member("unverified")->isEnabled(); });
+    need(!apply()->isEnabled() && installed.isEmpty() &&
+         !member("linked")->isEnabled() && !member("conflict")->isEnabled() && !member("stale")->isEnabled() &&
+         status("conflict").contains("Version conflict") && status("restart").contains("Restart workbench") &&
+         status("hot").contains("example · 42") && status("waiting").contains("once idle"),
+         "group reports distinct modes without granting extra authority");
+    member("hot")->setChecked(true);
+    apply()->click();
+    until("one independent update is complete", [&] { return !apply()->isVisible(); });
+    need(installed == QStringList{"hot"} && !locate("hot").pending && locate("restart").version == "1.0.0",
+         "hot-only selection leaves other versions untouched");
+    review->reject();
+    review = open();
+    until("verified candidates ready again", [&] { return member("unverified")->isEnabled(); });
+    need(!member("hot"), "the active version is not requested again");
+    for (const auto& key : {"waiting", "restart", "failure", "unverified"}) member(key)->setChecked(true);
+    apply()->click();
+    until("mixed operation settles", [&] { return !apply()->isVisible(); });
+    const QStringList expected{"hot", "restart", "failure", "unverified", "waiting"};
+    need(installed == expected && locate("restart").pending && !locate("waiting").pending &&
+         status("restart").contains("Restart workbench") && status("failure").contains("Changed during review") &&
+         status("unverified").contains("Could not verify"), "partial outcome and deferred version remain distinct");
+    review->reject();
+    pause = true;
+    review = open();
+    until("download in flight", [&] { return bool(aborted); });
+    need(status("linked").contains("99%") && !apply()->isEnabled(), "received bytes never imply installation");
+    review->reject();
+    need(aborted(), "closing review cancels unfinished downloads");
+    paused.reject(makeError(ErrorCode::ConfigConflict, "cancelled"));
+    const auto closed = shell.close();
+    until("group review shuts down cleanly", [&] { return closed.isReady(); });
+    closed.tryResult()->value();
+    need(installed == expected, "a late completion must not apply more packages");
 }
