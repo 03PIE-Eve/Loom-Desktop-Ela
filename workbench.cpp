@@ -173,11 +173,14 @@ private:
 class ExtensionRefreshAppearance final : public QObject {
 public:
     ExtensionRefreshAppearance(ElaToolButton* button, QAction* action, ElaWindow* window)
-        : QObject(button), button_(button), action_(action), window_(window), rotation_(button, "ElaIconRotate")
+        : QObject(button), button_(button), action_(action), window_(window)
     {
         button_->setAccessibleName(action->text());
         button_->setToolTip(action->text());
+        // Qt 绑定时立即检查动态属性，因此先建立初值。
         button_->setProperty("ElaIconRotate", 0);
+        rotation_.setTargetObject(button_);
+        rotation_.setPropertyName("ElaIconRotate");
         rotation_.setStartValue(0);
         rotation_.setEndValue(360);
         rotation_.setDuration(850);
@@ -1026,6 +1029,10 @@ std::vector<QAction*> bindWorkbenchExtensions(const std::shared_ptr<WorkbenchCon
         installMenu->addAction(installOnline);
         commands.push_back(installOnline);
     }
+    if (auto* page = dynamic_cast<HomePage*>(control->window->findChild<QWidget*>("PluginRuntimeWelcomePage")))
+        dialog->organizeInstalled = [home = QPointer<HomePage>(page)](const QMap<QString, QString>& packages) {
+            if (home) home->organizeInstalled(packages);
+        };
     dialog->categorySelected = [show = QPointer<QAction>(open), window = control->window](const QString& category) {
         if (!show) return;
         show->trigger();
@@ -1133,13 +1140,14 @@ void refreshWorkbenchPresentation(const std::shared_ptr<WorkbenchControl>& contr
 void setWorkbenchHomeExtensions(const std::shared_ptr<WorkbenchControl>& control, std::vector<ExtensionItem> inventory,
                                 bool canRestart, QMap<QString, QString> unreadChangelogs,
                                 std::function<void(const QString&, const QString&)> showDetails,
-                                std::function<Result<void>(const QString&, ExtensionAction)> requestAction)
+                                std::function<Result<void>(const QString&, ExtensionAction)> requestAction,
+                                FolderActions folders)
 {
     if (!control || !control->open) return;
     control->withWindowAccess([&] {
         if (auto page = dynamic_cast<HomePage*>(control->window->findChild<QWidget*>("PluginRuntimeWelcomePage"))) {
             page->setExtensions(std::move(inventory), canRestart, std::move(unreadChangelogs), std::move(showDetails),
-                                std::move(requestAction));
+                                std::move(requestAction), std::move(folders));
             control->refreshHome();
         }
     });

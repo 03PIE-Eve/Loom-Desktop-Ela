@@ -1,0 +1,140 @@
+{
+  "formatVersion": 1,
+  "entries": [
+    {
+      "moduleId": "org.loom.ai.llm",
+      "pluginId": "loom.ai.llm",
+      "title": "Loom AI LLM",
+      "publisher": "Loom AI",
+      "repository": "https://github.com/03PIE-Eve/Loom-AI-LLM",
+      "repositoryId": 1489708266,
+      "install": "github"
+    },
+    {
+      "moduleId": "org.loom.ai.session",
+      "pluginId": "loom.ai.session",
+      "title": "Loom AI Session",
+      "publisher": "03PIE-Eve",
+      "repository": "https://github.com/03PIE-Eve/Loom-AI-Session",
+      "repositoryId": 1495785245,
+      "install": "github"
+    },
+    {
+      "moduleId": "org.loom.ai.ui",
+      "pluginId": "loom.ai.ui",
+      "title": "Loom AI UI",
+      "publisher": "03PIE-Eve",
+      "repository": "https://github.com/03PIE-Eve/Loom-AI-UI",
+      "repositoryId": 1495785156,
+      "install": "github"
+    },
+    {
+      "moduleId": "org.loom.ai.compaction",
+      "pluginId": "loom.ai.compaction",
+      "title": "Loom AI Compaction",
+      "publisher": "03PIE-Eve",
+      "repository": "https://github.com/03PIE-Eve/Loom-AI-Compaction",
+      "repositoryId": 1495785348,
+      "install": "github"
+    },
+    {
+      "moduleId": "org.loom.ai.agent",
+      "pluginId": "loom.ai.agent",
+      "title": "Loom AI Agent",
+      "publisher": "Loom AI",
+      "repository": "https://github.com/03PIE-Eve/Loom-AI-Agent",
+      "repositoryId": 1489709372,
+      "install": "github"
+    },
+    {
+      "moduleId": "org.loom.ai.harness",
+      "pluginId": "loom.ai.harness",
+      "title": "Loom AI Harness",
+      "publisher": "Loom AI",
+      "repository": "https://github.com/03PIE-Eve/Loom-AI-Harness",
+      "repositoryId": 1489709342,
+      "install": "github"
+    },
+    {
+      "moduleId": "org.loom.ai.tool.files",
+      "pluginId": "loom.ai.tool.files",
+      "title": "Loom AI Workspace Files",
+      "publisher": "Loom AI",
+      "repository": "https://github.com/03PIE-Eve/Loom-AI-Tool-Files",
+      "repositoryId": 1489708272,
+      "install": "github"
+    },
+    {
+      "moduleId": "org.loom.ai.tool.materials",
+      "pluginId": "loom.ai.tool.materials",
+      "title": "Loom AI Materials",
+      "publisher": "Loom AI",
+      "repository": "https://github.com/03PIE-Eve/Loom-AI-Tool-Materials",
+      "repositoryId": 1489706734,
+      "install": "github"
+    },
+    {
+      "moduleId": "org.loom.ai.capability.bridge",
+      "pluginId": "loom.ai.capability.bridge",
+      "title": "Loom AI Capability Bridge",
+      "publisher": "Loom AI",
+      "repository": "https://github.com/03PIE-Eve/Loom-AI-Capability-Bridge",
+      "repositoryId": 1500538002,
+      "install": "github"
+    },
+    {
+      "moduleId": "community.pluginruntime.language.zh-cn",
+      "pluginId": "",
+      "title": "简体中文语言包",
+      "publisher": "简体中文本地化项目",
+      "repository": "https://github.com/03PIE-Eve/Loom-Language-zh-CN",
+      "repositoryId": 1481657477,
+      "install": "github"
+    },
+    {
+      "moduleId": "org.loom.platform.capability",
+      "pluginId": "org.loom.platform.capability",
+      "title": "Loom Capability",
+      "publisher": "Loom",
+      "repository": "https://github.com/03PIE-Eve/Loom-Platform",
+      "repositoryId": 1500053634,
+      "install": "local"
+    },
+    {
+      "moduleId": "org.loom.platform.observability",
+      "pluginId": "org.loom.platform.observability",
+      "title": "Loom Observability",
+      "publisher": "Loom",
+      "repository": "https://github.com/03PIE-Eve/Loom-Platform",
+      "repositoryId": 1500053634,
+      "install": "local"
+    },
+    {
+      "moduleId": "org.loom.platform.permission",
+      "pluginId": "org.loom.platform.permission",
+      "title": "Loom Permission",
+      "publisher": "Loom",
+      "repository": "https://github.com/03PIE-Eve/Loom-Platform",
+      "repositoryId": 1500053634,
+      "install": "local"
+    },
+    {
+      "moduleId": "org.loom.platform.storage",
+      "pluginId": "org.loom.platform.storage",
+      "title": "Loom Storage",
+      "publisher": "Loom",
+      "repository": "https://github.com/03PIE-Eve/Loom-Platform",
+      "repositoryId": 1500053634,
+      "install": "local"
+    },
+    {
+      "moduleId": "org.loom.platform.task",
+      "pluginId": "org.loom.platform.task",
+      "title": "Loom Task",
+      "publisher": "Loom",
+      "repository": "https://github.com/03PIE-Eve/Loom-Platform",
+      "repositoryId": 1500053634,
+      "install": "local"
+    }
+  ]
+}

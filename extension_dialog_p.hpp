@@ -6,6 +6,7 @@
 #include <plugin_runtime/ui/extensions.hpp>
 #include "workbench_p.hpp"
 #include <QMap>
+#include <QPointer>
 #include <QObject>
 #include <QSet>
 #include <QSize>
@@ -20,6 +21,7 @@ class ElaProgressBar;
 class ElaText;
 class ElaToolButton;
 class QCheckBox;
+class QDialog;
 class QPlainTextEdit;
 class QScrollArea;
 class QTabWidget;
@@ -46,17 +48,28 @@ public:
     ~ExtensionDialog() override;
     void openItem(const QString& moduleId, const QString& instanceKey = {});
     Result<void> requestAction(const QString& moduleId, ExtensionAction action);
-    void choosePackage(const QString& expectedId = {});
+    /** @brief 预览同一文件夹中的候选，提交仍逐项使用管理器的已审阅接口。 */
+    Result<void> reviewUpdates(const QStringList& ids);
+    /** @brief 从宿主取得成员归属与依赖，文件夹只约束用户看到的选择。 */
+    Result<void> manageSuite(const QStringList& ids, QAction* layout);
+    SuiteAccess suites;
+    void choosePackage(const QString& expectedId = {}, bool catalogInstall = false);
     void chooseGitHub();
     QMap<QString, QString> projectCardUpdates(std::vector<ExtensionItem>& inventory);
-    bool hasPackageUpdates() const { return !packageOperations_.isEmpty(); }
+    bool hasPackageUpdates() const { return !packageOperations_.isEmpty() || !groupReview_.isNull(); }
     /** @brief 管理器下线时撤销本代审阅、下载及详情入口。 */
     void managerOffline();
     void syncInventory(const std::vector<ExtensionItem>& inventory);
     std::function<void(const QString&)> categorySelected;
+    std::function<void(const QMap<QString, QString>&)> organizeInstalled;
     QString visibleWorkspacePlugin() const;
     void refreshWorkspace(const QString& plugin, const ExtensionWorkspace& workspace);
 private:
+    class GroupReview;
+    class SuiteReviewDialog;
+    /** @brief 更新与组合操作共用窗口互斥、离线处置和自动更新屏障。 */
+    Result<void> openGroupReview(const std::function<QDialog*(const std::vector<ExtensionItem>&)>& create);
+    QPointer<QDialog> groupReview_;
     struct PackageOperation {
         ExtensionUpdate progress;
         std::shared_ptr<std::atomic_bool> cancelled;
@@ -79,12 +92,14 @@ private:
     void resetPresentation();
     void placeWindow();
     void showWindow();
-    void reloadItem(QString id);
-    void applyInventory(const QString& id, const std::vector<ExtensionItem>& inventory);
-    void previewFile(const QString& path, const QString& expectedId, const QString& legacyPlugin);
-    void findGitHub(const QString& url);
-    void previewGitHub(const ExtensionRelease& release);
+    void reloadItem(QString id, bool committed = false);
+    void applyInventory(const QString& id, const std::vector<ExtensionItem>& inventory, bool committed = false);
+    void previewFile(const QString& path, const QString& expectedId, const QString& legacyPlugin, bool catalogInstall);
+    void findGitHub(const QString& url, const QString& catalogId = {});
+    void previewGitHub(const ExtensionRelease& release, bool catalogInstall = false);
     void showCompanions();
+    /** @brief 只标记用户选中的新装项，不移动已装、复用或未选的成员。 */
+    QMap<QString, QString> newApplications() const;
     void completePreview(quint64 ticket, const Result<ExtensionPreview>& result, const QString& expectedId,
                          const QString& legacyPlugin, std::function<void()> retry);
     bool startReading(const QString& message, bool remote);
@@ -97,7 +112,7 @@ private:
     void runAutomaticUpdates();
     const PackageOperation* selectedUpdate() const;
     PackageOperation* findPackageUpdate(const QString& id, const std::shared_ptr<std::atomic_bool>& cancelled);
-    void startPackageUpdate(const ExtensionItem& installed, const ExtensionRelease& release);
+    void startPackageUpdate(const ExtensionItem& installed, const ExtensionRelease& release, bool automatic);
     void installNextPackage();
     void finishPackageUpdate(const QString& id, const Result<void>& result);
     void rememberUpdatedChangelog(const QString& id, const QString& version);
@@ -108,7 +123,8 @@ private:
     void dispatch(ExtensionAction action);
     void presentWorkspaceAction(ExtensionAction action, const QString& plugin, const QString& path);
     void submit(ExtensionAction action, const QString& id, const QString& path, const QString& digest);
-    void showFailure(const ErrorInfo& error, std::function<void()> retry);
+    /** @brief 只有未找到兼容发行时，目录才将本地选择器作为明确的后续操作。 */
+    void showFailure(const ErrorInfo& error, std::function<void()> retry, QString retryLabel = {});
     void clearFeedback();
     void render();
     void renderRepositoryStars(const ExtensionItem* item);
@@ -130,11 +146,13 @@ private:
     quint64 starsRequest_ = 0;
     std::optional<ExtensionItem> item_;
     std::optional<ExtensionPreview> preview_;
-    std::optional<ExtensionRelease> onlineRelease_;
+    // 保存完整的重新审阅入口，避免失败重试丢失目录身份或既有引用。
+    std::function<void()> repeatPreview_;
     QMap<QString, PackageOperation> packageOperations_;
     QString installingPackage_;
     std::optional<RemovalReview> removal_;
     std::function<void()> retry_;
+    QString retryLabel_;
     std::shared_ptr<std::atomic_bool> cancelled_;
     ExtensionAction packageAction_ = ExtensionAction::Uninstall;
     std::optional<ExtensionAction> contextAction_;
@@ -155,6 +173,7 @@ private:
     QWidget* metadataRow_;
     QPlainTextEdit* impact_;
     QScrollArea* companions_;
+    QPointer<QCheckBox> organize_;
     ElaText* stars_;
     ExtensionIntroduction* body_;
     ExtensionReadmeView* changelog_;

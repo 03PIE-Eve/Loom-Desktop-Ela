@@ -291,13 +291,26 @@ struct ShellControl : PagesEndpoint, std::enable_shared_from_this<ShellControl> 
         if (!open || !extensionDialog) return;
         if (!items.hasValue()) {
             if (items.error().code == ErrorCode::DependencyMissing) {
-                setWorkbenchHomeExtensions(workbench, {}, false, {}, {}, {});
+                setWorkbenchHomeExtensions(workbench, {}, false, {}, {}, {}, {});
                 if (open && extensionDialog) extensionDialog->managerOffline();
             }
             (void)appendOutput(output, {}, "platform", items.error().message, OutputLevel::Error);
             return;
         }
         const auto dialog = extensionDialog;
+        FolderActions folders;
+        folders.updates = [dialog](const QStringList& ids) {
+            if (dialog) return dialog->reviewUpdates(ids);
+            return Result<void>::failure(makeError(ErrorCode::ContextClosing,
+                plugin_runtime::desktopText("extensions.workspaceClosed").toStdString()));
+        };
+        if (dialog->suites.review && dialog->suites.apply) {
+            folders.manage = [dialog](const QStringList& ids, QAction* layout) {
+                if (dialog) return dialog->manageSuite(ids, layout);
+                return Result<void>::failure(makeError(ErrorCode::ContextClosing,
+                    plugin_runtime::desktopText("extensions.workspaceClosed").toStdString()));
+            };
+        }
         auto cardInventory = items.value();
         auto unreadChangelogs = dialog->projectCardUpdates(cardInventory);
         setWorkbenchHomeExtensions(workbench, std::move(cardInventory), !dialog->hasPackageUpdates(), std::move(unreadChangelogs),
@@ -308,7 +321,7 @@ struct ShellControl : PagesEndpoint, std::enable_shared_from_this<ShellControl> 
                 if (dialog) return dialog->requestAction(id, action);
                 return Result<void>::failure(makeError(ErrorCode::ContextClosing,
                     plugin_runtime::desktopText("extensions.workspaceClosed").toStdString()));
-            });
+            }, std::move(folders));
         if (open && dialog) dialog->syncInventory(items.value());
     }
     /** @brief 原生导航和页签共享稳定 key，反向同步选择不再次派发导航。 */
@@ -1460,7 +1473,7 @@ ElaShell::~ElaShell() = default;
 Result<void> ElaShell::bindExtensions(std::shared_ptr<ExtensionControls> controls,
                                       std::function<Task<qint64>(QString)> repositoryStars,
                                       detail::PlatformUpdateAccess platformUpdate,
-                                      detail::GitHubAccountAccess gitHubAccount) const
+                                      detail::GitHubAccountAccess gitHubAccount, detail::SuiteAccess suites) const
 {
     if (!control_->scheduler->isCurrentThread())
         return Result<void>::failure(makeError(ErrorCode::WrongThread, "extension controls require owner thread"));
@@ -1518,6 +1531,7 @@ Result<void> ElaShell::bindExtensions(std::shared_ptr<ExtensionControls> control
     control_->extensions = controls;
     control_->extensionDialog = new detail::ExtensionDialog(control_->scheduler, controls, readWorkspace, present, power,
         refresh, control_->window, control_->extensionChangelogStateFile, std::move(repositoryStars));
+    control_->extensionDialog->suites = std::move(suites);
     detail::registerPlatformCommands(control_->services,
         detail::bindWorkbenchExtensions(control_->workbench, control_->extensionDialog, controls, control_->scheduler,
                                         refresh, std::move(platformUpdate), std::move(gitHubAccount)));

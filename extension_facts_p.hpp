@@ -15,6 +15,7 @@ class QTextEdit;
 
 namespace plugin_runtime::ui {
 struct ExtensionItem;
+struct ExtensionPreview;
 
 namespace detail {
 /** The extension sidebar presents catalog values and delegates category navigation to the dialog. */
@@ -22,7 +23,8 @@ class ExtensionFacts final : public ElaScrollArea {
 public:
     using CategorySelected = std::function<void(const QString&)>;
     ExtensionFacts(QWidget* parent, CategorySelected categorySelected);
-    void setItem(const ExtensionItem* item, bool preview, bool categoryNavigationEnabled);
+    /** @brief 来源由本次审阅决定。已安装项继续显示其安装归属。 */
+    void setItem(const ExtensionItem* item, const ExtensionPreview* preview, bool categoryNavigationEnabled);
 
 private:
     struct FactRow {

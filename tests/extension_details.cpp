@@ -1164,7 +1164,11 @@ void extensionDetails()
     });
     askToUninstall(dialog);
     confirm->click();
-    expect("uninstall refreshes home", [&] { return removals == 1 && !card(home, business.id); });
+    // 目录通知可先于提交回执到达。收到完成提示后才能开始下一次审阅。
+    expect("uninstall refreshes home and acknowledges completion", [&] {
+        return removals == 1 && !card(home, business.id) && visibleDetails() &&
+            child<QLabel>(visibleDetails(), "PluginRuntimeExtensionStatus")->text() == QStringLiteral("Extension uninstalled.");
+    });
     if (visibleDetails()) visibleDetails()->close();
 
     auto reference = business;
@@ -1251,7 +1255,8 @@ void extensionDetails()
     require(removals == 2 && clearedSettings == 0, "opening the choice does not uninstall anything");
     child<QPushButton>(visibleDetails(), "PluginRuntimeExtensionConfirm")->click();
     expect("explicit keep choice uninstalls without clearing settings", [&] {
-        return removals == 3 && clearedSettings == 0 && !card(home, business.id);
+        return removals == 3 && clearedSettings == 0 && !card(home, business.id) && visibleDetails() &&
+            child<QLabel>(visibleDetails(), "PluginRuntimeExtensionStatus")->text() == QStringLiteral("Extension uninstalled.");
     });
     visibleDetails()->close();
 
@@ -1373,7 +1378,10 @@ void extensionDetails()
     controls->preview = [&](QString selected) {
         require(selected == languagePath, "file chooser accepts language packages");
         Promise<ExtensionPreview> ready;
-        ready.resolve({language, selected, language.packageHash});
+        ExtensionPreview fromFile{language, selected, language.packageHash};
+        fromFile.sourceRepository = "https://github.com/example/language";
+        fromFile.sourceRepositoryId = 91;
+        ready.resolve(fromFile);
         return ready.task();
     };
     controls->installReviewed = [&](const ExtensionPreview& selected) {
@@ -1409,6 +1417,11 @@ void extensionDetails()
     dialog = visibleDetails();
     primary = child<ElaToggleSwitch>(dialog, "PluginRuntimeExtensionPrimary");
     checkConfirmation(dialog, QStringLiteral("Confirm Installation"));
+    require(child<QTextEdit>(dialog, "PluginRuntimeExtensionSource")->toPlainText() == "Local Package",
+            "a local preview must identify the file selected by the user");
+    const auto sourceNote = child<QLabel>(dialog, "PluginRuntimeExtensionPackageReview")->text();
+    require(sourceNote.contains("https://github.com/example/language") && !sourceNote.contains("GitHub source"),
+            "a package-declared update repository is not a download receipt");
     require(child<QLabel>(dialog, "PluginRuntimeExtensionLanguageInfo")->text().contains("Restart the workbench"),
             "features explain when translations become active");
     confirm->click();

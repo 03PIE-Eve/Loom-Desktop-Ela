@@ -20,6 +20,7 @@ class QScrollArea;
 class QToolButton;
 namespace plugin_runtime::ui::detail {
 class StartBackdrop;
+class ExtensionApps;
 /** @brief 首页只保存插件值快照及宿主操作，不持有插件工厂或上下文。 */
 class HomePage final : public QWidget {
 public:
@@ -35,10 +36,13 @@ public:
     void focusInstance(const QString& key);
     /** @brief 展开并聚焦搜索框，可从详情传入目录中的分类。 */
     void focusExtensions(const QString& category = {});
+    /** @brief 用户主动选择时，仅为已读回的本次新装应用提供建组入口。 */
+    void organizeInstalled(const QMap<QString, QString>& packages);
     /** @brief 记录扩展目录与宿主权限，随后由 setPlugins 合并实例快照。 */
     void setExtensions(std::vector<ExtensionItem> inventory, bool canRestart, QMap<QString, QString> unreadChangelogs,
                        std::function<void(const QString&, const QString&)> showDetails,
-                       std::function<Result<void>(const QString&, ExtensionAction)> requestAction);
+                       std::function<Result<void>(const QString&, ExtensionAction)> requestAction,
+                       FolderActions folders = {});
     /** @brief 增量更新卡片，未变化的实例保持悬停、布局和焦点。 */
     void setPlugins(const std::vector<HomePlugin>& plugins,
                     std::function<Result<void>(const QString&, bool, std::uint64_t)> power,
@@ -64,6 +68,9 @@ private:
     QToolButton* filter_ = nullptr;
     QToolButton* category_ = nullptr;
     QActionGroup* sort_ = nullptr;
+    QAction* appLayout_ = nullptr;
+    ExtensionApps* apps_ = nullptr;
+    ExtensionApps* catalog_ = nullptr;
     bool orderDirty_ = false;
     QWidget* searchBar_ = nullptr;
     QVariantAnimation searchMotion_;
@@ -82,6 +89,8 @@ private:
     void openCard(const QString& extension, const QString& instance, bool configure = false);
     /** @brief 把操作交给宿主，继续使用原有确认流程。 */
     void requestCardAction(const QString& id, ExtensionAction action);
+    /** @brief 宿主访问期间允许同步重入，返回后只更新仍存在的错误提示。 */
+    void dispatchRequest(std::function<Result<void>()> request);
     QPointer<QWidget> cards_;
     QPointer<ElaText> count_;
     QPointer<QWidget> empty_;

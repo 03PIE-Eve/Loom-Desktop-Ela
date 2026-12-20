@@ -150,6 +150,7 @@ Task<void> activateDesktop(Context context)
     if (!access.hasValue()) return failedTask(access.error());
     std::function<Task<qint64>(QString)> repositoryStars;
     ui::detail::PlatformUpdateAccess platformUpdate;
+    ui::detail::SuiteAccess suites;
     ui::detail::GitHubAccountAccess gitHubAccount;
     if (ref.find) {
         {
@@ -209,6 +210,24 @@ Task<void> activateDesktop(Context context)
                 });
             };
         }
+        suites.review = [ref](const SuiteRequest& request) {
+            using Output = Result<SuiteReview>;
+            std::optional<Output> result;
+            const auto called = ref.withService([&](auto& service) {
+                if (auto* provider = dynamic_cast<SuiteService*>(&service)) result.emplace(provider->reviewSuite(request));
+            });
+            if (!called.hasValue()) return Output::failure(called.error());
+            if (result) return std::move(*result);
+            return Output::failure(makeError(ErrorCode::DependencyMissing, "Suite review is unavailable."));
+        };
+        suites.apply = [ref](SuiteRequest request, QString fingerprint, std::shared_ptr<SuiteProgress> progress) {
+            return ref.invoke([request = std::move(request), fingerprint = std::move(fingerprint), progress = std::move(progress)]
+                              (auto& service) {
+                if (auto* provider = dynamic_cast<SuiteService*>(&service))
+                    return provider->applySuite(request, fingerprint, progress);
+                return failedTask(makeError(ErrorCode::DependencyMissing, "Suite review is unavailable."));
+            });
+        };
         repositoryStars = [ref, scheduler](QString id) {
             Promise<qint64> count;
             const auto lookup = ref.invoke([id = std::move(id), count, scheduler](auto& service) {
@@ -262,7 +281,7 @@ Task<void> activateDesktop(Context context)
             publish(notificationsService, desktop->shell.notifications()) &&
             publish(plugin_runtime::desktop::layoutService, std::static_pointer_cast<plugin_runtime::desktop::LayoutServiceV1>(desktop))) {
             auto bound = extensions ? desktop->shell.bindExtensions(extensions, std::move(repositoryStars),
-                std::move(platformUpdate), std::move(gitHubAccount)) : Result<void>::success();
+                std::move(platformUpdate), std::move(gitHubAccount), std::move(suites)) : Result<void>::success();
             if (!bound.hasValue())
                 result = failedTask(bound.error());
             else

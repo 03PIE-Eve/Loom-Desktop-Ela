@@ -41,9 +41,11 @@ plugin_runtime_desktop_hidpi(plugin_runtime_backdrop_tests p3.backdrop_views_hid
 plugin_runtime_desktop_hidpi(plugin_runtime_backdrop_tests p3.backdrop_composition_hidpi composition)
 
 plugin_runtime_desktop_suite(plugin_runtime_overview_tests p3.overview
-    SOURCES overview.cpp CASES extensions searchMotion timeSort drawer lateTheme missingReferences windowSurface)
+    SOURCES overview.cpp CASES extensions appFolders folderReadback folderSettings searchMotion timeSort drawer lateTheme missingReferences windowSurface)
 set_target_properties(plugin_runtime_overview_tests PROPERTIES AUTOMOC ON)
 plugin_runtime_desktop_hidpi(plugin_runtime_overview_tests p3.overview_extensions_hidpi extensions)
+plugin_runtime_desktop_hidpi(plugin_runtime_overview_tests p3.overview_app_folders_hidpi appFolders)
+plugin_runtime_desktop_hidpi(plugin_runtime_overview_tests p3.overview_folder_readback_hidpi folderReadback)
 plugin_runtime_desktop_hidpi(plugin_runtime_overview_tests p3.overview_search_motion_hidpi searchMotion)
 plugin_runtime_desktop_hidpi(plugin_runtime_overview_tests p3.overview_time_sort_hidpi timeSort)
 plugin_runtime_desktop_hidpi(plugin_runtime_overview_tests p3.overview_drawer_hidpi drawer)
@@ -53,10 +55,11 @@ plugin_runtime_desktop_hidpi(plugin_runtime_overview_tests p3.overview_window_su
 plugin_runtime_desktop_suite(plugin_runtime_workbench_tests p3.workbench
     SOURCES workbench.cpp extension_details.cpp extension_features.cpp extension_online.cpp
     CASES history tabs search menus compact_menu status isolation suggestion_reentry navigation_reentry layout dividers extensions extension_changelog
-        extension_features online_extensions github_account github_account_selection parallel_extension_updates manual_extension_updates
+        extension_features online_extensions extension_catalog folder_updates folder_lifecycle github_account github_account_selection parallel_extension_updates manual_extension_updates
         empty activation cards power power_busy home_refresh_reentry
         tab_fallback search_normalization card_area_lifetime)
 plugin_runtime_desktop_hidpi(plugin_runtime_workbench_tests p3.workbench_layout_hidpi layout)
+plugin_runtime_desktop_hidpi(plugin_runtime_workbench_tests p3.workbench_folder_lifecycle_hidpi folder_lifecycle)
 plugin_runtime_desktop_hidpi(plugin_runtime_workbench_tests p3.workbench_dividers_hidpi dividers)
 plugin_runtime_desktop_hidpi(plugin_runtime_workbench_tests p3.workbench_compact_menu_hidpi compact_menu)
 plugin_runtime_desktop_hidpi(plugin_runtime_workbench_tests p3.workbench_extension_changelog_hidpi extension_changelog)

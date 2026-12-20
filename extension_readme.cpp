@@ -78,6 +78,8 @@ void ExtensionReadmeView::setContent(const QString& markdown, const QString& fal
         setPlainText(text);
     }
     formatDocument();
+    // Markdown 导入后光标可能仍停在末尾。改变审阅窗口宽度时，Qt 会再次将光标滚入视口。
+    moveCursor(QTextCursor::Start);
     verticalScrollBar()->setValue(0);
 }
 

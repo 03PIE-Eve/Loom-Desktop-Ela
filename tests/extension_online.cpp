@@ -2,6 +2,8 @@
  * @brief 模拟宿主回执，验证在线安装、换版确认和进度展示。
  */
 #include "ela_shell_p.hpp"
+#include "extension_catalog_p.hpp"
+#include "desktop_text.hpp"
 #include "platform_update_access_p.hpp"
 #include <plugin_runtime/ui/extensions.hpp>
 #include <ElaInteractiveCard.h>
@@ -19,11 +21,16 @@
 #include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QImage>
+#include <QInputDialog>
 #include <QLabel>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QMenu>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QStyleOption>
 #include <QTabBar>
@@ -478,6 +485,7 @@ void runOnlineFlows()
     until("retry starts installation without another click", [&] { return installed == 2; });
     item.update.reset();
     item.pending = true;
+    item.state = "Installed 2.1.0, restart to replace the running image";
     item.actions.push_back(ExtensionAction::Restart);
     notify();
     need(!update->isEnabled(), "host inventory changes do not unlock an ongoing install");
@@ -486,6 +494,8 @@ void runOnlineFlows()
         return update->text() == "Restart" && update->isEnabled() && detailButton->text() == "Restart" &&
                detailButton->isEnabled() && !cardProgress->isVisible() && !confirm->isVisible();
     });
+    need(child<QLabel>(details, "PluginRuntimeExtensionStatus")->text() == item.state,
+         "the inventory restart state replaces generic success after installation");
     need(sections->currentWidget() != changelog && !changelogDot->isVisible(),
          "pending restart keeps the installed-version tab selected and no changelog dot");
     need(!child<QPushButton>(details, "PluginRuntimeExtensionContextAction")->isVisible(), "restart has one primary action");
@@ -579,6 +589,7 @@ void runOnlineFlows()
     firstInstall.id = "com.example.new-plugin";
     firstInstall.pluginId = "example.new-plugin";
     firstInstall.version = manual.version;
+    firstInstall.readme = QStringLiteral("# New plugin\n\n") + QStringLiteral("Package notes\n\n").repeated(60);
     firstInstall.packageHash = manual.sha256;
     ExtensionPreview linked{firstInstall, "extension.pluginpkg", manual.sha256, {}, {},
                             manual.repository, manual.repositoryId, std::make_shared<int>(1)};
@@ -597,20 +608,61 @@ void runOnlineFlows()
         return confirm->isVisible() && confirm->isEnabled() && confirm->text() == "Confirm Installation";
     });
     need(installed == 3, "first installation waits for confirmation");
+    const auto originalSize = details->size();
+    const auto* heading = child<QLabel>(details, "PluginRuntimeExtensionCompanionTitle");
+    const auto* readme = child<QTextBrowser>(details, "PluginRuntimeExtensionDescription");
+    for (const auto& size : {originalSize, QSize(620, 640), originalSize}) {
+        details->resize(size);
+        QTest::qWait(50);
+        need(heading->isVisible() && heading->width() >= heading->fontMetrics().horizontalAdvance(heading->text()),
+             "the companion heading must stay horizontal beside the folder option");
+        need(child<QTextEdit>(details, "PluginRuntimeExtensionSource")->toPlainText() == "GitHub",
+             "an online preview must not report a local package");
+        need(readme->verticalScrollBar()->maximum() > 0 && readme->verticalScrollBar()->value() == 0,
+             "opening a long package description must start at its first line");
+    }
     const auto companions = details->findChildren<QCheckBox*>("PluginRuntimeExtensionCompanion");
     need(companions.size() == 3 && companions.front()->isVisible() &&
             !companions.front()->isEnabled() && !companions.at(1)->isEnabled() &&
             companions.back()->isEnabled() && companions.back()->isChecked(),
          "required and reused rows are fixed and optional package is selected by default");
     companions.back()->click();
+    auto* organize = child<QCheckBox>(details, "PluginRuntimeOrganizeCompanions");
+    need(organize->isVisible() && organize->isEnabled() && !organize->isChecked(), "grouping must be opt-in");
+    auto* appLayout = child<QAction>(window, "PluginRuntimeAppLayout");
+    const QJsonObject previousFolders{{"Existing", QJsonArray{"session"}}};
+    appLayout->setData(previousFolders);
+    organize->click();
+    const auto previousList = controls->list;
     controls->installReviewed = [&](const ExtensionPreview& selected) {
         need(selected.companions.size() == 3 && selected.companions.front().selected &&
             selected.companions[1].reuse && !selected.companions.back().selected, "review preserves selection");
+        need(appLayout->data().toJsonObject() == previousFolders && !appLayout->isChecked(),
+             "submitting an installation must not move applications");
+        std::vector<ExtensionItem> installedItems{item, firstInstall};
+        for (const auto& companion : selected.companions) {
+            auto member = companion.item;
+            member.packageHash = companion.sha256;
+            installedItems.push_back(member);
+        }
+        controls->list = [installedItems] { return Result<std::vector<ExtensionItem>>::success(installedItems); };
         ++installed;
         return completedTask();
     };
     confirm->click();
     until("user confirms linked installation", [&] { return installed == 4 && !confirm->isVisible(); });
+    until("offer a new folder after readback", [&] { return window->findChild<QInputDialog*>("PluginRuntimeNameFolder"); });
+    auto* folder = child<QInputDialog>(window, "PluginRuntimeNameFolder");
+    need(appLayout->data().toJsonObject() == previousFolders, "folder name must be confirmed");
+    folder->setTextValue("Suite");
+    folder->accept();
+    auto expectedFolders = previousFolders;
+    expectedFolders.insert("Suite", QJsonArray{firstInstall.id, "ui"});
+    need(appLayout->isChecked() && appLayout->data().toJsonObject() == expectedFolders,
+         "group only new, selected applications after successful installation");
+    appLayout->setChecked(false);
+    controls->list = previousList;
+    notify();
 
     if (auto visible = dialog("PluginRuntimeExtensionDialog")) visible->reject();
     child<QToolButton>(window, "PluginRuntimeHomeExtensionCategory")->setChecked(false);
@@ -639,6 +691,8 @@ void runOnlineFlows()
         return confirm->isVisible() && confirm->isEnabled() && confirm->text() == "Confirm Update";
     });
     need(installed == 4, "single-package update cannot authorize additional packages");
+    need(!details->findChild<QCheckBox*>("PluginRuntimeOrganizeCompanions"),
+         "a linked update must not rearrange an existing installation");
     child<QPushButton>(details, "PluginRuntimeExtensionCancel")->click();
     pluginDownload = Promise<ExtensionPreview>();
     release.version = "2.4.0";
@@ -685,6 +739,28 @@ void runOnlineFlows()
     pluginInstall.resolve();
     until("completed replacement clears its scope", [&] {
         return !confirm->isVisible() && !impact->isVisible() && !status->text().contains("Host diagnostics");
+    });
+    pluginDownload = Promise<ExtensionPreview>();
+    release.version = "2.5.0";
+    release.sha256 = "restart-sha";
+    item.update = ExtensionUpdate{release.version};
+    notify();
+    until("a restart-only update can be reviewed", [&] { return detailButton->text() == "Update" && detailButton->isEnabled(); });
+    detailButton->click();
+    until("restart-only update downloads", [&] { return downloads == 8; });
+    item.update->downloading = false;
+    notify();
+    auto deferred = nextVersion({});
+    deferred.pending = true;
+    deferred.state = "Takes effect after a workbench restart";
+    finishDownload(deferred);
+    until("a manual restart-only update pauses before commit", [&] {
+        return confirm->isVisible() && confirm->isEnabled() && status->text() == deferred.state;
+    });
+    need(installed == 5 && !impact->isVisible(), "restart-only update cannot use the hot replacement flow");
+    child<QPushButton>(details, "PluginRuntimeExtensionCancel")->click();
+    until("cancelling removes the prediction and leaves the installed item intact", [&] {
+        return !confirm->isVisible() && status->text() != deferred.state && installed == 5;
     });
     auto close = shell.close();
     until("clean shell shutdown", [&] { return close.isReady(); });
@@ -1090,4 +1166,517 @@ void parallelExtensionUpdates(bool manualRequests)
         until("relaunched workbench closes", [&] { return close.isReady(); });
         close.tryResult()->value();
     }
+}
+
+/** @brief 同组的独立热更新、延后换版、配套与冲突不可共用一次授权。 */
+void folderUpdates()
+{
+    auto scheduler = std::make_shared<qt::QtScheduler>();
+    auto controls = std::make_shared<ExtensionControls>();
+    QTemporaryDir profile;
+    need(profile.isValid(), "private group preferences");
+    const QStringList ids{"waiting", "hot", "restart", "linked", "conflict", "stale", "failure", "unverified", "bundled"};
+    std::vector<ExtensionItem> inventory;
+    for (const auto& id : ids) {
+        ExtensionItem item;
+        item.id = item.name = item.pluginId = id;
+        item.version = "1.0.0";
+        item.builtin = id == "bundled";
+        item.packageHash = "before-" + id;
+        item.repository = "https://github.com/example/" + id;
+        item.update = ExtensionUpdate{"1.1.0"};
+        inventory.push_back(item);
+    }
+    QStringList installed;
+    int previews = 0;
+    bool pauseCommit = false;
+    Promise<void> onCommit;
+    bool pause = false;
+    Promise<ExtensionPreview> paused;
+    ExtensionCancellation aborted;
+    const auto locate = [&](const QString& id) -> ExtensionItem& {
+        return inventory.at(static_cast<std::size_t>(ids.indexOf(id)));
+    };
+    controls->list = [&] { return Result<std::vector<ExtensionItem>>::success(inventory); };
+    controls->observe = [](auto) { return std::make_shared<int>(1); };
+    controls->apply = [](auto, auto, auto, auto) -> Task<void> { throw std::runtime_error("unexpected unreviewed apply"); };
+    controls->preview = [](QString) -> Task<ExtensionPreview> { throw std::runtime_error("unexpected local preview"); };
+    controls->availableUpdate = [&](const QString& id) -> std::optional<ExtensionRelease> {
+        auto& item = locate(id);
+        if (!item.update) return {};
+        const auto digest = QStringLiteral("6cbbe01245cd5c788342676130cf20da756b28c2cd31eb098b52cec7f18b0355");
+        return ExtensionRelease{item.repository, item.update->version, "test.pluginpkg", digest, {}, id, 12, 128};
+    };
+    controls->previewGitHub = [&](ExtensionRelease release, ExtensionCancellation cancel, ExtensionProgress progress) {
+        ++previews;
+        progress(128, 128);
+        if (pause) {
+            aborted = std::move(cancel);
+            return paused.task();
+        }
+        const auto& id = release.moduleId;
+        const auto& current = locate(id);
+        ExtensionPreview preview{current, "test.pluginpkg", release.sha256, current.version, current.packageHash,
+                                 release.repository, release.repositoryId, std::make_shared<int>(1)};
+        preview.item.version = release.version;
+        preview.item.packageHash = release.sha256;
+        preview.item.update.reset();
+        if (id == "hot" || id == "waiting") {
+            preview.impactFingerprint = "scope-" + id;
+            preview.waitingForIdle = id == "waiting";
+            preview.affectedInstances = QStringList{"example · 42"};
+        } else if (id == "restart") {
+            preview.item.pending = true;
+            preview.item.state = "Restart workbench to replace running 1.0.0";
+        } else if (id == "linked") preview.companions.emplace_back();
+        else if (id == "stale") preview.installedHash = "other";
+        Promise<ExtensionPreview> result;
+        if (id == "conflict") result.reject(makeError(ErrorCode::ConfigConflict, "Version conflict"));
+        else result.resolve(preview);
+        return result.task();
+    };
+    controls->installReviewed = [&](const ExtensionPreview& preview) {
+        const auto& id = preview.item.id;
+        need(preview.download && preview.installedHash == locate(id).packageHash, "committed package stays bound");
+        installed.append(id);
+        if (pauseCommit) return onCommit.task();
+        if (id == "hot" || id == "waiting") {
+            need(preview.impactFingerprint == "scope-" + id && preview.waitingForIdle == (id == "waiting") &&
+                 preview.affectedInstances == QStringList{"example · 42"}, "hot replacement retains impact");
+        }
+        if (id == "failure") {
+            Promise<void> rejected;
+            rejected.reject(makeError(ErrorCode::ConfigConflict, "Changed during review"));
+            return rejected.task();
+        }
+        if (id != "unverified") locate(id) = preview.item;
+        return completedTask();
+    };
+    ElaShell shell(scheduler, profile.filePath("preferences.json").toStdString());
+    shell.bindExtensions(controls).value();
+    shell.show().value();
+    QWidget* window = nullptr;
+    for (auto* widget : QApplication::topLevelWidgets())
+        if (widget->isVisible() && qobject_cast<ElaWindow*>(widget)) window = widget;
+    need(window, "folder test workbench");
+    auto* layout = child<QAction>(window, "PluginRuntimeAppLayout");
+    layout->setData(QJsonObject{{"Group", QJsonArray::fromStringList(ids)}});
+    layout->setChecked(true);
+    auto* folder = child<QAbstractButton>(window, "PluginRuntimeAppFolder");
+    folder->click();
+    const auto open = [&] {
+        auto* manage = child<QToolButton>(window, "PluginRuntimeManageFolder");
+        need(manage->isVisible(), "group header");
+        manage->click();
+        QMenu* popup = nullptr;
+        for (auto* menu : window->findChildren<QMenu*>("PluginRuntimeAppActions"))
+            if (menu->isVisible()) popup = menu;
+        need(popup, "group menu");
+        const QPointer<QMenu> menu(popup);
+        child<QAction>(menu, "PluginRuntimeReviewFolderUpdates")->trigger();
+        if (menu && menu->isVisible()) menu->close();
+        until("group review opens", [] { return dialog("PluginRuntimeGroupReview"); });
+        return dialog("PluginRuntimeGroupReview");
+    };
+    auto* review = open();
+    const auto member = [&](const QString& id) -> QCheckBox* {
+        for (auto* box : review->findChildren<QCheckBox*>("PluginRuntimeGroupMember"))
+            if (box->property("PluginRuntimeExtensionId").toString() == id) return box;
+        return nullptr;
+    };
+    const auto status = [&](const QString& id) -> QString {
+        for (auto* text : review->findChildren<QLabel*>("PluginRuntimeGroupStatus"))
+            if (text->property("PluginRuntimeExtensionId").toString() == id) return text->text();
+        return {};
+    };
+    const auto apply = [&] { return child<QPushButton>(review, "PluginRuntimeApplySelected"); };
+    const auto selectLive = [&] { return child<QPushButton>(review, "PluginRuntimeOnlyLiveUpdates"); };
+    until("each candidate has a preview", [&] { return previews == ids.size() - 1 && selectLive()->isEnabled(); });
+    need(!apply()->isEnabled() && installed.isEmpty() &&
+         !member("bundled")->isEnabled() && !member("linked")->isEnabled() && !member("conflict")->isEnabled() && !member("stale")->isEnabled() &&
+         status("conflict").contains("Version conflict") && status("restart").contains("Restart workbench") &&
+         status("hot").contains("example · 42") && status("waiting").contains("once idle"),
+         "group reports distinct modes without granting extra authority");
+    auto* hash = child<QLabel>(review, "PluginRuntimeGroupDigest");
+    const auto digest = controls->availableUpdate("waiting")->sha256;
+    need(hash->text().mid(9).remove(' ') == digest && hash->accessibleName().endsWith(digest),
+         "wrapped digest includes the full package hash");
+    child<QPushButton>(review, "PluginRuntimeGroupCopyDigest")->click();
+    need(QApplication::clipboard()->text() == digest, "copy preserves all digest bytes without layout spaces");
+    need(member("hot")->accessibleDescription().startsWith("Live update ready") &&
+         member("waiting")->accessibleDescription().startsWith("Waiting for idle") &&
+         member("linked")->accessibleDescription().startsWith("Review separately") &&
+         member("conflict")->accessibleDescription().startsWith("Unavailable"),
+         "each decision is available before submitting through keyboard or pointer");
+    const auto theme = eTheme->getThemeMode();
+    auto* summary = child<QLabel>(review, "PluginRuntimeGroupSummary");
+    for (const auto mode : {ElaThemeType::Dark, ElaThemeType::Light}) {
+        eTheme->setThemeMode(mode);
+        until("group summary and descriptions follow the theme", [&] {
+            const auto ink = eTheme->getThemeColor(mode, ElaThemeType::BasicText).rgb();
+            return summary->palette().color(QPalette::WindowText).rgb() == ink &&
+                child<QLabel>(review, "PluginRuntimeGroupStatus")->palette().color(QPalette::WindowText).rgb() == ink;
+        });
+    }
+    eTheme->setThemeMode(theme);
+    for (const auto& key : {"waiting", "restart", "failure"}) member(key)->setChecked(true);
+    selectLive()->click();
+    for (const auto& key : ids)
+        need(member(key)->isChecked() == (key == "hot"), "one click selects only the idle verified live update");
+    need(installed.isEmpty(), "shortcut does not submit");
+    apply()->click();
+    until("one independent update is complete", [&] { return !apply()->isVisible(); });
+    need(installed == QStringList{"hot"} && !locate("hot").pending && locate("restart").version == "1.0.0",
+         "hot-only selection leaves other versions untouched");
+    review->reject();
+    review = open();
+    until("verified candidates ready again", [&] { return member("unverified")->isEnabled(); });
+    need(!member("hot") && !selectLive()->isEnabled(), "the active version is not requested again");
+    for (const auto& key : {"waiting", "restart", "failure", "unverified"}) member(key)->setChecked(true);
+    apply()->click();
+    until("mixed operation settles", [&] { return !apply()->isVisible(); });
+    QStringList expected{"hot", "restart", "failure", "unverified", "waiting"};
+    need(installed == expected && locate("restart").pending && !locate("waiting").pending &&
+         status("restart").contains("Restart workbench") && status("failure").contains("Changed during review") &&
+         status("unverified").contains("Could not verify"), "partial outcome and deferred version remain distinct");
+    review->reject();
+    pauseCommit = true;
+    review = open();
+    until("two retry candidates can be selected", [&] { return member("unverified")->isEnabled(); });
+    member("failure")->setChecked(true);
+    member("unverified")->setChecked(true);
+    apply()->click();
+    expected.append("failure");
+    until("first retry is in flight", [&] { return installed == expected; });
+    review->reject();
+    need(review->isVisible() && member("unverified")->accessibleDescription().startsWith("Not applied"),
+         "cancel leaves the active commit alone and releases later previews");
+    onCommit.reject(makeError(ErrorCode::ConfigConflict, "Last operation failed"));
+    until("cancel keeps the current result", [&] { return !apply()->isVisible(); });
+    need(installed == expected && status("failure").contains("Last operation failed"),
+         "a late failure cannot submit a cancelled member");
+    review->reject();
+    pause = true;
+    review = open();
+    until("download in flight", [&] { return bool(aborted); });
+    need(status("linked").contains("99%") && !apply()->isEnabled(), "received bytes never imply installation");
+    review->reject();
+    need(aborted(), "closing review cancels unfinished downloads");
+    paused.reject(makeError(ErrorCode::ConfigConflict, "cancelled"));
+    const auto closed = shell.close();
+    until("group review shuts down cleanly", [&] { return closed.isReady(); });
+    closed.tryResult()->value();
+    need(installed == expected, "a late completion must not apply more packages");
+}
+
+/** @brief 菜单、勾选、实际动作、过期选择与停止回执使用桌面真实控件和受控宿主。 */
+void folderLifecycle()
+{
+    using host::Action;
+    using workbench::SuiteReason;
+    const QStringList ids{"org.loom.ai.llm", "org.loom.ai.session", "org.loom.ai.ui", "org.loom.ai.compaction"};
+    const QStringList names{"Loom AI LLM", "Loom AI Session", "Loom AI UI", "Loom AI Compaction"};
+    auto scheduler = std::make_shared<qt::QtScheduler>();
+    auto controls = std::make_shared<ExtensionControls>();
+    QTemporaryDir profile;
+    need(profile.isValid(), "suite preferences");
+    std::vector<ExtensionItem> inventory;
+    for (int i = 0; i < ids.size(); ++i) {
+        ExtensionItem item;
+        item.id = item.pluginId = ids[i];
+        item.name = names[i];
+        item.version = QStringList{"1.6.0", "0.14.0", "0.14.3", "0.6.0"}[i];
+        item.packageHash = "package-" + item.id;
+        inventory.push_back(item);
+    }
+    controls->list = [&] { return Result<std::vector<ExtensionItem>>::success(inventory); };
+    controls->observe = [](auto) { return std::make_shared<int>(1); };
+    controls->apply = [](auto, auto, auto, auto) -> Task<void> { throw std::runtime_error("individual write"); };
+    controls->preview = [](QString) -> Task<ExtensionPreview> { throw std::runtime_error("download"); };
+    int submissions = 0;
+    std::shared_ptr<workbench::SuiteProgress> pending;
+    Promise<void> deferred;
+    plugin_runtime::ui::detail::SuiteAccess access;
+    access.review = [&](const workbench::SuiteRequest& request) {
+        need(request.members.size() == 4, "folder is the maximum scope");
+        workbench::SuiteReview plan;
+        for (const auto& item : inventory) {
+            workbench::SuiteMember row{item.id, item.version, ids.first(), {}, SuiteReason::Ready, request.action};
+            if (item.id == ids.last()) {
+                row.root.clear();
+                row.reason = SuiteReason::Independent;
+            } else if (request.action == Action::Uninstall && item.id == ids.first()) {
+                row.action = Action::Disable;
+                row.reason = SuiteReason::Shared;
+            }
+            if (request.selected.contains(item.id)) {
+                need(row.selectable(), "manual package was included in a mutation");
+                if (request.action == Action::Enable) plan.order.append(item.id);
+                else plan.order.prepend(item.id);
+            }
+            plan.members.append(row);
+        }
+        if (!plan.order.isEmpty()) plan.fingerprint = "review-" + QString::number(plan.order.size());
+        return Result<workbench::SuiteReview>::success(std::move(plan));
+    };
+    access.apply = [&](workbench::SuiteRequest request, QString seal, std::shared_ptr<workbench::SuiteProgress> progress) {
+        ++submissions;
+        need(seal == "review-3" && request.action == Action::Uninstall && request.selected.size() == 3,
+             "review choices and original fingerprint required");
+        pending = progress;
+        progress->completed.append(ids[2]);
+        progress->current = ids[1];
+        return deferred.task();
+    };
+    ElaShell shell(scheduler, profile.filePath("preferences.json").toStdString());
+    shell.bindExtensions(controls, {}, {}, {}, access).value();
+    shell.show().value();
+    QWidget* window = nullptr;
+    for (auto* widget : QApplication::topLevelWidgets())
+        if (widget->isVisible() && qobject_cast<ElaWindow*>(widget)) window = widget;
+    need(window, "suite workbench");
+    auto* layout = child<QAction>(window, "PluginRuntimeAppLayout");
+    const QJsonObject initial{{"Conversation", QJsonArray::fromStringList(ids)}};
+    layout->setData(initial);
+    layout->setChecked(true);
+    child<QAbstractButton>(window, "PluginRuntimeAppFolder")->click();
+    const auto open = [&] {
+        auto* manage = child<QToolButton>(window, "PluginRuntimeManageFolder");
+        if (!manage->isVisible()) child<QAbstractButton>(window, "PluginRuntimeAppFolder")->click();
+        manage->click();
+        QPointer<QMenu> menu;
+        for (auto* candidate : window->findChildren<QMenu*>("PluginRuntimeAppActions"))
+            if (candidate->isVisible()) menu = candidate;
+        need(menu, "suite menu");
+        child<QAction>(menu, "PluginRuntimeManageSuite")->trigger();
+        if (menu) menu->close();
+        until("suite review opens", [] { return dialog("PluginRuntimeSuiteReview"); });
+        return dialog("PluginRuntimeSuiteReview");
+    };
+    auto* review = open();
+    const auto pick = [&] { return child<QPushButton>(review, "PluginRuntimeSuiteSelect"); };
+    const auto submit = [&] { return child<QPushButton>(review, "PluginRuntimeSuiteApply"); };
+    const auto close = [&] { return child<QPushButton>(review, "PluginRuntimeSuiteClose"); };
+    const auto summary = [&] { return child<QLabel>(review, "PluginRuntimeSuiteSummary")->text(); };
+    need(!submit()->isEnabled(), "no default writes");
+    pick()->click();
+    need(submit()->isEnabled() && summary().indexOf(names[0]) < summary().indexOf(names[2]), "enable providers first");
+    layout->setData(QJsonObject{{"Changed", QJsonArray::fromStringList(ids)}});
+    need(!submit()->isEnabled() && !submissions, "invalidated folder cannot submit");
+    close()->click();
+    until("stale review closed", [] { return !dialog("PluginRuntimeSuiteReview"); });
+    layout->setData(initial);
+    review = open();
+    auto modes = review->findChildren<QPushButton*>("PluginRuntimeSuiteMode");
+    need(modes.size() == 3, "enable, disable and remove");
+    modes[1]->click();
+    pick()->click();
+    need(summary().indexOf(names[2]) < summary().indexOf(names[0]), "disable consumers first");
+    modes[2]->click();
+    need(!submit()->isEnabled(), "changing action clears selection");
+    QCheckBox* shared = nullptr;
+    for (auto* row : review->findChildren<QCheckBox*>("PluginRuntimeSuiteMember"))
+        if (row->property("PluginRuntimeExtensionId").toString() == ids.first()) shared = row;
+    need(shared, "shared selection");
+    shared->click();
+    need(submit()->isEnabled() && submit()->text() == desktopText("configuration.disable"),
+         "shared selection can only disable the app in this workspace");
+    shared->click();
+    pick()->click();
+    need(submit()->text() == desktopText("extensions.suiteConfirmRemoval"),
+         "a mixed selection must still confirm actual removals");
+    int selected = 0;
+    for (auto* row : review->findChildren<QCheckBox*>("PluginRuntimeSuiteMember")) {
+        if (row->isChecked()) ++selected;
+        if (row->property("PluginRuntimeExtensionId").toString() == ids.last())
+            need(!row->isChecked() && !row->isEnabled(), "independent member must stay protected");
+    }
+    need(selected == 3, "only approved members can be selected");
+    review->resize(490, 505);
+    QTest::qWait(20);
+    need(submit()->isVisible() && review->rect().contains(submit()->mapTo(review, submit()->rect().center())), "narrow window");
+    submit()->click();
+    need(submissions == 1 && pending && !pending->stop, "one confirmed request");
+    close()->click();
+    need(pending->stop && review->isVisible(), "stop after current step");
+    pending->completed.append(ids[1]);
+    pending->current.clear();
+    deferred.reject(makeError(ErrorCode::OperationCancelled, "stopped <step>"));
+    until("receipt after stop", [&] { return close()->isEnabled() && summary().contains('2') && summary().contains('3'); });
+    need(child<QLabel>(review, "PluginRuntimeSuiteSummary")->toolTip().contains("stopped &lt;step&gt;"),
+         "receipt keeps escaped failure details");
+    close()->click();
+    const auto closed = shell.close();
+    until("suite workbench closes", [&] { return closed.isReady(); });
+    closed.tryResult()->value();
+}
+
+/** @brief 发现清单不自动下载，以模块和来源匹配唯一新装包，并保留原有确认。 */
+void extensionCatalogFlow()
+{
+    const auto& catalog = plugin_runtime::ui::detail::extensionCatalog();
+    const auto* registered = plugin_runtime::ui::detail::catalogEntry("org.loom.ai.ui");
+    need(registered && registered->online && !catalog.isEmpty(), "shipped UI registration");
+    const auto& target = registered->item;
+    const auto* language = plugin_runtime::ui::detail::catalogEntry("community.pluginruntime.language.zh-cn");
+    need(language && language->online, "language catalog registration");
+    const auto* local = plugin_runtime::ui::detail::catalogEntry("org.loom.platform.storage");
+    need(local && !local->online, "multi-module source uses explicit local import");
+    ExtensionPreview imported;
+    imported.item = local->item;
+    imported.sha256 = "package";
+    const auto matches = [&] { return plugin_runtime::ui::detail::matchesCatalogInstall(local->item.id, imported); };
+    need(matches(), "import is tied to its selected module and plugin");
+    imported.item.pluginId = "other";
+    need(!matches(), "unrelated plugin cannot use the same module name");
+    imported.item = local->item;
+    imported.installedHash = "concurrent-install";
+    need(!matches(), "local import cannot overwrite an intervening installation");
+    ExtensionRelease release{target.repository, "0.14.3", "asset.pluginpkg", "digest", {}, target.id, registered->repositoryId, 80};
+    auto second = release;
+    second.moduleId = "other";
+    need(!plugin_runtime::ui::detail::catalogRelease(*registered, {release, release}) &&
+         !plugin_runtime::ui::detail::catalogRelease(*registered, {second}) &&
+         !plugin_runtime::ui::detail::catalogRelease(*local, {release}),
+         "neither ambiguity nor another module is an acceptable fallback");
+    ExtensionItem conflict;
+    conflict.id = "conflict";
+    conflict.moduleId = target.id;
+    ExtensionItem reference;
+    reference.id = "retained";
+    reference.pluginId = target.pluginId;
+    reference.missing = true;
+    const auto unique = plugin_runtime::ui::detail::discoverExtensions({conflict, reference});
+    need(!unique.contains(&target) && unique.size() + 1 == catalog.size(), "existing identities win without duplicates");
+    auto scheduler = std::make_shared<qt::QtScheduler>();
+    auto controls = std::make_shared<ExtensionControls>();
+    QTemporaryDir profile;
+    need(profile.isValid(), "private catalog preferences");
+    ElaShell shell(scheduler, profile.filePath("preferences.json").toStdString());
+    std::vector<ExtensionItem> inventory;
+    int lookups = 0, downloads = 0, installed = 0;
+    controls->list = [&] { return Result<std::vector<ExtensionItem>>::success(inventory); };
+    controls->observe = [](auto) { return std::make_shared<int>(1); };
+    controls->apply = [](auto, auto, auto, auto) -> Task<void> { throw std::runtime_error("catalog bypassed confirmation"); };
+    controls->preview = [](QString) -> Task<ExtensionPreview> { throw std::runtime_error("unexpected local preview"); };
+    controls->findGitHub = [&](QString url) {
+        Promise<std::vector<ExtensionRelease>> response;
+        if (url == language->item.repository + "/releases/latest") {
+            response.resolve({});
+            return response.task();
+        }
+        ++lookups;
+        if (url == target.repository) {
+            // 管理器按仓库枚举所有历史版本。同一个模块会有多个符合契约的发行描述。
+            auto previous = release;
+            previous.version = "0.14.2";
+            previous.sha256 = "old";
+            response.resolve({release, previous});
+        } else {
+            need(url == target.repository + "/releases/latest", "only query the designated latest release");
+            auto incoming = release;
+            if (lookups == 1) ++incoming.repositoryId;
+            response.resolve({second, incoming});
+        }
+        return response.task();
+    };
+    Promise<ExtensionPreview> slow;
+    ExtensionCancellation cancelled;
+    controls->previewGitHub = [&](ExtensionRelease selected, ExtensionCancellation cancel, ExtensionProgress progress) {
+        need(selected.moduleId == target.id && selected.repositoryId == release.repositoryId &&
+             selected.version == release.version && selected.sha256 == release.sha256, "one exact release");
+        ++downloads;
+        if (downloads == 1) {
+            cancelled = std::move(cancel);
+            return slow.task();
+        }
+        progress(80, 80);
+        ExtensionPreview review;
+        review.item = target;
+        review.item.version = selected.version;
+        review.item.packageHash = review.sha256 = selected.sha256;
+        review.path = "asset.pluginpkg";
+        review.sourceRepository = selected.repository;
+        review.sourceRepositoryId = selected.repositoryId;
+        review.download = std::make_shared<int>(1);
+        if (downloads == 2 || downloads == 4) review.installedHash = "installed-during-download";
+        if (downloads == 5) review.item.pluginId = "wrong-plugin";
+        Promise<ExtensionPreview> response;
+        response.resolve(review);
+        return response.task();
+    };
+    controls->installReviewed = [&](const ExtensionPreview& review) {
+        need(review.item.id == target.id && review.installedHash.isEmpty() && review.download,
+             "commit must use the reviewed new-install lease");
+        if (downloads == 3) {
+            Promise<void> refused;
+            refused.reject(makeError(ErrorCode::ConfigConflict, "write failed"));
+            return refused.task();
+        }
+        ++installed;
+        inventory.push_back(review.item);
+        return completedTask();
+    };
+    shell.bindExtensions(controls).value();
+    shell.show().value();
+    QWidget* window = nullptr;
+    for (auto* w : QApplication::topLevelWidgets())
+        if (w->isVisible() && qobject_cast<ElaWindow*>(w)) window = w;
+    need(window, "catalog workbench");
+    const auto category = child<QToolButton>(window, "PluginRuntimeHomeExtensionCategory");
+    const auto find = [&](const QString& id) -> QAbstractButton* {
+        for (auto* button : window->findChildren<QAbstractButton*>("PluginRuntimeCatalogApp"))
+            if (button->isVisible() && button->property("PluginRuntimeExtensionId") == id) return button;
+        return nullptr;
+    };
+    need(!find(target.id) && inventory.empty() && lookups == 0, "opening a workbench makes no catalog requests");
+    category->setChecked(true);
+    until("catalog shows verified and local entries", [&] { return find(target.id) && find(local->item.id); });
+    auto* search = child<QLineEdit>(window, "PluginRuntimeHomeExtensionSearch");
+    search->setText(target.id);
+    need(!find(local->item.id) && find(target.id) && !lookups, "catalog search is offline");
+    search->clear();
+    need(find(language->item.id), "language appears in the catalog");
+    find(language->item.id)->click();
+    auto* details = dialog("PluginRuntimeExtensionDialog");
+    need(details, "catalog lookup opens the existing review surface");
+    auto* retry = child<QPushButton>(details, "PluginRuntimeExtensionRetry");
+    auto* confirm = child<QPushButton>(details, "PluginRuntimeExtensionConfirm");
+    auto* cancel = child<QPushButton>(details, "PluginRuntimeExtensionCancel");
+    until("incompatible descriptor offers explicit same-module import", [&] {
+        return retry->isVisible() && retry->text() == desktopText("extensions.installLocalCatalog");
+    });
+    need(!lookups && !downloads && !installed && !confirm->isVisible(), "no implicit fallback to a different release");
+    details->close();
+    find(target.id)->click();
+    until("wrong repository identity rejected", [&] {
+        return retry->isVisible() && retry->text() == desktopText("extensions.retry");
+    });
+    need(downloads == 0 && !confirm->isVisible() && !installed, "never download an unrelated release");
+    retry->click();
+    until("catalog lookup can be cancelled", [&] { return downloads == 1 && cancel->isEnabled(); });
+    cancel->click();
+    until("closing aborts the catalog transfer", [&] { return cancelled(); });
+    slow.reject(makeError(ErrorCode::ConfigConflict, "cancelled"));
+    if (details->isVisible()) details->close();
+    find(target.id)->click();
+    until("mismatched install state cannot turn into an update", [&] { return downloads == 2 && retry->isVisible(); });
+    need(!confirm->isVisible() && !installed, "unexpected overwrite is rejected");
+    retry->click();
+    until("review the actual package before the first write", [&] { return confirm->isVisible() && confirm->isEnabled(); });
+    need(downloads == 3 && installed == 0 && inventory.empty(), "reviewing is read only");
+    confirm->click();
+    until("failed commit asks for a fresh preview", [&] { return retry->isVisible() && !confirm->isEnabled(); });
+    for (int attempt : {4, 5}) {
+        retry->click();
+        until("retries preserve the original intent", [&] { return downloads == attempt && retry->isVisible(); });
+        need(!confirm->isVisible() && !installed, "retry cannot broaden a new installation into an update");
+    }
+    retry->click();
+    until("retry completes only on the same package", [&] { return downloads == 6 && confirm->isEnabled(); });
+    confirm->click();
+    until("the installed extension is removed from discovery", [&] { return installed == 1 && !find(target.id); });
+    const auto closed = shell.close();
+    until("catalog workbench closes", [&] { return closed.isReady(); });
+    closed.tryResult()->value();
 }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(PluginRuntimeElaDesktop VERSION 2.2.8 LANGUAGES CXX)
+project(PluginRuntimeElaDesktop VERSION 2.2.9 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,7 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 if(MSVC AND PLUGIN_RUNTIME_MSVC_SHOWINCLUDES_PREFIX)
     set(CMAKE_CL_SHOWINCLUDES_PREFIX "${PLUGIN_RUNTIME_MSVC_SHOWINCLUDES_PREFIX}")
 endif()
-find_package(WorkbenchHost 2.2.0 EXACT CONFIG REQUIRED)
+find_package(WorkbenchHost 2.2.7 EXACT CONFIG REQUIRED)
 if(NOT WorkbenchHost_BUNDLE_CONTRACT STREQUAL "9" OR NOT PluginRuntime_VERSION STREQUAL "1.0.0")
     message(FATAL_ERROR "This plugin requires Workbench contract 9 and PluginRuntime SDK 1.0.0")
 endif()
@@ -33,11 +33,14 @@ endif()
 
 add_library(plugin_runtime_desktop_impl STATIC
     pages.cpp services.cpp notifications.cpp management.cpp workbench.cpp workbench_titlebar.cpp workbench_dividers.cpp workbench_updates.cpp workbench_github_account.cpp
-    home.cpp start_backdrop.cpp start_glass.cpp start_knot.cpp knot_motion.cpp start_liquid.cpp start_gl.cpp
+    home.cpp extension_apps.cpp extension_catalog.cpp start_backdrop.cpp start_glass.cpp start_knot.cpp knot_motion.cpp start_liquid.cpp start_gl.cpp
     preferences.cpp desktop_language.cpp brand.cpp output.cpp panel.cpp settings_page.cpp settings_controls.cpp about_dialog.cpp
-    extension_dialog.cpp extension_readme.cpp extension_features.cpp extension_facts.cpp
+    extension_dialog.cpp extension_group.cpp extension_readme.cpp extension_features.cpp extension_facts.cpp
     accessible_toggle.cpp output_view.cpp workbench_status.cpp workbench_styled_controls.cpp status_contributions.cpp)
-target_include_directories(plugin_runtime_desktop_impl PRIVATE "${WorkbenchHost_PRIVATE_INCLUDE_DIR}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/extension-catalog.json")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/extension-catalog.json" extension_catalog_json)
+configure_file(extension_catalog_data.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/extension_catalog_data.hpp" @ONLY)
+target_include_directories(plugin_runtime_desktop_impl PRIVATE "${WorkbenchHost_PRIVATE_INCLUDE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(plugin_runtime_desktop_impl PUBLIC PluginRuntime::Ui PRIVATE Ela::WidgetTools)
 target_compile_options(plugin_runtime_desktop_impl PRIVATE /W4 /permissive- /utf-8)
 get_directory_property(ela_version DIRECTORY "${ela_directory}/ElaWidgetTools" DEFINITION PROJECT_VERSION)

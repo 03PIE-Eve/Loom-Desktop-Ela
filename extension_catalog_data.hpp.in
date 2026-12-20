@@ -1,0 +1,2 @@
+/** @brief 只嵌入构建时审阅的目录，禁止从工作区覆盖来源。 */
+constexpr auto catalogJson = u8R"LOOM(@extension_catalog_json@)LOOM";

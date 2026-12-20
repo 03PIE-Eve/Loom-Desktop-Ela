@@ -10,7 +10,9 @@
 #include <ElaDialog.h>
 #include <ElaTheme.h>
 #include <ElaWindow.h>
+#include "extension_apps_p.hpp"
 #include <QActionGroup>
+#include <QDebug>
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
@@ -35,6 +37,7 @@
 #include <QTabWidget>
 #include <QUrl>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <utility>
 
@@ -42,19 +45,28 @@ namespace plugin_runtime::ui::detail {
 /** @brief 不嵌套处理界面事件。一次提交失败后创建新的暂存文件，旧的检查结果不能跨越等待。 */
 bool commitSettingsFile(const QString& path, const QByteArray& bytes, const std::function<bool()>& unchanged)
 {
-    for (int attempt = 0;; ++attempt) {
+    for (std::size_t attempt = 0;; ++attempt) {
         QSaveFile file(path);
         file.setDirectWriteFallback(false);
-        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !unchanged())
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()) {
+            qWarning() << "settings staging failed" << file.error();
             return false;
+        }
+        if (!unchanged()) {
+            qWarning() << "settings target changed or unreadable before commit";
+            return false;
+        }
         if (file.commit())
             return true;
 #ifdef Q_OS_WIN
-        if (file.error() == QFileDevice::RenameError && attempt < 2) {
-            QThread::msleep(25);
+        // 首次尽早重试。持续占用时限制总等待时间，关闭过程中不嵌套分发事件。
+        constexpr std::array<unsigned long, 4> delaysMs{10, 20, 35, 60};
+        if (file.error() == QFileDevice::RenameError && attempt < delaysMs.size()) {
+            QThread::msleep(delaysMs[attempt]);
             continue;
         }
 #endif
+        qWarning() << "settings commit failed" << file.error() << "attempts" << attempt + 1;
         return false;
     }
 }
@@ -98,6 +110,7 @@ bool validSettings(const QJsonObject& value)
            integer("workbench.navigationWidth", navigationWidthPixels.minimum, navigationWidthPixels.maximum) &&
            integer("workbench.panelHeight", panelHeightPixels.minimum, panelHeightPixels.maximum) &&
            choice("extensions.cardOrder", {"newest", "oldest"}) &&
+           choice("extensions.layout", {"apps"}) && validExtensionFolders(value.value("extensions.folders")) &&
            choice("workbench.windowMaterial", materialNames) && choice("workbench.pageTransition", transitionNames);
 }
 
@@ -129,7 +142,10 @@ bool writeSettings(const QString& path, const QJsonObject& value, const Settings
     const auto bytes = QJsonDocument(value).toJson(QJsonDocument::Indented);
     if (bytes.size() > maximumSettingsBytes || !QDir().mkpath(QFileInfo(path).absolutePath())) return false;
     QLockFile lock(path + QStringLiteral(".lock"));
-    if (!lock.tryLock(0)) return false;
+    if (!lock.tryLock(0)) {
+        qWarning() << "settings lock unavailable" << lock.error();
+        return false;
+    }
     return commitSettingsFile(path, bytes, [&] {
         const auto current = readSettings(path);
         return current.problem.isEmpty() && current.exists == expected.exists && current.bytes == expected.bytes;
@@ -308,6 +324,9 @@ WorkbenchPreferences::WorkbenchPreferences(ElaWindow* window, QTabWidget* panel,
     connect(&timer_, &QTimer::timeout, this, [this] {
         if (fileGuard_) fileGuard_([this] { flush(); });
     });
+    appLayout_ = window_->findChild<QAction*>("PluginRuntimeAppLayout");
+    if (appLayout_)
+        connect(appLayout_, &QAction::changed, this, [this] { changed(); });
     extensionSort_ = window_->findChild<QActionGroup*>("PluginRuntimeExtensionSort");
     if (extensionSort_)
         connect(extensionSort_, &QActionGroup::triggered, this, [this] { changed(); });
@@ -413,6 +432,10 @@ void WorkbenchPreferences::apply(const QJsonObject& value)
     setUserCardVisible(value.value("workbench.showUserCard").toBool(true));
     window_->setProperty("PluginRuntimeDoNotDisturb", value.value("notifications.doNotDisturb").toBool());
     window_->setProperty("PluginRuntimeOutputSource", value.value("output.source").toString());
+    if (appLayout_) {
+        appLayout_->setData(value.value("extensions.folders").toObject());
+        appLayout_->setChecked(value.value("extensions.layout").toString() == "apps");
+    }
     if (extensionSort_) {
         const auto order = value.value("extensions.cardOrder").toString();
         for (auto* option : extensionSort_->actions())
@@ -593,6 +616,11 @@ QJsonObject WorkbenchPreferences::snapshot() const
     if (window_->property("PluginRuntimeDoNotDisturb").toBool()) value.insert("notifications.doNotDisturb", true);
     const auto source = window_->property("PluginRuntimeOutputSource").toString();
     if (!source.isEmpty()) value.insert("output.source", source);
+    if (appLayout_) {
+        if (appLayout_->isChecked()) value.insert("extensions.layout", "apps");
+        const auto groups = appLayout_->data().toJsonObject();
+        if (!groups.isEmpty()) value.insert("extensions.folders", groups);
+    }
     if (extensionSort_ && extensionSort_->checkedAction()) {
         const auto order = extensionSort_->checkedAction()->data().toString();
         if (!order.isEmpty()) value.insert("extensions.cardOrder", order);

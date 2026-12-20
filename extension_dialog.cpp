@@ -5,6 +5,8 @@
 #include "workbench_styled_controls_p.hpp"
 #include "brand_p.hpp"
 #include "extension_dialog_p.hpp"
+#include "extension_review_p.hpp"
+#include "extension_catalog_p.hpp"
 #include "appearance_p.hpp"
 #include "extension_actions_p.hpp"
 #include "extension_facts_p.hpp"
@@ -127,16 +129,10 @@ void renderImpact(QPlainTextEdit& view, const ExtensionPreview* preview)
         view.setAccessibleName({});
         return;
     }
-    const auto& item = preview->item;
-    const auto& module = item.moduleId.isEmpty() ? item.id : item.moduleId;
-    const auto heading = desktopText(preview->waitingForIdle ? "extensions.liveUpdateBusy" :
-                                                             "extensions.liveUpdateWhenIdle").arg(module);
-    const auto count = desktopText("extensions.liveUpdateInstances").arg(preview->affectedInstances.size());
-    QStringList lines{heading, count};
-    lines.append(preview->affectedInstances);
+    const auto lines = impactLines(*preview);
     const auto report = lines.join('\n');
     if (view.toPlainText() != report) {
-        view.setAccessibleName(heading + ' ' + count);
+        view.setAccessibleName(lines.at(0) + ' ' + lines.at(1));
         view.setPlainText(report);
         const auto height = std::clamp(view.blockCount() + 1, 4, 7) * view.fontMetrics().lineSpacing() + 12;
         view.setFixedHeight(height);
@@ -522,7 +518,7 @@ ExtensionDialog::ExtensionDialog(std::shared_ptr<qt::QtScheduler> scheduler, std
             notifyPackageProgress();
         }
         preview_.reset();
-        onlineRelease_.reset();
+        repeatPreview_ = {};
         removal_.reset();
         retry_ = {};
         message_.clear();
@@ -588,7 +584,7 @@ void ExtensionDialog::resetPresentation()
     cancelReading();
     item_.reset();
     preview_.reset();
-    onlineRelease_.reset();
+    repeatPreview_ = {};
     removal_.reset();
     retry_ = {};
     contextAction_.reset();
@@ -631,7 +627,7 @@ void ExtensionDialog::showWindow()
     window_->raise();
     window_->activateWindow();
 }
-void ExtensionDialog::reloadItem(QString id)
+void ExtensionDialog::reloadItem(QString id, bool committed)
 {
     const auto ticket = presentation_;
     const auto host = controls_;
@@ -646,10 +642,11 @@ void ExtensionDialog::reloadItem(QString id)
         });
         return;
     }
-    applyInventory(id, inventory.value());
+    applyInventory(id, inventory.value(), committed);
 }
 void ExtensionDialog::managerOffline()
 {
+    if (groupReview_) groupReview_->done(QDialog::Rejected);
     for (const auto& operation : std::as_const(packageOperations_)) operation.cancelled->store(true);
     packageOperations_.clear();
     installingPackage_.clear();
@@ -686,7 +683,7 @@ QMap<QString, QString> ExtensionDialog::projectCardUpdates(std::vector<Extension
     if (!obsolete.isEmpty()) discardUpdatedChangelogs(obsolete);
     return unread;
 }
-void ExtensionDialog::applyInventory(const QString& id, const std::vector<ExtensionItem>& inventory)
+void ExtensionDialog::applyInventory(const QString& id, const std::vector<ExtensionItem>& inventory, bool committed)
 {
     const auto found = std::find_if(inventory.begin(), inventory.end(), [&](const auto& entry) { return entry.id == id; });
     if (found == inventory.end()) {
@@ -694,6 +691,7 @@ void ExtensionDialog::applyInventory(const QString& id, const std::vector<Extens
         if (message_.isEmpty()) message_ = plugin_runtime::desktopText("extensions.thisExtensionHasBeenRemovedFromThe");
     } else {
         item_ = *found;
+        if (committed && !item_->pending) message_ = desktopText("extensions.changesApplied");
     }
     retry_ = {};
     render();
@@ -733,6 +731,12 @@ Result<void> ExtensionDialog::requestAction(const QString& moduleId, Action acti
     if (!self || ticket != presentation_) return Result<void>::success();
     if (retry_ || (action == Action::Update && selectedUpdate())) {
         showWindow();
+    } else if (action == Action::Install && !item_ && catalogEntry(moduleId)) {
+        const auto& source = *catalogEntry(moduleId);
+        if (source.online && controls_->findGitHub && controls_->previewGitHub && controls_->installReviewed)
+            // 目录跟随发布者指定的正式版本。通用地址输入才枚举全部历史。
+            findGitHub(source.item.repository + QStringLiteral("/releases/latest"), moduleId);
+        else choosePackage(moduleId, true);
     } else if (!offers(action)) {
         return Result<void>::failure(makeError(ErrorCode::InvalidArgument,
             plugin_runtime::desktopText("extensions.thisActionIsUnavailableForTheSelected").toStdString()));
@@ -828,7 +832,7 @@ void ExtensionDialog::render()
         tabs_->setTabVisible(tabs_->indexOf(changelog_), hasChangelog);
     }
     changelog_->setContent(hasChangelog ? row->changelog : QString{}, {});
-    facts_->setItem(row, preview != nullptr, actionable && !removal_ && bool(categorySelected));
+    facts_->setItem(row, preview, actionable && !removal_ && bool(categorySelected));
     review_->setVisible(preview != nullptr);
     renderImpact(*impact_, preview);
     companions_->setVisible(preview && !preview->companions.empty());
@@ -842,7 +846,8 @@ void ExtensionDialog::render()
             ? plugin_runtime::desktopText("extensions.thisPackageContainsWorkbenchTranslationData")
             : plugin_runtime::desktopText("extensions.thisPackageRunsNativeCodeConfirmThat");
         const auto origin = preview->sourceRepository.isEmpty() ? QString{} :
-            plugin_runtime::desktopText("extensions.githubPackageSource").arg(preview->sourceRepository);
+            plugin_runtime::desktopText(preview->download ? "extensions.githubPackageSource" :
+                                                           "extensions.declaredUpdateSource").arg(preview->sourceRepository);
         review_->setText(origin + versions + file + note);
     }
 
@@ -863,6 +868,8 @@ void ExtensionDialog::render()
     renderInstances(workspace);
     renderActions();
     auto message = message_;
+    // 预览与实际目录分别提供生效状态，不能用下载完成或通用成功消息替代。
+    if (row && row->pending && message.isEmpty() && !retry_ && !removal_) message = row->state;
     if (preview && !preview->impactFingerprint.isEmpty() && !retry_) {
         if (!message.isEmpty()) message += QLatin1Char(' ');
         message += desktopText("extensions.liveUpdateCancellation");
@@ -888,7 +895,8 @@ void ExtensionDialog::render()
     status_->setVisible(!message.isEmpty());
     downloadProgress_->setVisible(bool(cancelled_));
     if (!cancelled_) downloadProgress_->setMaximum(100);
-    const auto retryCaption = preview_ ? plugin_runtime::desktopText("extensions.previewAgain") : plugin_runtime::desktopText("extensions.retry");
+    const auto retryCaption = !retryLabel_.isEmpty() ? retryLabel_ :
+        desktopText(preview_ ? "extensions.previewAgain" : "extensions.retry");
     retryButton_->setText(retryCaption);
     retryButton_->setAccessibleName(retryCaption);
     retryButton_->setVisible(actionable && bool(retry_));
@@ -1119,7 +1127,7 @@ void ExtensionDialog::renderActions()
     cancel_->setVisible(review || cancelled_ || (operation && installingPackage_ != item->id));
     cancel_->setEnabled(ready || bool(cancelled_));
 }
-void ExtensionDialog::choosePackage(const QString& expectedId)
+void ExtensionDialog::choosePackage(const QString& expectedId, bool catalogInstall)
 {
     if (packageActionsBusy(Action::Install)) return;
     // Callers may pass item_->id. A native chooser can re-enter the event loop and change the selection.
@@ -1134,19 +1142,28 @@ void ExtensionDialog::choosePackage(const QString& expectedId)
     if (!self) return;
     pickingPackage_ = false;
     queueAutomaticUpdates();
-    if (ticket == presentation_ && !path.isEmpty()) previewFile(path, target, legacyPlugin);
+    if (ticket == presentation_ && !path.isEmpty()) previewFile(path, target, legacyPlugin, catalogInstall);
 }
-void ExtensionDialog::previewFile(const QString& path, const QString& expectedId, const QString& legacyPlugin)
+void ExtensionDialog::previewFile(const QString& path, const QString& expectedId, const QString& legacyPlugin,
+                                  bool catalogInstall)
 {
     if (expectedId.isEmpty()) item_.reset();
     if (!startReading(plugin_runtime::desktopText("extensions.readingPackage"), false)) return;
     const auto ticket = presentation_;
     QPointer<ExtensionDialog> self(this);
     const auto host = controls_;
-    host->preview(path).thenOn(scheduler_, [self, ticket, path, expectedId, legacyPlugin](const Result<ExtensionPreview>& result) {
-        if (!self) return;
-        self->completePreview(ticket, result, expectedId, legacyPlugin, [self, path, expectedId, legacyPlugin] {
-            if (self) self->previewFile(path, expectedId, legacyPlugin);
+    host->preview(path).thenOn(scheduler_, [self, ticket, path, expectedId, legacyPlugin, catalogInstall]
+                               (const Result<ExtensionPreview>& result) {
+        if (!self || self->presentation_ != ticket) return;
+        if (catalogInstall && result.hasValue() && !matchesCatalogInstall(expectedId, result.value())) {
+            self->completePreview(ticket, Result<ExtensionPreview>::failure(makeError(ErrorCode::ConfigConflict,
+                desktopText("extensions.catalogMismatch").toStdString())), expectedId, {}, [self, expectedId] {
+                if (self) self->choosePackage(expectedId, true);
+            });
+            return;
+        }
+        self->completePreview(ticket, result, expectedId, legacyPlugin, [self, path, expectedId, legacyPlugin, catalogInstall] {
+            if (self) self->previewFile(path, expectedId, legacyPlugin, catalogInstall);
         });
     });
 }
@@ -1176,14 +1193,14 @@ void ExtensionDialog::chooseGitHub()
     if (self && ticket == presentation_ && accepted && !url.isEmpty()) findGitHub(url);
 }
 
-void ExtensionDialog::findGitHub(const QString& url)
+void ExtensionDialog::findGitHub(const QString& url, const QString& catalogId)
 {
     item_.reset();
     if (!startReading(plugin_runtime::desktopText("extensions.findingGitHubRelease"), true)) return;
     const auto ticket = presentation_;
     QPointer<ExtensionDialog> self(this);
     const auto host = controls_;
-    host->findGitHub(url).thenOn(scheduler_, [self, ticket, url](const Result<std::vector<ExtensionRelease>>& result) {
+    host->findGitHub(url).thenOn(scheduler_, [self, ticket, url, catalogId](const Result<std::vector<ExtensionRelease>>& result) {
         if (!self || ticket != self->presentation_) return;
         self->reading_ = false;
         self->cancelReading();
@@ -1191,10 +1208,28 @@ void ExtensionDialog::findGitHub(const QString& url)
             const auto error = result.hasValue()
                 ? makeError(ErrorCode::InvalidArgument, plugin_runtime::desktopText("extensions.noGitHubPackages").toStdString())
                 : result.error();
-            self->showFailure(error, [self, url] { if (self) self->findGitHub(url); });
+            if (result.hasValue() && !catalogId.isEmpty()) {
+                // 空结果表示本次发布没有兼容包。只帮用户打开文件选择器，不绕过身份核对。
+                self->showFailure(error, [self, catalogId] {
+                    if (self) self->choosePackage(catalogId, true);
+                }, desktopText("extensions.installLocalCatalog"));
+            } else {
+                self->showFailure(error, [self, url, catalogId] { if (self) self->findGitHub(url, catalogId); });
+            }
             return;
         }
-        const auto releases = result.value();
+        const auto& releases = result.value();
+        if (!catalogId.isEmpty()) {
+            const auto* source = catalogEntry(catalogId);
+            const auto selected = source ? catalogRelease(*source, releases) : std::nullopt;
+            if (!selected) {
+                self->showFailure(makeError(ErrorCode::ConfigConflict, desktopText("extensions.catalogMismatch").toStdString()),
+                    [self, url, catalogId] { if (self) self->findGitHub(url, catalogId); });
+                return;
+            }
+            self->previewGitHub(*selected, true);
+            return;
+        }
         if (releases.size() == 1) {
             self->previewGitHub(releases.front());
             return;
@@ -1232,7 +1267,7 @@ bool ExtensionDialog::startReading(const QString& message, bool remote)
         showDownloadProgress(0, 0);
     }
     preview_.reset();
-    onlineRelease_.reset();
+    repeatPreview_ = {};
     removal_.reset();
     retry_ = {};
     tabs_->setCurrentIndex(0);
@@ -1257,7 +1292,7 @@ void ExtensionDialog::cancelReading()
 
 bool ExtensionDialog::packageActionsBusy(Action action) const
 {
-    return reading_ || applying_ || pickingPackage_ || preview_ || removal_ ||
+    return groupReview_ || reading_ || applying_ || pickingPackage_ || preview_ || removal_ ||
         (action != Action::Update && hasPackageUpdates());
 }
 
@@ -1321,7 +1356,7 @@ void ExtensionDialog::runAutomaticUpdates()
         const auto release = availablePackageUpdate(item);
         if (!self || packageActionsBusy(Action::Update)) return;
         if (release && automaticUpdates_.contains(item.id) && attemptedUpdates_.value(item.id) != release->sha256) {
-            startPackageUpdate(item, *release);
+            startPackageUpdate(item, *release, true);
             if (!self) return;
         }
     }
@@ -1354,12 +1389,11 @@ void ExtensionDialog::showDownloadProgress(qint64 received, qint64 total)
         downloadProgress_->setValue(downloadPercent(received, total));
 }
 
-void ExtensionDialog::previewGitHub(const ExtensionRelease& release)
+void ExtensionDialog::previewGitHub(const ExtensionRelease& release, bool catalogInstall)
 {
     const auto candidate = release;
     item_.reset();
     if (!startReading(plugin_runtime::desktopText("extensions.downloadingPackage"), true)) return;
-    onlineRelease_ = candidate;
     const auto ticket = presentation_;
     const auto cancelled = cancelled_;
     QPointer<ExtensionDialog> self(this);
@@ -1368,15 +1402,23 @@ void ExtensionDialog::previewGitHub(const ExtensionRelease& release)
     host->previewGitHub(candidate, [cancelled] { return cancelled->load(); },
         [self, ticket, cancelled](qint64 received, qint64 total) {
             if (self && self->presentation_ == ticket && !cancelled->load()) self->showDownloadProgress(received, total);
-        }).thenOn(scheduler_, [self, ticket, candidate](const Result<ExtensionPreview>& result) {
-            if (!self) return;
-            self->completePreview(ticket, result, {}, {}, [self, candidate] {
-                if (self) self->previewGitHub(candidate);
-            });
-    });
+        }).thenOn(scheduler_, [self, ticket, candidate, catalogInstall](const Result<ExtensionPreview>& result) {
+            if (!self || ticket != self->presentation_) return;
+            const auto retry = [self, candidate, catalogInstall] {
+                if (self) self->previewGitHub(candidate, catalogInstall);
+            };
+            // 发现入口只授权当前缺失的登记项，不能在下载期间变成别的插件或已有包的覆盖操作。
+            if (catalogInstall && result.hasValue() && (!matchesCatalogInstall(candidate.moduleId, result.value()) ||
+                !matchesUpdate(result.value(), candidate, {}, {}))) {
+                self->completePreview(ticket, Result<ExtensionPreview>::failure(makeError(ErrorCode::ConfigConflict,
+                    desktopText("extensions.catalogMismatch").toStdString())), candidate.moduleId, {}, retry);
+                return;
+            }
+            self->completePreview(ticket, result, candidate.moduleId, {}, retry);
+        });
 }
 
-void ExtensionDialog::startPackageUpdate(const ExtensionItem& installed, const ExtensionRelease& release)
+void ExtensionDialog::startPackageUpdate(const ExtensionItem& installed, const ExtensionRelease& release, bool automatic)
 {
     const auto target = installed.id;
     if (packageOperations_.contains(target)) return;
@@ -1407,7 +1449,7 @@ void ExtensionDialog::startPackageUpdate(const ExtensionItem& installed, const E
             self->notifyPackageProgress();
             if (self->item_ && self->item_->id == target)
                 self->packageControl_->sync(Action::Update, update->progress, false);
-        }).thenOn(scheduler, [self, target, installedVersion, installedHash, release, cancelled]
+        }).thenOn(scheduler, [self, target, installedVersion, installedHash, release, cancelled, automatic]
                            (const Result<ExtensionPreview>& result) {
             auto* update = self ? self->findPackageUpdate(target, cancelled) : nullptr;
             if (!update) return;
@@ -1421,21 +1463,21 @@ void ExtensionDialog::startPackageUpdate(const ExtensionItem& installed, const E
                     plugin_runtime::desktopText("extensions.theSelectedPackageHasADifferentExtension").toStdString())));
                 return;
             }
-            if (selection.item.version != release.version || selection.sha256 != release.sha256 ||
-                selection.sourceRepository != release.repository || selection.sourceRepositoryId != release.repositoryId ||
-                selection.installedVersion != installedVersion || selection.installedHash != installedHash || !selection.download) {
+            if (!matchesUpdate(selection, release, installedVersion, installedHash)) {
                 self->finishPackageUpdate(target, Result<void>::failure(makeError(ErrorCode::ConfigConflict,
                     plugin_runtime::desktopText("extensions.updateUnavailable").toStdString())));
                 return;
             }
-            if (!selection.companions.empty() || !selection.impactFingerprint.isEmpty()) {
+            if ((!automatic && selection.item.pending) || !selection.companions.empty() ||
+                !selection.impactFingerprint.isEmpty()) {
                 // 自动更新偏好不能授权额外安装包或替换当前会话中的实例。
                 self->packageOperations_.remove(target);
                 self->notifyPackageProgress();
                 if (self->window_->isVisible() && self->item_ && self->item_->id == target &&
                     !self->reading_ && !self->applying_ && !self->preview_ && !self->removal_) {
-                    self->onlineRelease_ = release;
-                    self->completePreview(self->presentation_, result, target, {}, {});
+                    self->completePreview(self->presentation_, result, target, {}, [self, release] {
+                        if (self) self->previewGitHub(release);
+                    });
                 } else if (self->window_->isVisible()) self->renderActions();
                 return;
             }
@@ -1487,10 +1529,10 @@ void ExtensionDialog::finishPackageUpdate(const QString& id, const Result<void>&
         renderActions();
         return;
     }
-    message_ = result.hasValue() ? plugin_runtime::desktopText("extensions.changesApplied") : QString{};
+    message_.clear();
     const auto ticket = presentation_;
     QPointer<ExtensionDialog> self(this);
-    reloadItem(id);
+    reloadItem(id, result.hasValue());
     if (self && ticket == presentation_ && !result.hasValue()) {
         std::function<void()> retry;
         if (offers(Action::Update)) retry = [this] { dispatch(Action::Update); };
@@ -1531,6 +1573,18 @@ void ExtensionDialog::discardUpdatedChangelogs(const QMap<QString, QString>& ent
     if (saved.size() != count) writeUpdatedChangelogs(state, saved);
 }
 
+QMap<QString, QString> ExtensionDialog::newApplications() const
+{
+    QMap<QString, QString> packages;
+    if (!preview_ || !preview_->installedHash.isEmpty() || !preview_->installedVersion.isEmpty()) return packages;
+    packages.insert(preview_->item.id, preview_->sha256);
+    for (const auto& member : preview_->companions) {
+        if (member.selected && !member.reuse && member.installedHash.isEmpty() && member.installedVersion.isEmpty() &&
+            !member.sha256.isEmpty()) packages.insert(member.item.id, member.sha256);
+    }
+    return packages;
+}
+
 void ExtensionDialog::showCompanions()
 {
     delete companions_->takeWidget();
@@ -1542,7 +1596,17 @@ void ExtensionDialog::showCompanions()
     auto heading = label(page, 14, "PluginRuntimeExtensionCompanionTitle");
     heading->setIsBold(true);
     heading->setText(plugin_runtime::desktopText("extensions.installTogether"));
-    layout->addWidget(heading);
+    auto* title = new QHBoxLayout;
+    heading->setWordWrap(false);
+    title->addWidget(heading, 1);
+    if (organizeInstalled && newApplications().size() >= 2) {
+        organize_ = createWorkbenchCheckBox(desktopText("extensions.organizeInstalled"), page);
+        organize_->setObjectName("PluginRuntimeOrganizeCompanions");
+        organize_->setToolTip(desktopText("extensions.organizeInstalledHint"));
+        organize_->setChecked(false);
+        title->addWidget(organize_);
+    }
+    layout->addLayout(title);
     for (std::size_t i = 0; i < preview_->companions.size(); ++i) {
         const auto& row = preview_->companions[i];
         const bool available = !row.sha256.isEmpty();
@@ -1560,6 +1624,10 @@ void ExtensionDialog::showCompanions()
             if (preview_ && i < preview_->companions.size()) {
                 auto& entry = preview_->companions[i];
                 if (entry.optional && !entry.sha256.isEmpty()) entry.selected = checked;
+                if (organize_) {
+                    organize_->setEnabled(newApplications().size() >= 2);
+                    if (!organize_->isEnabled()) organize_->setChecked(false);
+                }
             }
         });
         auto details = label(page, 13, "PluginRuntimeExtensionCompanionSource");
@@ -1607,16 +1675,18 @@ void ExtensionDialog::completePreview(quint64 ticket, const Result<ExtensionPrev
         tabs_->setCurrentIndex(0);
     }
     preview_ = preview;
+    repeatPreview_ = std::move(retry);
     showCompanions();
     message_.clear();
     QPointer<ExtensionDialog> self(this);
     render();
     if (self && ticket == presentation_) confirm_->setFocus();
 }
-void ExtensionDialog::showFailure(const ErrorInfo& error, std::function<void()> retry)
+void ExtensionDialog::showFailure(const ErrorInfo& error, std::function<void()> retry, QString retryLabel)
 {
     message_ = QString::fromStdString(error.message);
     retry_ = std::move(retry);
+    retryLabel_ = std::move(retryLabel);
     render();
 }
 void ExtensionDialog::clearFeedback()
@@ -1669,7 +1739,7 @@ void ExtensionDialog::dispatch(Action action)
         const auto candidate = availablePackageUpdate(installed);
         if (!self || ticket != presentation_ || packageActionsBusy(action) || selectedUpdate()) return;
         if (candidate) {
-            startPackageUpdate(installed, *candidate);
+            startPackageUpdate(installed, *candidate, false);
             return;
         }
         showFailure(makeError(ErrorCode::ConfigConflict, plugin_runtime::desktopText("extensions.updateUnavailable").toStdString()), {});
@@ -1713,8 +1783,9 @@ void ExtensionDialog::submit(Action action, const QString& id, const QString& pa
     const auto target = id, archive = path, reviewed = digest;
     const auto* preview = action == Action::Install && preview_ ? &*preview_ : nullptr;
     const auto install = preview ? std::optional{*preview} : std::nullopt;
-    const auto release = install ? onlineRelease_ : std::nullopt;
+    const auto repeat = install ? repeatPreview_ : std::function<void()>{};
     const auto lease = install ? install->download : std::shared_ptr<void>{};
+    const auto folder = install && organize_ && organize_->isChecked() ? newApplications() : QMap<QString, QString>{};
     const bool clearingWorkspaceSettings = action == Action::UninstallAndRemoveWorkspaceConfig;
     const bool deletingPluginData = action == Action::UninstallAndDeleteData;
     const bool removingPackage = isRemovalAction(action);
@@ -1734,7 +1805,7 @@ void ExtensionDialog::submit(Action action, const QString& id, const QString& pa
     const auto task = install && host->installReviewed ? host->installReviewed(*install) :
                                                         host->apply(action, target, archive, reviewed);
     task.thenOn(scheduler,
-        [self, ticket, action, target, archive, reviewed, release, lease,
+        [self, ticket, action, target, archive, reviewed, repeat, lease, folder,
          clearingWorkspaceSettings, deletingPluginData, removingPackage, removingActiveLanguage,
          removingWorkspaceReference](const Result<void>& result) {
             (void)lease;
@@ -1762,11 +1833,7 @@ void ExtensionDialog::submit(Action action, const QString& id, const QString& pa
                     return;
                 }
                 if (action == Action::Install) {
-                    self->showFailure(result.error(), [self, target, archive, release] {
-                        if (!self) return;
-                        if (release) self->previewGitHub(*release);
-                        else self->previewFile(archive, target, {});
-                    });
+                    self->showFailure(result.error(), repeat);
                     return;
                 }
                 if (self->removal_ && (self->removal_->canClearWorkspaceSettings || self->removal_->canDeletePluginData))
@@ -1779,15 +1846,17 @@ void ExtensionDialog::submit(Action action, const QString& id, const QString& pa
                 return;
             }
             self->preview_.reset();
-            self->onlineRelease_.reset();
+            self->repeatPreview_ = {};
             self->removal_.reset();
             self->message_ = removingWorkspaceReference ? plugin_runtime::desktopText("extensions.workspaceReferenceRemoved")
                 : removingActiveLanguage ? productText("extensions.languageRemovedRestart")
                 : deletingPluginData ? plugin_runtime::desktopText("extensions.extensionUninstalledAndPluginDataDeleted")
                 : clearingWorkspaceSettings ? plugin_runtime::desktopText("extensions.extensionUninstalledAndWorkspaceSettingsCleared")
                 : removingPackage ? plugin_runtime::desktopText("extensions.extensionUninstalled")
-                                  : plugin_runtime::desktopText("extensions.changesApplied");
-            self->reloadItem(target);
+                                  : QString{};
+            self->reloadItem(target, !removingPackage && !removingWorkspaceReference);
+            if (self && ticket == self->presentation_ && folder.size() >= 2 && self->organizeInstalled)
+                self->organizeInstalled(folder);
         });
 }
 }

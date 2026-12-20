@@ -4,6 +4,7 @@
 #pragma once
 #include "output_p.hpp"
 #include "platform_update_access_p.hpp"
+#include "suite_access_p.hpp"
 #include "status_p.hpp"
 #include "workbench_github_account_p.hpp"
 #include <QMap>
@@ -50,7 +51,8 @@ struct HomePlugin {
 void setWorkbenchHomeExtensions(const std::shared_ptr<WorkbenchControl>& control, std::vector<ExtensionItem> inventory,
                                 bool canRestart, QMap<QString, QString> unreadChangelogs,
                                 std::function<void(const QString&, const QString&)> showDetails,
-                                std::function<Result<void>(const QString&, ExtensionAction)> requestAction);
+                                std::function<Result<void>(const QString&, ExtensionAction)> requestAction,
+                                FolderActions folders);
 /** @brief 一次刷新使用的宿主值目录，遍历页面时不再执行权限回调。 */
 struct HomeCatalogue {
     std::vector<HomePlugin> plugins;
