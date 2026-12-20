@@ -200,17 +200,22 @@ private Q_SLOTS:
     /** @brief 搜索展开时保留抽屉和设置入口，快速反向、窄屏和重新挂载均不产生第二页。 */
     void searchMotion()
     {
+        // 与工作台一致，让首页作为子页面调整宽度，原生窗口由系统按屏幕可用区域布置。
+        QWidget host;
+        host.resize(1440, 660);
         HomePage home;
+        home.setParent(&host);
         QWidget view;
-        home.resize(1280, 660);
+        home.resize(host.size());
         ExtensionItem item;
         item.id = item.name = "demo";
         item.categories << "Editor";
         home.setExtensions({item}, true, {}, [](const QString&, const QString&) {}, {});
         home.setPlugins({}, {}, {}, {});
         home.attach(&view, [] { return true; });
-        home.show();
-        home.activateWindow();
+        host.show();
+        host.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&host));
         auto* search = home.findChild<QLineEdit*>("PluginRuntimeHomeExtensionSearch");
         auto* bar = home.findChild<QWidget*>("PluginRuntimeHomeSearchBar");
         auto* drawer = home.findChild<QToolButton*>("PluginRuntimeStartPageDrawer");
@@ -230,12 +235,19 @@ private Q_SLOTS:
         search->setText("demo");
         for (const int width : {1280, 900, 580, 410, 320, 1024}) {
             home.resize(width, 580);
+            QCOMPARE(home.width(), width);
             QTRY_VERIFY(home.rect().contains(bounds(bar)) && home.rect().contains(bounds(settings)));
             QVERIFY(!bounds(bar).intersects(bounds(drawer)) && !bounds(bar).intersects(bounds(filter)));
             QVERIFY(bounds(filter).right() < bounds(category).left() && bounds(category).right() < bounds(settings).left());
             QVERIFY(bounds(bar).bottom() < bounds(card).top());
             QVERIFY(search->hasFocus() && card->isVisible());
         }
+        home.resize(320, 580);
+        QTRY_COMPARE(bar->width(), home.width() - 24);
+        QVERIFY(bounds(bar).top() > bounds(filter).bottom() && bounds(bar).bottom() < bounds(card).top());
+        home.resize(1440, 580);
+        QTRY_COMPARE(bar->width(), 380);
+        QVERIFY(bounds(bar).right() < bounds(filter).left() && search->hasFocus());
         category->click();
         QVERIFY(!card->isVisible());
         home.focusExtensions("Editor");
