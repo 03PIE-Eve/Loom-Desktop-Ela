@@ -5,6 +5,7 @@
 - Let the Start header, extension list and conversation share the workbench window background. Switching themes, enabling a window material or clearing a wallpaper keeps the same surface behind the knot and the controls.
 - Keep a visible outline around the workbench update knot. At zero or unknown progress, the outline is empty. The processing indicator keeps its original growth animation.
 - Advance the fill at every percentage point, including at crossings. Consecutive download reports blend together and larger jumps move through the intermediate percentages. The accessible value reflects the reported progress immediately.
+- Align the liquid logo and conversation background with Loom Liquid 1.1. Use fixed shader comparisons for the flow, check the driver output once and fall back to CPU rendering on incorrect samples. Both renderers adjust saturation with the selected dispersion strength.
 
 ## 2.2.4
 

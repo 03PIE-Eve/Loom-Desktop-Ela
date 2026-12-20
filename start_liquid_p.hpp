@@ -31,7 +31,7 @@ struct StartMotion {
 struct StartLayout {
     /** @brief 在非空画布中从阅读区的绳结过渡到整页流体。 */
     StartLayout(const StartMotion& motion, QSize viewport, int readingBottom);
-    float weave;
+    double weave;
     double virtualHeight;
     double artHeight;
     double centerY;

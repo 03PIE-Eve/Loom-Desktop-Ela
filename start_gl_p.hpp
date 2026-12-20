@@ -21,6 +21,8 @@ public:
     bool draw(QImage& image, const StartMotion& motion, QSize viewport, double ratio,
               bool dark, int readingBottom);
 private:
+    /** @brief 采样检查与实际绘制使用同一流场程序和帧缓冲。 */
+    bool drawField(double phase, float weave, float offset, const QImage* guide);
     StartKnot knot_;
     QOpenGLShaderProgram field_, dots_;
     QOpenGLVertexArrayObject triangle_;

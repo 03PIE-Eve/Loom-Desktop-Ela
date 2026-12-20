@@ -10,6 +10,7 @@
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QTest>
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -203,6 +204,66 @@ class BackdropTests : public QObject {
 private Q_SLOTS:
     /** @brief 检查相位和过渡。 */
     void phases() { timing(); }
+    /** @brief 按 Loom Liquid 1.1 的 v83.csv 回放 17 秒，切换活动时不重置相位。 */
+    void liquidReference()
+    {
+        StartMotion motion;
+        int frame = 0;
+        const auto advance = [&](int target, StartActivity state) {
+            for (; frame < target; ++frame) motion.advance(1. / 60., state, false);
+        };
+        const auto check = [&](double phase, double speed, double height, double center) {
+            const StartLayout layout(motion, {1120, 720}, 622);
+            QVERIFY(std::abs(motion.phase - phase) < 1e-8);
+            QVERIFY(std::abs(motion.speed - speed) < 1e-8);
+            QVERIFY(std::abs(layout.virtualHeight - height) < 1e-8);
+            QVERIFY(std::abs(layout.centerY - center) < 1e-8);
+        };
+        advance(180, StartActivity::Idle);
+        check(.91, .19, 550., 338.5);
+        advance(205, StartActivity::Work);
+        check(1.22421990196, 1.16768428108, 631.57945586143, 359.18279145663);
+        advance(420, StartActivity::Work);
+        advance(600, StartActivity::Approval);
+        check(2.00915576328, .08856723331, 720., 381.6);
+        advance(780, StartActivity::Work);
+        check(.35853304701, 1.79499063928, 720., 381.6);
+        advance(820, StartActivity::Idle);
+        check(.98734876651, .46429564928, 596.54618344440, 350.30082650855);
+        advance(1020, StartActivity::Idle);
+        check(1.72417480147, .19003998996, 550.00140643437, 338.50035657248);
+        QVERIFY(std::abs(motion.weaveSeconds - 3.45) < 1e-8);
+    }
+    /** @brief 对照参考第 485 帧的平均通道极差，保留 Qt 预乘取整和 CPU 点阵边缘的余量。 */
+    void reflection()
+    {
+        StartLiquid cpu;
+        StartMotion motion;
+        motion.openness = 1.;
+        motion.phase = 1.804253043519271;
+        const QSize viewport(1120, 720);
+        const auto contrast = [&](double strength) {
+            motion.chromatic = strength;
+            QImage layer, frame(viewport, QImage::Format_RGB32);
+            cpu.render(layer, motion, viewport, 1., true, 622);
+            frame.fill(QColor(27, 28, 31));
+            QPainter painter(&frame);
+            painter.drawImage(0, 0, layer);
+            painter.end();
+            double sum = 0.;
+            for (int y = 0; y < frame.height(); ++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(frame.constScanLine(y));
+                for (int x = 0; x < frame.width(); ++x) {
+                    const auto range = std::minmax({qRed(row[x]) - 27, qGreen(row[x]) - 28, qBlue(row[x]) - 31});
+                    sum += range.second - range.first;
+                }
+            }
+            return sum / (frame.width() * frame.height());
+        };
+        QVERIFY(std::abs(contrast(.25) - 2.053) < .3);
+        QVERIFY(std::abs(contrast(.50) - 3.953) < .3);
+        QVERIFY(std::abs(contrast(.92) - 6.250) < .3);
+    }
     /** @brief 同一个 33 毫秒区间的两帧必须有不同的波峰，回到相同相位应逐像素一致。 */
     void highlights()
     {
@@ -346,9 +407,14 @@ private Q_SLOTS:
         mark.setRange(0, 100);
         mark.setValue(0);
         QCOMPARE(mark.grab().toImage(), waiting);
+        paints_ = 0;
+        mark.installEventFilter(this);
         mark.setValue(49);
         QCOMPARE(mark.value(), 49);
-        QTRY_VERIFY(mark.grab().toImage() != waiting);
+        // 只计控件主动请求的绘制，抓图自身也会触发绘制事件。
+        QTRY_VERIFY(paints_ > 4);
+        mark.removeEventFilter(this);
+        QVERIFY(mark.grab().toImage() != waiting);
         mark.setValue(99);
         QCOMPARE(mark.value(), 99);
         mark.hide();
@@ -629,7 +695,7 @@ private Q_SLOTS:
             QVERIFY2(achieved, "Expected 60 and 30 background paints per second");
     }
 private:
-    /** @brief 只监听背景自身的原生绘制事件。 */
+    /** @brief 仅统计被测控件自己的绘制事件。 */
     bool eventFilter(QObject*, QEvent* event) override
     {
         if (event->type() == QEvent::Paint) ++paints_;
