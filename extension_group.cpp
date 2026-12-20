@@ -10,6 +10,8 @@
 #include <ElaScrollBar.h>
 #include <ElaDialog.h>
 #include <QCheckBox>
+#include <QClipboard>
+#include <QApplication>
 #include <QDialogButtonBox>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -31,6 +33,28 @@ QLabel* report(QWidget* parent)
     text->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     return text;
+}
+/** @brief 窄屏分组显示长摘要。复制和辅助技术始终取原值，不把排版空格写回包记录。 */
+void showDigest(QWidget* card, const QString& digest)
+{
+    auto* field = new QWidget(card);
+    auto* line = new QHBoxLayout(field);
+    line->setContentsMargins(0, 0, 0, 0);
+    auto* text = report(field);
+    text->setObjectName("PluginRuntimeGroupDigest");
+    QStringList blocks;
+    for (int i = 0; i < digest.size(); i += 8) blocks.append(digest.mid(i, 8));
+    text->setText(QStringLiteral("SHA-256  ") + blocks.join(QLatin1Char(' ')));
+    text->setAccessibleName(QStringLiteral("SHA-256 ") + digest);
+    text->setToolTip(digest);
+    auto* copy = new ActionButton(desktopText("ela.menu.copy"), field);
+    copy->setObjectName("PluginRuntimeGroupCopyDigest");
+    copy->setAutoDefault(false);
+    copy->setAccessibleName(copy->text() + QStringLiteral(" SHA-256"));
+    QObject::connect(copy, &QPushButton::clicked, field, [digest] { QApplication::clipboard()->setText(digest); });
+    line->addWidget(text, 1);
+    line->addWidget(copy);
+    card->layout()->addWidget(field);
 }
 } // namespace
 
@@ -138,7 +162,7 @@ public:
                 "QDialog#PluginRuntimeGroupReview, QScrollArea, QWidget#PluginRuntimeGroupPanel {background:%1;}"
                 "QFrame#PluginRuntimeGroupCard {border-radius:10px; border:1px solid %2; background:%3;}"
                 "QLabel {color:%4; background:transparent;}"
-                "QLabel#PluginRuntimeGroupVersion {color:%5;}"
+                "QLabel#PluginRuntimeGroupVersion, QLabel#PluginRuntimeGroupDigest {color:%5;}"
                 "QLabel#PluginRuntimeGroupMode {color:%6; background:rgba(65,145,218,24); padding:3px 8px; border-radius:6px;}")
                 .arg(color(ElaThemeType::WindowBase), color(ElaThemeType::BasicBorder),
                      color(ElaThemeType::BasicBase), color(ElaThemeType::BasicText), color(ElaThemeType::BasicDetailsText),
@@ -277,7 +301,8 @@ private:
         } else {
             lines << desktopText("extensions.checkAfterInstall");
         }
-        lines << review.sourceRepository << QStringLiteral("SHA-256  ") + review.sha256;
+        lines << review.sourceRepository;
+        showDigest(row.state->parentWidget(), review.sha256);
         if (review.item.kind != ExtensionKind::Language)
             lines << desktopText("extensions.thisPackageRunsNativeCodeConfirmThat");
         row.state->setText(lines.join(QLatin1Char('\n')));

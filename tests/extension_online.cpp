@@ -1154,7 +1154,8 @@ void folderUpdates()
     controls->availableUpdate = [&](const QString& id) -> std::optional<ExtensionRelease> {
         auto& item = locate(id);
         if (!item.update) return {};
-        return ExtensionRelease{item.repository, item.update->version, "test.pluginpkg", "after-" + id, {}, id, 12, 128};
+        const auto digest = QStringLiteral("6cbbe01245cd5c788342676130cf20da756b28c2cd31eb098b52cec7f18b0355");
+        return ExtensionRelease{item.repository, item.update->version, "test.pluginpkg", digest, {}, id, 12, 128};
     };
     controls->previewGitHub = [&](ExtensionRelease release, ExtensionCancellation cancel, ExtensionProgress progress) {
         ++previews;
@@ -1246,6 +1247,12 @@ void folderUpdates()
          status("conflict").contains("Version conflict") && status("restart").contains("Restart workbench") &&
          status("hot").contains("example · 42") && status("waiting").contains("once idle"),
          "group reports distinct modes without granting extra authority");
+    auto* hash = child<QLabel>(review, "PluginRuntimeGroupDigest");
+    const auto digest = controls->availableUpdate("waiting")->sha256;
+    need(hash->text().mid(9).remove(' ') == digest && hash->accessibleName().endsWith(digest),
+         "wrapped digest includes the full package hash");
+    child<QPushButton>(review, "PluginRuntimeGroupCopyDigest")->click();
+    need(QApplication::clipboard()->text() == digest, "copy preserves all digest bytes without layout spaces");
     need(member("hot")->accessibleDescription().startsWith("Live update ready") &&
          member("waiting")->accessibleDescription().startsWith("Waiting for idle") &&
          member("linked")->accessibleDescription().startsWith("Review separately") &&
