@@ -532,7 +532,9 @@ public:
         auto label = font();
         label.setPixelSize(12);
         setFont(label);
-        setFixedSize(fontMetrics().horizontalAdvance(installed_) + fontMetrics().horizontalAdvance(available_) + 40, 26);
+        setFixedHeight(26);
+        setMinimumWidth(76);
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         motion_.setEasingCurve(QEasingCurve::OutCubic);
         motion_.setDuration(160);
         connect(&motion_, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
@@ -554,6 +556,13 @@ public:
         });
         connect(eTheme, &ElaTheme::themeModeChanged, this, [this] { update(); });
         describe();
+    }
+
+    /** @brief 宽度充足时保留两侧文字与内边距，窄窗先让出空白给搜索和设置。 */
+    QSize sizeHint() const override
+    {
+        const auto metrics = fontMetrics();
+        return {metrics.horizontalAdvance(installed_) + metrics.horizontalAdvance(available_) + 40, 26};
     }
 
 protected:
@@ -583,7 +592,9 @@ protected:
         shade.setAlpha(underMouse() ? 19 : 11);
         painter.setBrush(shade);
         painter.drawRoundedRect(frame, 6, 6);
-        const int split = fontMetrics().horizontalAdvance(installed_) + 20;
+        const auto metrics = fontMetrics();
+        const int split = std::clamp((width() + metrics.horizontalAdvance(installed_) -
+                                       metrics.horizontalAdvance(available_)) / 2, width() / 3, width() * 2 / 3);
         auto highlight = accent;
         highlight.setAlpha(85);
         painter.setPen(highlight);
@@ -592,8 +603,10 @@ protected:
         const auto span = split + (width() - 2 * split) * position_;
         painter.drawRoundedRect(QRectF(1.5 + split * position_, 1.5, span - 3, height() - 3), 5, 5);
         painter.setPen(text);
-        painter.drawText(QRect(0, 0, split, height()), Qt::AlignCenter, installed_);
-        painter.drawText(QRect(split, 0, width() - split, height()), Qt::AlignCenter, available_);
+        painter.drawText(QRect(0, 0, split, height()), Qt::AlignCenter,
+                         metrics.elidedText(installed_, Qt::ElideRight, split - 8));
+        painter.drawText(QRect(split, 0, width() - split, height()), Qt::AlignCenter,
+                         metrics.elidedText(available_, Qt::ElideRight, width() - split - 8));
     }
 
 private:
@@ -1029,7 +1042,7 @@ void HomePage::positionSurfaces()
     if (!browsing_) return;
     const int side = std::max(0, width() / 2 - 44);
     const int usable = std::max(0, width() - 24);
-    const int toolsWidth = showDetails_ ? controls_->sizeHint().width() : add_->sizeHint().width();
+    const int toolsWidth = showDetails_ ? std::min(usable, controls_->sizeHint().width()) : add_->sizeHint().width();
     const auto summary = count_->accessibleName();
     const int free = ready ? side : usable - count_->fontMetrics().horizontalAdvance(summary) - 12;
     const bool wrapTools = free < toolsWidth;
