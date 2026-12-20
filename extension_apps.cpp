@@ -526,6 +526,8 @@ void ExtensionApps::nameFolder(QStringList ids, QString previous, std::function<
     dialog->setObjectName("PluginRuntimeNameFolder");
     dialog->setWindowTitle(desktopText(previous.isEmpty() ? "extensions.newFolder" : "extensions.renameFolder"));
     dialog->setLabelText(desktopText("extensions.folderName"));
+    dialog->setOkButtonText(desktopText("configuration.save"));
+    dialog->setCancelButtonText(desktopText("extensions.cancel"));
     dialog->setTextValue(previous);
     connect(dialog, &QInputDialog::textValueSelected, this,
             [this, before, ids, previous, current, created](const QString& value) {

@@ -428,6 +428,8 @@ private Q_SLOTS:
         if (auto* active = menu()) active->close();
         auto* name = home.findChild<QInputDialog*>("PluginRuntimeNameFolder");
         QVERIFY(name);
+        QCOMPARE(name->okButtonText(), QStringLiteral("Save"));
+        QCOMPARE(name->cancelButtonText(), QStringLiteral("Cancel"));
         name->setTextValue(QStringLiteral("组合"));
         name->accept();
         QTRY_VERIFY(find(QStringLiteral("组合")) && find(first.name));

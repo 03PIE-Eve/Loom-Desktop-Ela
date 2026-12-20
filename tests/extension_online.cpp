@@ -30,6 +30,7 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QStyleOption>
 #include <QTabBar>
@@ -585,6 +586,7 @@ void runOnlineFlows()
     firstInstall.id = "com.example.new-plugin";
     firstInstall.pluginId = "example.new-plugin";
     firstInstall.version = manual.version;
+    firstInstall.readme = QStringLiteral("# New plugin\n\n") + QStringLiteral("Package notes\n\n").repeated(60);
     firstInstall.packageHash = manual.sha256;
     ExtensionPreview linked{firstInstall, "extension.pluginpkg", manual.sha256, {}, {},
                             manual.repository, manual.repositoryId, std::make_shared<int>(1)};
@@ -603,6 +605,19 @@ void runOnlineFlows()
         return confirm->isVisible() && confirm->isEnabled() && confirm->text() == "Confirm Installation";
     });
     need(installed == 3, "first installation waits for confirmation");
+    const auto originalSize = details->size();
+    const auto* heading = child<QLabel>(details, "PluginRuntimeExtensionCompanionTitle");
+    const auto* readme = child<QTextBrowser>(details, "PluginRuntimeExtensionDescription");
+    for (const auto& size : {originalSize, QSize(620, 640), originalSize}) {
+        details->resize(size);
+        QTest::qWait(50);
+        need(heading->isVisible() && heading->width() >= heading->fontMetrics().horizontalAdvance(heading->text()),
+             "the companion heading must stay horizontal beside the folder option");
+        need(child<QTextEdit>(details, "PluginRuntimeExtensionSource")->toPlainText() == "GitHub",
+             "an online preview must not report a local package");
+        need(readme->verticalScrollBar()->maximum() > 0 && readme->verticalScrollBar()->value() == 0,
+             "opening a long package description must start at its first line");
+    }
     const auto companions = details->findChildren<QCheckBox*>("PluginRuntimeExtensionCompanion");
     need(companions.size() == 3 && companions.front()->isVisible() &&
             !companions.front()->isEnabled() && !companions.at(1)->isEnabled() &&

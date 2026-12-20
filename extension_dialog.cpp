@@ -832,7 +832,7 @@ void ExtensionDialog::render()
         tabs_->setTabVisible(tabs_->indexOf(changelog_), hasChangelog);
     }
     changelog_->setContent(hasChangelog ? row->changelog : QString{}, {});
-    facts_->setItem(row, preview != nullptr, actionable && !removal_ && bool(categorySelected));
+    facts_->setItem(row, preview, actionable && !removal_ && bool(categorySelected));
     review_->setVisible(preview != nullptr);
     renderImpact(*impact_, preview);
     companions_->setVisible(preview && !preview->companions.empty());
@@ -846,7 +846,8 @@ void ExtensionDialog::render()
             ? plugin_runtime::desktopText("extensions.thisPackageContainsWorkbenchTranslationData")
             : plugin_runtime::desktopText("extensions.thisPackageRunsNativeCodeConfirmThat");
         const auto origin = preview->sourceRepository.isEmpty() ? QString{} :
-            plugin_runtime::desktopText("extensions.githubPackageSource").arg(preview->sourceRepository);
+            plugin_runtime::desktopText(preview->download ? "extensions.githubPackageSource" :
+                                                           "extensions.declaredUpdateSource").arg(preview->sourceRepository);
         review_->setText(origin + versions + file + note);
     }
 
@@ -1596,8 +1597,8 @@ void ExtensionDialog::showCompanions()
     heading->setIsBold(true);
     heading->setText(plugin_runtime::desktopText("extensions.installTogether"));
     auto* title = new QHBoxLayout;
-    title->addWidget(heading);
-    title->addStretch();
+    heading->setWordWrap(false);
+    title->addWidget(heading, 1);
     if (organizeInstalled && newApplications().size() >= 2) {
         organize_ = createWorkbenchCheckBox(desktopText("extensions.organizeInstalled"), page);
         organize_->setObjectName("PluginRuntimeOrganizeCompanions");

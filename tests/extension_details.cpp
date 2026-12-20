@@ -1378,7 +1378,10 @@ void extensionDetails()
     controls->preview = [&](QString selected) {
         require(selected == languagePath, "file chooser accepts language packages");
         Promise<ExtensionPreview> ready;
-        ready.resolve({language, selected, language.packageHash});
+        ExtensionPreview fromFile{language, selected, language.packageHash};
+        fromFile.sourceRepository = "https://github.com/example/language";
+        fromFile.sourceRepositoryId = 91;
+        ready.resolve(fromFile);
         return ready.task();
     };
     controls->installReviewed = [&](const ExtensionPreview& selected) {
@@ -1414,6 +1417,11 @@ void extensionDetails()
     dialog = visibleDetails();
     primary = child<ElaToggleSwitch>(dialog, "PluginRuntimeExtensionPrimary");
     checkConfirmation(dialog, QStringLiteral("Confirm Installation"));
+    require(child<QTextEdit>(dialog, "PluginRuntimeExtensionSource")->toPlainText() == "Local Package",
+            "a local preview must identify the file selected by the user");
+    const auto sourceNote = child<QLabel>(dialog, "PluginRuntimeExtensionPackageReview")->text();
+    require(sourceNote.contains("https://github.com/example/language") && !sourceNote.contains("GitHub source"),
+            "a package-declared update repository is not a download receipt");
     require(child<QLabel>(dialog, "PluginRuntimeExtensionLanguageInfo")->text().contains("Restart the workbench"),
             "features explain when translations become active");
     confirm->click();

@@ -205,6 +205,7 @@
   "extensions.continueOnlineInstall": "Continue",
   "extensions.downloadingPackage": "Downloading extension package",
   "extensions.findingGitHubRelease": "Checking GitHub releases",
+  "extensions.declaredUpdateSource": "Update repository declared by the package · %1\n",
   "extensions.githubPackageSource": "GitHub source: %1\n",
   "extensions.githubPackageUrl": "GitHub repository, release, or package link",
   "extensions.noGitHubPackages": "No compatible extension packages were found in this GitHub release.",

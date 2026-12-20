@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add an optional app grid and folders on Start. Keep the original cards, search, sorting and installation controls.
+- Distinguish downloaded files from a local package's declared update repository. Keep companion headings readable and start new descriptions at the top.
 - Offer to group newly installed companion apps after verifying the installation. Reused apps and existing folders stay in place.
 - List registered modules in Not Installed. Check the publisher's latest release, verify identities on every attempt and offer local import when the release has no compatible package.
 - Retry brief Windows file locks when saving layout preferences. Keep changes made by other programs during a retry.
