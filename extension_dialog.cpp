@@ -631,7 +631,7 @@ void ExtensionDialog::showWindow()
     window_->raise();
     window_->activateWindow();
 }
-void ExtensionDialog::reloadItem(QString id)
+void ExtensionDialog::reloadItem(QString id, bool committed)
 {
     const auto ticket = presentation_;
     const auto host = controls_;
@@ -646,7 +646,7 @@ void ExtensionDialog::reloadItem(QString id)
         });
         return;
     }
-    applyInventory(id, inventory.value());
+    applyInventory(id, inventory.value(), committed);
 }
 void ExtensionDialog::managerOffline()
 {
@@ -686,7 +686,7 @@ QMap<QString, QString> ExtensionDialog::projectCardUpdates(std::vector<Extension
     if (!obsolete.isEmpty()) discardUpdatedChangelogs(obsolete);
     return unread;
 }
-void ExtensionDialog::applyInventory(const QString& id, const std::vector<ExtensionItem>& inventory)
+void ExtensionDialog::applyInventory(const QString& id, const std::vector<ExtensionItem>& inventory, bool committed)
 {
     const auto found = std::find_if(inventory.begin(), inventory.end(), [&](const auto& entry) { return entry.id == id; });
     if (found == inventory.end()) {
@@ -694,6 +694,7 @@ void ExtensionDialog::applyInventory(const QString& id, const std::vector<Extens
         if (message_.isEmpty()) message_ = plugin_runtime::desktopText("extensions.thisExtensionHasBeenRemovedFromThe");
     } else {
         item_ = *found;
+        if (committed && !item_->pending) message_ = desktopText("extensions.changesApplied");
     }
     retry_ = {};
     render();
@@ -863,6 +864,8 @@ void ExtensionDialog::render()
     renderInstances(workspace);
     renderActions();
     auto message = message_;
+    // 预览与实际目录分别提供生效状态，不能用下载完成或通用成功消息替代。
+    if (row && row->pending && message.isEmpty() && !retry_ && !removal_) message = row->state;
     if (preview && !preview->impactFingerprint.isEmpty() && !retry_) {
         if (!message.isEmpty()) message += QLatin1Char(' ');
         message += desktopText("extensions.liveUpdateCancellation");
@@ -1321,7 +1324,7 @@ void ExtensionDialog::runAutomaticUpdates()
         const auto release = availablePackageUpdate(item);
         if (!self || packageActionsBusy(Action::Update)) return;
         if (release && automaticUpdates_.contains(item.id) && attemptedUpdates_.value(item.id) != release->sha256) {
-            startPackageUpdate(item, *release);
+            startPackageUpdate(item, *release, true);
             if (!self) return;
         }
     }
@@ -1376,7 +1379,7 @@ void ExtensionDialog::previewGitHub(const ExtensionRelease& release)
     });
 }
 
-void ExtensionDialog::startPackageUpdate(const ExtensionItem& installed, const ExtensionRelease& release)
+void ExtensionDialog::startPackageUpdate(const ExtensionItem& installed, const ExtensionRelease& release, bool automatic)
 {
     const auto target = installed.id;
     if (packageOperations_.contains(target)) return;
@@ -1407,7 +1410,7 @@ void ExtensionDialog::startPackageUpdate(const ExtensionItem& installed, const E
             self->notifyPackageProgress();
             if (self->item_ && self->item_->id == target)
                 self->packageControl_->sync(Action::Update, update->progress, false);
-        }).thenOn(scheduler, [self, target, installedVersion, installedHash, release, cancelled]
+        }).thenOn(scheduler, [self, target, installedVersion, installedHash, release, cancelled, automatic]
                            (const Result<ExtensionPreview>& result) {
             auto* update = self ? self->findPackageUpdate(target, cancelled) : nullptr;
             if (!update) return;
@@ -1428,7 +1431,8 @@ void ExtensionDialog::startPackageUpdate(const ExtensionItem& installed, const E
                     plugin_runtime::desktopText("extensions.updateUnavailable").toStdString())));
                 return;
             }
-            if (!selection.companions.empty() || !selection.impactFingerprint.isEmpty()) {
+            if ((!automatic && selection.item.pending) || !selection.companions.empty() ||
+                !selection.impactFingerprint.isEmpty()) {
                 // 自动更新偏好不能授权额外安装包或替换当前会话中的实例。
                 self->packageOperations_.remove(target);
                 self->notifyPackageProgress();
@@ -1487,10 +1491,10 @@ void ExtensionDialog::finishPackageUpdate(const QString& id, const Result<void>&
         renderActions();
         return;
     }
-    message_ = result.hasValue() ? plugin_runtime::desktopText("extensions.changesApplied") : QString{};
+    message_.clear();
     const auto ticket = presentation_;
     QPointer<ExtensionDialog> self(this);
-    reloadItem(id);
+    reloadItem(id, result.hasValue());
     if (self && ticket == presentation_ && !result.hasValue()) {
         std::function<void()> retry;
         if (offers(Action::Update)) retry = [this] { dispatch(Action::Update); };
@@ -1669,7 +1673,7 @@ void ExtensionDialog::dispatch(Action action)
         const auto candidate = availablePackageUpdate(installed);
         if (!self || ticket != presentation_ || packageActionsBusy(action) || selectedUpdate()) return;
         if (candidate) {
-            startPackageUpdate(installed, *candidate);
+            startPackageUpdate(installed, *candidate, false);
             return;
         }
         showFailure(makeError(ErrorCode::ConfigConflict, plugin_runtime::desktopText("extensions.updateUnavailable").toStdString()), {});
@@ -1786,8 +1790,8 @@ void ExtensionDialog::submit(Action action, const QString& id, const QString& pa
                 : deletingPluginData ? plugin_runtime::desktopText("extensions.extensionUninstalledAndPluginDataDeleted")
                 : clearingWorkspaceSettings ? plugin_runtime::desktopText("extensions.extensionUninstalledAndWorkspaceSettingsCleared")
                 : removingPackage ? plugin_runtime::desktopText("extensions.extensionUninstalled")
-                                  : plugin_runtime::desktopText("extensions.changesApplied");
-            self->reloadItem(target);
+                                  : QString{};
+            self->reloadItem(target, !removingPackage && !removingWorkspaceReference);
         });
 }
 }

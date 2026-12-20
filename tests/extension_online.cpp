@@ -475,6 +475,7 @@ void runOnlineFlows()
     until("retry starts installation without another click", [&] { return installed == 2; });
     item.update.reset();
     item.pending = true;
+    item.state = "Installed 2.1.0, restart to replace the running image";
     item.actions.push_back(ExtensionAction::Restart);
     notify();
     need(!update->isEnabled(), "host inventory changes do not unlock an ongoing install");
@@ -483,6 +484,8 @@ void runOnlineFlows()
         return update->text() == "Restart" && update->isEnabled() && detailButton->text() == "Restart" &&
                detailButton->isEnabled() && !cardProgress->isVisible() && !confirm->isVisible();
     });
+    need(child<QLabel>(details, "PluginRuntimeExtensionStatus")->text() == item.state,
+         "the inventory restart state replaces generic success after installation");
     need(sections->currentWidget() != changelog && !changelogDot->isVisible(),
          "pending restart keeps the installed-version tab selected and no changelog dot");
     need(!child<QPushButton>(details, "PluginRuntimeExtensionContextAction")->isVisible(), "restart has one primary action");
@@ -682,6 +685,28 @@ void runOnlineFlows()
     pluginInstall.resolve();
     until("completed replacement clears its scope", [&] {
         return !confirm->isVisible() && !impact->isVisible() && !status->text().contains("Host diagnostics");
+    });
+    pluginDownload = Promise<ExtensionPreview>();
+    release.version = "2.5.0";
+    release.sha256 = "restart-sha";
+    item.update = ExtensionUpdate{release.version};
+    notify();
+    until("a restart-only update can be reviewed", [&] { return detailButton->text() == "Update" && detailButton->isEnabled(); });
+    detailButton->click();
+    until("restart-only update downloads", [&] { return downloads == 8; });
+    item.update->downloading = false;
+    notify();
+    auto deferred = nextVersion({});
+    deferred.pending = true;
+    deferred.state = "Takes effect after a workbench restart";
+    finishDownload(deferred);
+    until("a manual restart-only update pauses before commit", [&] {
+        return confirm->isVisible() && confirm->isEnabled() && status->text() == deferred.state;
+    });
+    need(installed == 5 && !impact->isVisible(), "restart-only update cannot use the hot replacement flow");
+    child<QPushButton>(details, "PluginRuntimeExtensionCancel")->click();
+    until("cancelling removes the prediction and leaves the installed item intact", [&] {
+        return !confirm->isVisible() && status->text() != deferred.state && installed == 5;
     });
     auto close = shell.close();
     until("clean shell shutdown", [&] { return close.isReady(); });

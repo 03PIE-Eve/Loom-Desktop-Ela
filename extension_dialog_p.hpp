@@ -79,8 +79,8 @@ private:
     void resetPresentation();
     void placeWindow();
     void showWindow();
-    void reloadItem(QString id);
-    void applyInventory(const QString& id, const std::vector<ExtensionItem>& inventory);
+    void reloadItem(QString id, bool committed = false);
+    void applyInventory(const QString& id, const std::vector<ExtensionItem>& inventory, bool committed = false);
     void previewFile(const QString& path, const QString& expectedId, const QString& legacyPlugin);
     void findGitHub(const QString& url);
     void previewGitHub(const ExtensionRelease& release);
@@ -97,7 +97,7 @@ private:
     void runAutomaticUpdates();
     const PackageOperation* selectedUpdate() const;
     PackageOperation* findPackageUpdate(const QString& id, const std::shared_ptr<std::atomic_bool>& cancelled);
-    void startPackageUpdate(const ExtensionItem& installed, const ExtensionRelease& release);
+    void startPackageUpdate(const ExtensionItem& installed, const ExtensionRelease& release, bool automatic);
     void installNextPackage();
     void finishPackageUpdate(const QString& id, const Result<void>& result);
     void rememberUpdatedChangelog(const QString& id, const QString& version);
