@@ -3,7 +3,6 @@
  */
 #include <ElaDialog.h>
 #include <ElaTheme.h>
-#include <ElaToggleSwitch.h>
 #include <ElaWindow.h>
 #include <QAbstractItemModel>
 #include <QAccessible>
@@ -183,16 +182,16 @@ struct Scene {
     QWidget* card(const QString& path = "r") const
     {
         auto home = find<QWidget>("PluginRuntimeWelcomePage");
-        for (auto item : home->findChildren<QWidget*>("PluginRuntimePluginCard"))
+        for (auto item : home->findChildren<QWidget*>("PluginRuntimeAppIcon"))
             if (item->property("PluginRuntimePluginId").toString() == "configuration:" + path)
                 return item;
         return nullptr;
     }
     /** @brief Home 周期刷新后才允许进行真实开关操作。 */
-    ElaToggleSwitch* toggle(const QString& path = "r")
+    QAction* toggle(const QString& path = "r")
     {
         until([&] { return card(path) != nullptr; });
-        auto result = card(path)->findChild<ElaToggleSwitch*>("PluginRuntimePluginPower");
+        auto result = card(path)->findChild<QAction*>("PluginRuntimePluginPower");
         CHECK(result);
         return result;
     }
@@ -330,7 +329,7 @@ void providerHomeReplace()
         return scene.card()->accessibleDescription().contains(QString::number(current.value()));
     });
     timer->stop();
-    const auto cards = scene.find<QWidget>("PluginRuntimeWelcomePage")->findChildren<QWidget*>("PluginRuntimePluginCard");
+    const auto cards = scene.find<QWidget>("PluginRuntimeWelcomePage")->findChildren<QWidget*>("PluginRuntimeAppIcon");
     CHECK(cards.size() == 1 && scene.card() == card &&
           cards.front()->property("PluginRuntimePluginId").toString() == "configuration:r");
     const auto pages = scene.shell.pages()->snapshot().value();
@@ -353,17 +352,17 @@ void home()
     // 开关先切换外观再投递操作。仅在卡片拿到本次修订后才允许下一次点击。
     const auto synced = [power](qulonglong revision, bool enabled) {
         return power->property("PluginRuntimeConfigurationRevision").toULongLong() == revision &&
-               power->isEnabled() && power->getIsToggled() == enabled;
+               power->isEnabled() && power->isChecked() == enabled;
     };
     until([&] { return synced(1, true); }, "initial enabled card");
-    QTest::mouseClick(power, Qt::LeftButton);
+    power->trigger();
     until([&] {
         auto state = scene.session->snapshot().value();
         return state.coordinator.desiredRevision == 2 && state.coordinator.running.empty() && synced(2, false);
     }, "disabled card and empty running set at revision 2");
     CHECK(scene.card() == card && scene.shell.pages()->snapshot().value().empty());
     CHECK(scene.shell.diagnostics()->snapshot().value().instances.empty());
-    QTest::mouseClick(power, Qt::LeftButton);
+    power->trigger();
     until([&] {
         auto state = scene.route->snapshot().value();
         return state.revision == 3 && !state.entries.empty() && state.entries.front().state == InstanceState::Active &&
@@ -371,7 +370,7 @@ void home()
     }, "enabled card and active instance at revision 3");
     CHECK(scene.card() == card);
     CHECK(scene.route->snapshot().value().entries.front().instance != original);
-    CHECK(scene.find<QWidget>("PluginRuntimeWelcomePage")->findChildren<QWidget*>("PluginRuntimePluginCard").size() == 1);
+    CHECK(scene.find<QWidget>("PluginRuntimeWelcomePage")->findChildren<QWidget*>("PluginRuntimeAppIcon").size() == 1);
     CHECK(scene.session->snapshot().value().store.dirty);
     CHECK(!scene.shell.management()->stop(scene.route->snapshot().value().entries.front().instance).hasValue());
     scene.close();
@@ -383,7 +382,7 @@ void disabled()
     scene.apply(
         "formatVersion: 1\nplugins: [{id: r, plugin: demo, disabled: true, children: [{id: c, plugin: demo}]}]");
     auto child = scene.toggle("r/c");
-    CHECK(child->getIsToggled());
+    CHECK(child->isChecked());
     CHECK(scene.activations == 0);
     CHECK(scene.card("r/c")->accessibleDescription().startsWith(QStringLiteral("Parent Disabled")));
     auto op = scene.shell.management()->setConfigurationEnabled("r/c", false, 1).value();
@@ -445,7 +444,7 @@ void homeStale()
     scene.apply();
     auto power = scene.toggle();
     until([&] { return power->isEnabled(); });
-    power->toggled(false);
+    power->trigger();
     auto newer = scene.session->setEnabled("r", true, 1).value();
     scene.shell.management()->refresh().value();
     wait(newer.settled);
@@ -624,7 +623,7 @@ void cardWindows()
     CHECK(dialog->windowTitle().contains("r") && !scene.find<QTableView>("PluginRuntimeInstanceTable")->isVisible());
     dialog->close();
     CHECK(dialog->isHidden() && scene.route->snapshot().value().entries.front().instance == before.instance);
-    scene.card()->findChild<QPushButton*>("PluginRuntimePluginConfigure")->click();
+    scene.card()->findChild<QAction*>("PluginRuntimePluginConfigure")->trigger();
     CHECK(dialog->isVisible());
     CHECK(scene.find<QTabWidget>("PluginRuntimeManagementTabs")->currentWidget() ==
           scene.find<QWidget>("PluginRuntimeManagementConfiguration"));
@@ -760,10 +759,10 @@ void editInstance()
     CHECK(!scene.route->addInstance("broken", "demo", "{broken:", 2).hasValue());
     CHECK(scene.route->snapshot().value().revision == 2);
     scene.toggle();
-    scene.card()->findChild<QPushButton*>("PluginRuntimePluginConfigure")->click();
+    scene.card()->findChild<QAction*>("PluginRuntimePluginConfigure")->trigger();
     auto editor = scene.find<QPlainTextEdit>("PluginRuntimePluginConfigurationEditor");
     editor->setPlainText("{\"draft\":true}");
-    scene.card("sibling")->findChild<QPushButton*>("PluginRuntimePluginConfigure")->click();
+    scene.card("sibling")->findChild<QAction*>("PluginRuntimePluginConfigure")->trigger();
     CHECK(editor->toPlainText() == "{\"draft\":true}" &&
           scene.find<QLabel>("PluginRuntimeManagementStatus")->text().contains(QStringLiteral("Apply the draft or reload the current configuration before switching entries.")));
     auto change = scene.route->setEnabled("sibling", false, 2).value();
@@ -861,12 +860,12 @@ void dialogLifetime()
     const auto id = QString::number(instance.snapshot().value().instance.value());
     QPointer<QWidget> card;
     until([&] {
-        for (auto item : scene.window->findChildren<QWidget*>("PluginRuntimePluginCard"))
+        for (auto item : scene.window->findChildren<QWidget*>("PluginRuntimeAppIcon"))
             if (item->property("PluginRuntimePluginId").toString() == id)
                 card = item;
         return !card.isNull();
     });
-    CHECK(!card->findChild<QPushButton*>("PluginRuntimePluginConfigure")->isEnabled());
+    CHECK(!card->findChild<QAction*>("PluginRuntimePluginConfigure")->isEnabled());
     QTest::mouseClick(card, Qt::LeftButton, Qt::NoModifier, QPoint(10, 10));
     auto stop = scene.find<QPushButton>("PluginRuntimeManagementStop");
     CHECK(stop->isVisible() && stop->isEnabled());

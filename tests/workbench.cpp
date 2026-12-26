@@ -14,7 +14,7 @@
 #include <ElaScrollPageArea.h>
 #include <ElaSuggestBox.h>
 #include <ElaTheme.h>
-#include <ElaToggleSwitch.h>
+#include <QAbstractButton>
 #include <ElaWindow.h>
 #include <QAction>
 #include <QApplication>
@@ -771,15 +771,15 @@ void directActivation()
     scene.close();
 }
 
-/** @brief 未绑定扩展清单的页面贡献卡片保持只读，撤销时及时清理。 */
+/** @brief 未绑定扩展清单的页面贡献图标保持只读，撤销时及时清理。 */
 void homeCards()
 {
     Scene scene;
     auto home = scene.find<QWidget>("PluginRuntimeWelcomePage");
-    auto cards = home->findChildren<ElaScrollPageArea*>("PluginRuntimePluginCard");
+    auto cards = home->findChildren<QAbstractButton*>("PluginRuntimeAppIcon");
     CHECK(cards.size() == 1);
-    QPointer<ElaScrollPageArea> card = cards.front();
-    CHECK(card->width() == 146 && card->height() == 78);
+    QPointer<QAbstractButton> card = cards.front();
+    CHECK(card->width() == 120 && card->height() == 76 + 2 * card->fontMetrics().height());
     QTest::mouseClick(card, Qt::LeftButton);
     CHECK(home->isVisible() && !scene.first->snapshot().value().current);
     scene.second->navigate().value();
@@ -794,7 +794,7 @@ void homeCards()
     CHECK(!floater);
     wait(scene.instance->stop());
     QTest::qWait(350);
-    CHECK(!card && !floater && home->findChildren<ElaScrollPageArea*>("PluginRuntimePluginCard").isEmpty());
+    CHECK(!card && !floater && home->findChildren<QAbstractButton*>("PluginRuntimeAppIcon").isEmpty());
     scene.close();
     auto parent = std::make_unique<QWidget>();
     QPointer<ElaPopularCard> reentrant = new ElaPopularCard(parent.get());
@@ -854,46 +854,40 @@ void cardAreaLifetime()
     CHECK(floater && floater->isVisible());
 }
 
-QColor instanceLampColor(const ElaToggleSwitch* power)
+/** @brief 从菜单操作读取实际状态灯的颜色。 */
+QColor instanceLampColor(const QAction* power)
 {
-    auto lamp = power->parentWidget()->findChild<QToolButton*>("PluginRuntimePluginInstanceLamp");
-    CHECK(lamp);
-    const auto image = lamp->icon().pixmap(lamp->iconSize()).toImage();
+    const auto image = power->icon().pixmap(12, 12).toImage();
     CHECK(!image.isNull() && image.hasAlphaChannel());
     const auto color = image.pixelColor(image.rect().center());
     CHECK(color.alpha() == 255 && image.pixelColor(0, 0).alpha() == 0);
     return color;
 }
 
-/** @brief 左右开关刷新不发请求，停止/加载及失败重试不切换页签，连续点击只接受一次。 */
+/** @brief 刷新不发请求，停止、加载及失败重试不切换页签，连续操作只接受一次。 */
 void homePower()
 {
     Scene scene;
     scene.shell.management()->attach(scene.kernel).value();
     const auto original = scene.instance->snapshot().value().instance;
     auto home = scene.find<QWidget>("PluginRuntimeWelcomePage");
-    QPointer<ElaToggleSwitch> button = scene.find<ElaToggleSwitch>("PluginRuntimePluginPower");
-    until([&] { return button && button->isEnabled() && button->getIsToggled(); });
+    QPointer<QAction> button = scene.find<QAction>("PluginRuntimePluginPower");
+    until([&] { return button && button->isEnabled() && button->isChecked(); });
     const auto running = instanceLampColor(button);
     CHECK(running.green() > running.red() && running.green() > running.blue());
-    // 同一输入窗口连续派发真实按下/释放，避免 QTest 内部 qWait 在点击间推进整个 remount。
-    auto click = [](const QPointer<ElaToggleSwitch>& target) {
-        CHECK(target && target->isEnabled());
-        const QPointF point(target->rect().center());
-        QMouseEvent press(QEvent::MouseButtonPress, point, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-        QCoreApplication::sendEvent(target, &press);
+    // 同轮连续触发，避免处理事件时推进整个重新挂载。
+    auto click = [](const QPointer<QAction>& target) {
         CHECK(target);
-        QMouseEvent release(QEvent::MouseButtonRelease, point, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-        QCoreApplication::sendEvent(target, &release);
+        target->trigger();
     };
     CHECK(scene.shell.diagnostics()->snapshot().value().operations.empty());
     click(button);
     click(button);
     CHECK(home->isVisible());
-    until([&] { return button && button->isEnabled() && !button->getIsToggled(); });
+    until([&] { return button && button->isEnabled() && !button->isChecked(); });
     CHECK(scene.shell.diagnostics()->snapshot().value().operations.size() == 1);
     CHECK(scene.instance->snapshot().value().state == InstanceState::Disposed &&
-          button->accessibleName() == QStringLiteral("Load Plugin"));
+          button->text() == QStringLiteral("Load Plugin"));
     const auto stopped = instanceLampColor(button);
     const auto stoppedChannels = {stopped.red(), stopped.green(), stopped.blue()};
     CHECK(std::max(stoppedChannels) - std::min(stoppedChannels) <= 4);
@@ -906,8 +900,8 @@ void homePower()
     // 新身份重建卡片后旧按钮合法销毁，不能继续等待旧按钮的短暂禁用状态。
     until([&] { return !button; });
     until([&] {
-        auto current = scene.find<ElaToggleSwitch>("PluginRuntimePluginPower");
-        return current->isEnabled() && current->getIsToggled();
+        auto current = scene.find<QAction>("PluginRuntimePluginPower");
+        return current->isEnabled() && current->isChecked();
     });
     CHECK(scene.shell.diagnostics()->snapshot().value().operations.size() == 2);
     CHECK(home->isVisible() && scene.find<QTabBar>("PluginRuntimePageTabs")->count() == 1);
@@ -924,14 +918,14 @@ void homePower()
     auto failed = scene.kernel->mount(runtime).value();
     wait(failed.operation().value().target);
     const auto id = QString::number(failed.snapshot().value().instance.value());
-    QPointer<ElaToggleSwitch> retry;
+    QPointer<QAction> retry;
     until([&] {
-        for (auto card : home->findChildren<QWidget*>("PluginRuntimePluginCard"))
+        for (auto card : home->findChildren<QWidget*>("PluginRuntimeAppIcon"))
             if (card->property("PluginRuntimePluginId").toString() == id)
-                retry = card->findChild<ElaToggleSwitch*>("PluginRuntimePluginPower");
+                retry = card->findChild<QAction*>("PluginRuntimePluginPower");
         return retry && retry->isEnabled();
     });
-    CHECK(retry->accessibleName() == QStringLiteral("Retry Loading"));
+    CHECK(retry->text() == QStringLiteral("Retry Loading"));
     const auto error = instanceLampColor(retry);
     CHECK(error.red() > error.green() && error.red() > error.blue());
     click(retry);
@@ -940,7 +934,7 @@ void homePower()
     scene.close();
 }
 
-/** @brief 挂载在途时开关显示实际已加载状态，不能把 busy 的不可停止误作关闭。 */
+/** @brief 挂载在途时菜单保持已加载状态，不允许再次触发。 */
 void homePowerBusy()
 {
     Scene scene;
@@ -960,20 +954,20 @@ void homePowerBusy()
     until([&] { return scene.shell.diagnostics()->snapshot().value().operations.back().previousInstance == original; });
     const auto current = scene.shell.diagnostics()->snapshot().value().operations.back().instance;
     auto home = scene.find<QWidget>("PluginRuntimeWelcomePage");
-    QPointer<ElaToggleSwitch> toggle;
+    QPointer<QAction> toggle;
     until([&] {
-        for (auto card : home->findChildren<QWidget*>("PluginRuntimePluginCard"))
+        for (auto card : home->findChildren<QWidget*>("PluginRuntimeAppIcon"))
             if (card->property("PluginRuntimePluginId").toString() == QString::number(current.value()))
-                toggle = card->findChild<ElaToggleSwitch*>("PluginRuntimePluginPower");
+                toggle = card->findChild<QAction*>("PluginRuntimePluginPower");
         return toggle && !toggle->isEnabled();
     });
     CHECK(scene.kernel->findInstance(current).value().snapshot().value().state == InstanceState::Loading);
-    CHECK(toggle->getIsToggled());
+    CHECK(toggle->isChecked());
     const auto loading = instanceLampColor(toggle);
     CHECK(loading.blue() > loading.red() && loading.blue() > loading.green());
     gate.resolve();
     until([&] { return toggle && toggle->isEnabled(); });
-    CHECK(toggle->getIsToggled() && scene.shell.diagnostics()->snapshot().value().operations.size() == 2);
+    CHECK(toggle->isChecked() && scene.shell.diagnostics()->snapshot().value().operations.size() == 2);
     scene.close();
 }
 
@@ -981,22 +975,12 @@ void homePowerBusy()
 void homeRefreshReentry()
 {
     Scene scene;
-    auto card = scene.find<ElaToggleSwitch>("PluginRuntimePluginPower");
+    auto card = scene.find<QAction>("PluginRuntimePluginPower");
     scene.shell.management()->attach(scene.kernel).value();
     bool entered = false, retained = false;
     std::optional<Task<void>> closing;
-    /** @brief 观察刷新触发的启用变化，关闭可重入但不能提前销毁当前控件写入栈。 */
-    struct EnabledProbe final : QObject {
-        std::function<void()> callback;
-        /** @brief 开关快照同步屏蔽 toggled，仅通过真实 Qt 状态事件触发重入探针。 */
-        bool eventFilter(QObject* watched, QEvent* event) override
-        {
-            if (event->type() == QEvent::EnabledChange)
-                callback();
-            return QObject::eventFilter(watched, event);
-        }
-    } probe;
-    probe.callback = [&] {
+    // 观察菜单操作的真实刷新，验证重入关闭保留当前写入栈。
+    QObject::connect(card, &QAction::changed, card, [&] {
         if (entered)
             return;
         entered = true;
@@ -1005,8 +989,7 @@ void homeRefreshReentry()
         QTimer::singleShot(60, &nested, &QEventLoop::quit);
         nested.exec();
         retained = scene.window && !closing->isReady();
-    };
-    card->installEventFilter(&probe);
+    });
     QTest::qWait(750);
     CHECK(entered && retained && closing);
     wait(*closing);

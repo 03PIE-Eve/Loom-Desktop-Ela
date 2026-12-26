@@ -208,10 +208,13 @@ void userSettingsFile()
     const auto apps = scene.find<QAction>("PluginRuntimeAppLayout");
     const QJsonObject folders{{QStringLiteral("Example"), QJsonArray{"one", "two"}}};
     apps->setData(folders);
-    apps->trigger();
+    const auto order = scene.find<QAction>("PluginRuntimeAppOrder");
+    const QStringList arranged{"two", "one"};
+    order->setData(arranged);
     until([&] {
         const auto saved = read(path);
-        return saved.value("extensions.layout").toString() == "apps" &&
+        return !saved.contains("extensions.layout") &&
+               saved.value("extensions.appOrder").toArray() == QJsonArray::fromStringList(arranged) &&
                saved.value("extensions.folders").toObject() == folders;
     });
     CHECK(read(path).value("vendor.option").toBool());
@@ -219,14 +222,16 @@ void userSettingsFile()
     until([&] { return width->value() == 315 && eTheme->getThemeMode() == ElaThemeType::Dark; });
     CHECK(scene.find<QComboBox>("PluginRuntimeOutputTarget")->currentData().toString() == "configured/test-source");
     CHECK(oldest->isChecked() && !original->isChecked());
-    CHECK(!apps->isChecked() && apps->data().toJsonObject().isEmpty());
+    CHECK(!apps->isCheckable() && apps->data().toJsonObject().isEmpty() && order->data().toStringList().isEmpty());
 
     auto configured = read(path);
     auto restore = configured;
-    restore.insert("extensions.layout", "apps");
+    restore.insert("extensions.layout", "cards");
+    restore.insert("extensions.appOrder", QJsonArray::fromStringList(arranged));
     restore.insert("extensions.folders", folders);
     replaceSettings(path, QJsonDocument(restore).toJson());
-    until([&] { return apps->isChecked() && apps->data().toJsonObject() == folders; });
+    until([&] { return !apps->isCheckable() && apps->data().toJsonObject() == folders &&
+                       order->data().toStringList() == arranged; });
     configured.insert("workbench.wallpaper", directory.filePath("missing.png"));
     auto clearWallpaper = scene.find<QAbstractButton>("PluginRuntimeResetBackground");
     for (auto reset : {clearWallpaper, scene.find<QAbstractButton>("PluginRuntimeSettingsReset")}) {
@@ -787,16 +792,16 @@ void states()
         CHECK(!table->model()->index(row, 2).data(Qt::DecorationRole).value<QIcon>().isNull());
         CHECK(!table->model()->index(row, 2).data(Qt::AccessibleDescriptionRole).toString().isEmpty());
     }
-    until([&] { return scene.window->findChildren<QWidget*>("PluginRuntimePluginCard").size() == 3; });
+    until([&] { return scene.window->findChildren<QWidget*>("PluginRuntimeAppIcon").size() == 3; });
     CHECK(!scene.find<ElaText>("PluginRuntimeHomeEmpty")->isVisible());
-    const auto originalCards = scene.window->findChildren<QWidget*>("PluginRuntimePluginCard");
-    for (auto card : scene.window->findChildren<QWidget*>("PluginRuntimePluginCard")) {
+    const auto originalCards = scene.window->findChildren<QWidget*>("PluginRuntimeAppIcon");
+    for (auto card : scene.window->findChildren<QWidget*>("PluginRuntimeAppIcon")) {
         CHECK(!card->accessibleDescription().isEmpty() && !card->toolTip().isEmpty());
         CHECK(card->font().family() == QApplication::font().family());
     }
     CHECK(QApplication::font().family() == "Microsoft YaHei");
     eTheme->setThemeMode(ElaThemeType::Dark);
-    const auto refreshedCards = scene.window->findChildren<QWidget*>("PluginRuntimePluginCard");
+    const auto refreshedCards = scene.window->findChildren<QWidget*>("PluginRuntimeAppIcon");
     CHECK(originalCards.size() == refreshedCards.size());
     for (int index = 0; index < originalCards.size(); ++index)
         CHECK(originalCards[index] == refreshedCards[index]);
@@ -823,7 +828,7 @@ void showcase()
     auto instance = scene.kernel->mount(live).value();
     until([&] { return instance.ready().isReady(); });
     scene.shell.management()->refresh().value();
-    until([&] { return scene.window->findChildren<QWidget*>("PluginRuntimePluginCard").size() == 1; });
+    until([&] { return scene.window->findChildren<QWidget*>("PluginRuntimeAppIcon").size() == 1; });
     for (auto theme : {ElaThemeType::Light, ElaThemeType::Dark}) {
         eTheme->setThemeMode(theme);
         for (const auto& action : {"PluginRuntimeOpenHome", "PluginRuntimeOpenPlugins", "PluginRuntimeOpenSettings", "PluginRuntimeOpenAbout"}) {
@@ -1369,7 +1374,7 @@ void settingsAppearance()
         CHECK(surface.pixelColor(2, bottom).alpha() == 0);
         CHECK(surface.pixelColor(surface.width() - 3, bottom).alpha() == 0);
         CHECK(surface.pixelColor(surface.width() / 2, bottom).alpha() > 0);
-        QColor quickOpenFill, cardActionFill;
+        QColor quickOpenFill, tileFill;
         const auto buttonColor = [&](QWidget* button, const QPixmap& image) {
             const auto point = button->mapTo(scene.window, QPoint(button->width() - 5, button->height() / 2));
             return image.toImage().pixelColor(point * image.devicePixelRatio());
@@ -1399,18 +1404,18 @@ void settingsAppearance()
             if (scene.window->property("PluginRuntimeWallpaperVisible").toBool() && path != picture) {
                 scene.find<QAction>("PluginRuntimeOpenHome")->trigger();
                 auto quick = scene.find<QToolButton>("PluginRuntimeCommandCenterButton");
-                // 夹具仅注册独立实例，卡片右侧展示配置操作。
-                auto configure = scene.find<QPushButton>("PluginRuntimePluginConfigure");
-                until([&] { return quick->isVisible() && configure->isVisible(); });
+                // 图标边缘应透出同一张壁纸，正文和标题不铺独立的矩形背景。
+                auto tile = scene.find<QAbstractButton>("PluginRuntimeAppIcon");
+                until([&] { return quick->isVisible() && tile->isVisible(); });
                 const auto image = scene.window->grab();
                 const auto quickColor = buttonColor(quick, image);
-                const auto configureColor = buttonColor(configure, image);
+                const auto tileColor = buttonColor(tile, image);
                 if (extension == "png") {
                     quickOpenFill = quickColor;
-                    cardActionFill = configureColor;
+                    tileFill = tileColor;
                 } else {
                     CHECK(quickColor.red() > quickOpenFill.red() && quickColor.blue() < quickOpenFill.blue());
-                    CHECK(configureColor.red() > cardActionFill.red() && configureColor.blue() < cardActionFill.blue());
+                    CHECK(tileColor.red() > tileFill.red() && tileColor.blue() < tileFill.blue());
                 }
                 scene.settings();
             }

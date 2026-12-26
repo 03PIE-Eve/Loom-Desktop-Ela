@@ -2,6 +2,8 @@
  * @brief 验证扩展卡片、详情、换版审阅与桌面选择。
  */
 #include "ela_shell_p.hpp"
+#include "extension_apps_p.hpp"
+#include "app_actions.hpp"
 #include <plugin_runtime/ui/extensions.hpp>
 #include <ElaFocusAppearance.h>
 #include <ElaPushButton.h>
@@ -70,9 +72,10 @@ template <class T> T* child(QWidget* root, const char* id)
 
 QWidget* card(QWidget* home, const QString& moduleId)
 {
-    for (auto candidate : home->findChildren<QWidget*>("PluginRuntimePluginCard"))
-        if (candidate->property("PluginRuntimeExtensionId").toString() == moduleId && candidate->isVisible())
-            return candidate;
+    for (const auto* type : {"PluginRuntimeAppIcon", "PluginRuntimePluginCard"})
+        for (auto candidate : home->findChildren<QWidget*>(type))
+            if (candidate->property("PluginRuntimeExtensionId").toString() == moduleId && candidate->isVisible())
+                return candidate;
     return nullptr;
 }
 
@@ -375,14 +378,11 @@ void checkUpdatedChangelogAcrossRestart(const std::shared_ptr<qt::QtScheduler>& 
         expect("relaunch projects the active update on its card", [&] { return changelogDot()->isVisible(); });
         require(!visibleDetails(), "a single unread update does not open a window after startup");
         const auto extension = languageCard();
-        const auto icon = child<QLabel>(extension, "PluginRuntimePluginIcon");
-        const auto artwork = icon->pixmap(Qt::ReturnByValue);
-        const auto scale = icon->devicePixelRatioF();
-        const auto expectedPixels = icon->size() * scale;
+        const auto scale = extension->devicePixelRatioF();
+        const auto artwork = plugin_runtime::ui::detail::extensionArtwork(item.id, item.icon, 54, scale);
+        const auto expectedPixels = QSize(54, 54) * scale;
         require(qFuzzyCompare(artwork.devicePixelRatio(), scale) && artwork.size() == expectedPixels,
-                qPrintable(QStringLiteral("card icon has %1x%2 pixels at DPR %3; expected %4x%5 at DPR %6")
-                    .arg(artwork.width()).arg(artwork.height()).arg(artwork.devicePixelRatio())
-                    .arg(expectedPixels.width()).arg(expectedPixels.height()).arg(scale)));
+                "fallback artwork fills a 54 pixel square at the device scale");
         const QColor packageColor("#b5347f");
         QImage packageArtwork(192, 96, QImage::Format_ARGB32);
         packageArtwork.fill(packageColor);
@@ -392,18 +392,18 @@ void checkUpdatedChangelogAcrossRestart(const std::shared_ptr<qt::QtScheduler>& 
         require(bool(refreshArtwork), "package artwork inventory observer");
         (*refreshArtwork)();
         expect("real PNG retains aspect ratio and color at the device scale", [&] {
-            const auto package = icon->pixmap(Qt::ReturnByValue);
-            return qFuzzyCompare(package.devicePixelRatio(), scale) &&
-                   package.size() == QSize(expectedPixels.width(), expectedPixels.height() / 2) &&
-                   package.toImage().pixelColor(package.rect().center()) == packageColor;
+            const auto package = extension->grab();
+            const auto pixel = [&](int x, int y) { return package.toImage().pixelColor(QPoint(x, y) * scale); };
+            return qFuzzyCompare(package.devicePixelRatio(), scale) && package.size() == extension->size() * scale &&
+                   pixel(60, 38) == packageColor && pixel(36, 38) == packageColor &&
+                   pixel(60, 19) != packageColor && pixel(60, 57) != packageColor;
         });
         const auto badge = changelogDot();
-        const auto iconBounds = boundsIn(extension, icon);
+        const QRect iconBounds((extension->width() - 54) / 2, 11, 54, 54);
         const auto badgeBounds = boundsIn(extension, badge);
-        require(iconBounds.contains(badgeBounds) && badgeBounds.center().x() > iconBounds.center().x() &&
-                badgeBounds.center().y() < iconBounds.center().y() &&
-                badgeBounds.right() < boundsIn(extension, child<QLabel>(extension, "PluginRuntimePluginTitle")).left(),
-                "unread badge stays beside the icon in its upper-right corner, outside the title row");
+        require(iconBounds.intersects(badgeBounds) && badgeBounds.center().x() < iconBounds.center().x() &&
+                badgeBounds.center().y() < iconBounds.center().y() && extension->rect().contains(badgeBounds),
+                "unread badge stays at the upper left, away from status and title");
         require(!qobject_cast<QAbstractButton*>(badge), "unread badge has no separate button action");
         require(extension->grab().save(QCoreApplication::applicationDirPath() + "/extension-unread-card-" +
                                       QString::number(qRound(extension->devicePixelRatioF() * 100)) + ".png"),
@@ -436,12 +436,12 @@ void checkUpdatedChangelogAcrossRestart(const std::shared_ptr<qt::QtScheduler>& 
         expect("detected release auto-updates while closed and restores manual action on failure", [&] {
             const auto extension = card(home, item.id);
             return extension && downloads == 2 && installations == 2 && !visibleDetails() &&
-                child<QPushButton>(extension, "PluginRuntimePluginPackage")->isEnabled();
+                appAction(extension, ExtensionAction::Update);
         });
         (*refresh)();
         QTest::qWait(20);
         require(downloads == 2, "the same failed release does not loop");
-        child<QPushButton>(card(home, item.id), "PluginRuntimePluginPackage")->click();
+        require(triggerAppAction(card(home, item.id), ExtensionAction::Update), "manual update available");
         expect("manual retry still installs the same release", [&] {
             const auto details = visibleDetails();
             if (!details) return false;
@@ -632,7 +632,7 @@ void extensionDetails()
                     "the initial checkbox state must not start a position animation");
     };
     expect("home receives the installed desktop on startup", [&] { return card(home, desktop.id) != nullptr; });
-    checkInitialSwitch(child<ElaToggleSwitch>(card(home, desktop.id), "PluginRuntimePluginActivation"));
+    require(!appAction(card(home, desktop.id), ExtensionAction::Uninstall), "protected desktop stays installed");
     window->activateWindow();
     expect("activate workbench", [&] { return window->isActiveWindow(); });
     child<QAction>(window, "PluginRuntimeOpenSettings")->trigger();
@@ -712,7 +712,7 @@ void extensionDetails()
         return search->isVisible() && search->width() > 90 && installBanner->isVisible() &&
                magnifier->isChecked() && !localInstall->isVisible();
     });
-    const auto cardSize = card(home, desktop.id)->size();
+    const QSize cardSize(146, 78);
     categoryView->setChecked(true);
     expect("not installed shows an install card with both sources", [&] {
         return installCard->isVisible() && installCard->size() == cardSize &&
@@ -779,11 +779,8 @@ void extensionDetails()
 
     auto editorCard = card(home, business.id);
     auto desktopCard = card(home, desktop.id);
-    for (const auto* id : {"PluginRuntimePluginActivation", "PluginRuntimePluginPackage"}) {
-        const auto builtInAction = child<QWidget>(desktopCard, id);
-        const auto businessAction = child<QWidget>(editorCard, id);
-        require(builtInAction->isVisible() && !builtInAction->isEnabled() &&
-                businessAction->isVisible() && businessAction->isEnabled(), id);
+    for (const auto type : {ExtensionAction::Disable, ExtensionAction::Uninstall}) {
+        require(!appAction(desktopCard, type) && appAction(editorCard, type), "only business actions are available");
     }
     {
         const auto refresh = observer.lock();
@@ -795,83 +792,52 @@ void extensionDetails()
         installed.name = longTitle;
         installed.state = longStatus;
         (*refresh)();
-        expect("extension cards keep equal sizes and align text and actions with long rows", [&] {
-            if (desktopCard->size() != editorCard->size()) return false;
-            for (const auto* row : {"PluginRuntimePluginTitle", "PluginRuntimePluginPackage", "PluginRuntimePluginActivation"}) {
-                if (child<QWidget>(desktopCard, row)->mapTo(desktopCard, QPoint{}).y() !=
-                    child<QWidget>(editorCard, row)->mapTo(editorCard, QPoint{}).y()) return false;
-            }
-            return true;
+        expect("extension icons keep equal sizes and long titles remain accessible", [&] {
+            return desktopCard->size() == editorCard->size() && editorCard->accessibleName() == longTitle &&
+                   editorCard->accessibleDescription().contains(longStatus) &&
+                   editorCard->toolTip().contains(longStatus.toHtmlEscaped().replace("\n", "<br>"));
         });
-        const auto cardTitle = child<QLabel>(editorCard, "PluginRuntimePluginTitle");
-        const auto fitsOneLine = [](QLabel* label, const QString& original) {
-            return !label->wordWrap() && label->text().size() < original.size() &&
-                   label->fontMetrics().horizontalAdvance(label->text()) <= label->contentsRect().width() &&
-                   label->accessibleName() == original;
-        };
-        require(fitsOneLine(cardTitle, longTitle) && editorCard->accessibleDescription().contains(longStatus) &&
-                editorCard->toolTip().contains(longStatus.toHtmlEscaped()),
-                "long rows are elided on one line with full accessible and hover text");
         require(desktopCard->toolTip().contains(QStringLiteral("PluginRuntime · 1.0")) &&
                 desktopCard->accessibleDescription().contains(QStringLiteral("Loom Installation")),
-                "publisher and version lead the card metadata while the source remains accessible");
-        QImage outline(desktopCard->size(), QImage::Format_ARGB32_Premultiplied);
+                "publisher, version and source remain accessible");
+        QImage outline(editorCard->size(), QImage::Format_ARGB32_Premultiplied);
         outline.fill(Qt::transparent);
-        desktopCard->render(&outline, {}, {}, QWidget::RenderFlags{});
-        require(outline.pixelColor(1, 1).alpha() == 0 && outline.pixelColor(outline.width() / 2, 1).alpha() > 0,
-                "card outline retains its rounded corner");
+        editorCard->render(&outline, {}, {}, QWidget::RenderFlags{});
+        require(outline.pixelColor(1, 1).alpha() == 0 && outline.pixelColor(outline.width() / 2, 38).alpha() > 0,
+                "the app has transparent margins and visible artwork");
         installed.name = business.name;
         installed.state = business.state;
         (*refresh)();
     }
     {
-        const auto activationOnCard = child<ElaToggleSwitch>(editorCard, "PluginRuntimePluginActivation");
-        const auto accessibility = QAccessible::queryAccessibleInterface(activationOnCard);
-        require(activationOnCard->accessibleName().endsWith(QStringLiteral("Enable")) &&
-                activationOnCard->toolTip() == QStringLiteral("Disable") && activationOnCard->getIsToggled() &&
-                accessibility && accessibility->state().checkable && accessibility->state().checked,
-                "mixed card displays a checked and accessible switch");
+        const auto accessibility = QAccessible::queryAccessibleInterface(editorCard);
+        require(accessibility && accessibility->role() == QAccessible::Button &&
+                accessibility->text(QAccessible::Name) == business.name, "each installed app is an accessible button");
+        require(appAction(editorCard, ExtensionAction::Enable) && appAction(editorCard, ExtensionAction::Disable),
+                "mixed enablement offers both choices");
         window->activateWindow();
-        if (auto scroll = home->findChild<QScrollArea*>()) scroll->ensureWidgetVisible(activationOnCard);
-        const auto center = activationOnCard->rect().center();
-        expect("home activation control is visible and ready for input", [&] {
-            return window->isActiveWindow() && activationOnCard->visibleRegion().contains(center);
+        if (auto scroll = home->findChild<QScrollArea*>()) scroll->ensureWidgetVisible(editorCard);
+        expect("home app is ready for input", [&] {
+            return window->isActiveWindow() && editorCard->visibleRegion().contains(editorCard->rect().center());
         });
-        const auto thumbPosition = [activationOnCard] { return activationOnCard->property("circleCenterX").toReal(); };
-        const qreal left = activationOnCard->height() / 2;
-        const qreal right = activationOnCard->width() - left - 2;
-        expect("checked card switch has reached its right endpoint", [&] { return qFuzzyCompare(thumbPosition(), right); });
-        QTest::mouseClick(window->windowHandle(), Qt::LeftButton, Qt::NoModifier,
-                          activationOnCard->mapTo(window, center));
+        require(triggerAppAction(editorCard, ExtensionAction::Disable), "home has disable action");
         expect("home disables an extension directly", [&] { return disables == 1 && !visibleDetails(); });
-        require(activationOnCard->getIsToggled() && qFuzzyCompare(thumbPosition(), right),
-                "submitting keeps the confirmed state and thumb position");
+        require(editorCard->accessibleDescription().startsWith(business.state), "preserve confirmed state until completion");
         disabled.resolve();
-        expect("home turns off the same switch after disabling", [&] {
-            return !visibleDetails() && activationOnCard->isVisible() && activationOnCard->isEnabled() &&
-                activationOnCard->toolTip() == QStringLiteral("Enable") && !activationOnCard->getIsToggled() &&
-                editorCard->accessibleDescription().startsWith(QStringLiteral("Disabled in this workspace"));
+        expect("home reflects confirmed changes on the same app", [&] {
+            return !visibleDetails() && editorCard->isVisible() && editorCard->isEnabled() &&
+                editorCard->accessibleDescription().startsWith(QStringLiteral("Disabled in this workspace")) &&
+                appAction(editorCard, ExtensionAction::Enable) && !appAction(editorCard, ExtensionAction::Disable);
         });
-        const auto positionAnimation = [activationOnCard]() -> QPropertyAnimation* {
-            for (auto animation : activationOnCard->findChildren<QPropertyAnimation*>())
-                if (animation->propertyName() == "circleCenterX" && animation->state() == QAbstractAnimation::Running)
-                    return animation;
-            return nullptr;
-        };
-        const auto slide = positionAnimation();
-        require(slide && qFuzzyCompare(slide->startValue().toReal(), right), "confirmed switch animates from its right endpoint");
-        slide->setCurrentTime(slide->duration() / 2);
-        const auto midway = thumbPosition();
-        require(midway > left && midway < right, "confirmed switch animation visits an intermediate position");
         // Restore the mixed inventory so the details dropdown can exercise the same host action.
         disabled = Promise<void>{};
         inventory.back() = business;
         const auto refresh = observer.lock();
         require(bool(refresh), "inventory observer active");
         (*refresh)();
-        const auto reverse = positionAnimation();
-        require(reverse && qFuzzyCompare(reverse->startValue().toReal(), midway) && qFuzzyCompare(thumbPosition(), midway),
-                "an inventory reversal starts from the visible position");
+        expect("restoring the inventory restores both menu actions", [&] {
+            return appAction(editorCard, ExtensionAction::Enable) && appAction(editorCard, ExtensionAction::Disable);
+        });
     }
     window->activateWindow();
     expect("return focus to workbench", [&] { return window->isActiveWindow(); });
@@ -1139,11 +1105,9 @@ void extensionDetails()
                card(home, business.id) && !card(home, desktop.id);
     });
     search->clear();
-    const auto uninstallOnCard = child<QAbstractButton>(card(home, business.id), "PluginRuntimePluginPackage");
-    require(uninstallOnCard->isVisible() && uninstallOnCard->isEnabled() &&
-            uninstallOnCard->text() == QStringLiteral("Uninstall") &&
-            buttonEmphasis(uninstallOnCard, false), "home exposes the standard uninstall label");
-    QTest::mouseClick(uninstallOnCard, Qt::LeftButton);
+    const auto uninstallOnCard = appAction(card(home, business.id), ExtensionAction::Uninstall);
+    require(uninstallOnCard && uninstallOnCard->text() == QStringLiteral("Uninstall"), "home uninstall label");
+    uninstallOnCard->trigger();
     expect("home opens the existing uninstall confirmation", [&] { return visibleDetails() && confirm->isVisible(); });
     checkConfirmation(dialog, QStringLiteral("Confirm Uninstall"));
     require(!child<QPushButton>(dialog, "PluginRuntimeExtensionUninstallAndClearSettings")->isVisible() &&
@@ -1325,10 +1289,9 @@ void extensionDetails()
     inventory.push_back(broken);
     if (const auto changed = observer.lock()) (*changed)();
     expect("damaged package is shown on home", [&] { return card(home, business.id); });
-    auto* uninstallBroken = child<QPushButton>(card(home, business.id), "PluginRuntimePluginRemove");
-    require(uninstallBroken->isVisible() && uninstallBroken->isEnabled() &&
-            uninstallBroken->text() == QStringLiteral("Uninstall"), "damaged packages remain uninstallable");
-    QTest::mouseClick(uninstallBroken, Qt::LeftButton);
+    auto* uninstallBroken = appAction(card(home, business.id), ExtensionAction::Uninstall);
+    require(uninstallBroken && uninstallBroken->text() == QStringLiteral("Uninstall"), "damaged packages remain uninstallable");
+    uninstallBroken->trigger();
     expect("damaged uninstall opens its review", [&] { return visibleDetails() && confirm->isVisible(); });
     checkConfirmation(visibleDetails(), QStringLiteral("Uninstall and Keep Settings"));
     auto* clearBroken = child<QPushButton>(visibleDetails(), "PluginRuntimeExtensionUninstallAndClearSettings");
@@ -1430,18 +1393,16 @@ void extensionDetails()
     });
     checkHeaderControls(dialog);
     QTest::keyClick(primary, Qt::Key_Space);
-    expect("selected language turns on the switch in both views", [&] {
-        const auto languageCard = card(home, language.id);
-        const auto activation = languageCard ? child<ElaToggleSwitch>(languageCard, "PluginRuntimePluginActivation") : nullptr;
-        return activation && primary->toolTip() == QStringLiteral("Disable") &&
-            primary->getIsToggled() && activation->getIsToggled();
+    expect("selected language offers disable in both views", [&] {
+        return primary->toolTip() == QStringLiteral("Disable") && primary->getIsToggled() &&
+            appAction(card(home, language.id), ExtensionAction::Disable);
     });
     require(child<QTextEdit>(dialog, "PluginRuntimeExtensionSource")->toPlainText() == "User Installation" &&
             child<QTextEdit>(dialog, "PluginRuntimeExtensionEnablement")->toPlainText() == "Enabled" &&
             child<QTextEdit>(dialog, "PluginRuntimeExtensionDefaultSelection")->toPlainText() == "Default" &&
             child<QTextEdit>(dialog, "PluginRuntimeExtensionCurrentSelection")->isHidden(),
             "selecting a user language changes the next launch while preserving this run");
-    auto* cardGrid = child<QWidget>(home, "PluginRuntimePluginCards");
+    auto* cardGrid = child<QWidget>(home, "PluginRuntimeExtensionApps");
     const QPointer<QLayout> originalFlow = cardGrid->layout();
     const QPointer<QWidget> retainedDesktop = card(home, desktop.id);
     require(originalFlow && retainedDesktop, "the installed desktop shares the language card layout");
@@ -1472,8 +1433,8 @@ void extensionDetails()
             child<QLabel>(dialog, "PluginRuntimeExtensionStatus")->text().contains("Restart Loom");
     });
 
-    require(!originalFlow && cardGrid->layout() && cardGrid->layout()->count() == initialCount - 1,
-            "removing a card releases the old layout and its geometry cache");
+    require(originalFlow && originalFlow == cardGrid->layout() && cardGrid->layout()->count() == initialCount - 1,
+            "removing an icon updates the same grid");
     require(retainedDesktop && retainedDesktop == card(home, desktop.id) && desktopIndex >= 0 &&
             cardGrid->layout()->indexOf(retainedDesktop) == desktopIndex, "retained cards keep their widgets and order");
 
@@ -1511,9 +1472,8 @@ void extensionDetails()
         (*refresh)();
     }
     expect("missing package uses install on the same card and detail controls", [&] {
-        const auto packageOnCard = child<QAbstractButton>(card(home, userDesktop.id), "PluginRuntimePluginPackage");
-        return packageOnCard->isVisible() && packageOnCard->isEnabled() &&
-            packageOnCard->text() == QStringLiteral("Install") && uninstall->isEnabled() &&
+        const auto packageOnCard = appAction(card(home, userDesktop.id), ExtensionAction::Install);
+        return packageOnCard && packageOnCard->text() == QStringLiteral("Install") && uninstall->isEnabled() &&
             uninstall->text() == QStringLiteral("Install");
     });
 

@@ -182,7 +182,7 @@ void held()
     QTest::keyClicks(edit, "candidate");
     CHECK(results->isVisible() && results->model()->rowCount() == 0);
     QTest::keyClick(edit, Qt::Key_Return);
-    CHECK(tabs->count() == tabsBefore && scene.window->findChildren<QWidget*>("PluginRuntimePluginCard").empty());
+    CHECK(tabs->count() == tabsBefore && scene.window->findChildren<QWidget*>("PluginRuntimeAppIcon").empty());
     QTest::keyClick(edit, Qt::Key_Escape);
     auto normal = take(scene.kernel->mount(registered(scene, ordinary, "ordinary")));
     CHECK(wait(normal.ready(), scene.scheduler)->hasValue());
@@ -351,10 +351,10 @@ void home()
     auto group = take(scene.kernel->holdPublication());
     auto held = take(scene.kernel->mountHeld(group, definition));
     CHECK(wait(held.ready(), scene.scheduler)->hasValue());
-    until([&] { return scene.window->findChildren<QWidget*>("PluginRuntimePluginCard").size() == 1; });
+    until([&] { return scene.window->findChildren<QWidget*>("PluginRuntimeAppIcon").size() == 1; });
     CHECK(take(scene.shell.diagnostics()->snapshot()).instances.size() == 2);
     take(group.commit());
-    until([&] { return scene.window->findChildren<QWidget*>("PluginRuntimePluginCard").size() == 2; });
+    until([&] { return scene.window->findChildren<QWidget*>("PluginRuntimeAppIcon").size() == 2; });
     scene.close();
 }
 void dialog()
