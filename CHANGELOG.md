@@ -1,5 +1,12 @@
 # Ela Desktop
 
+## 2.2.10
+
+- Open installed extensions from one app grid. Drag to an edge to reorder or to the center to create or join a folder. Use arrow keys to navigate and Ctrl with an arrow key to reorder.
+- Right-click, long-press or press Shift+F10 for available actions. Keep package confirmation, instance selection, update progress and restart checks.
+- Match Not Installed cards to the 146 × 78 import tile. Use one rounded hover background across the icon and title in both views.
+- Keep existing folders and save manual order separately from installation time. Search temporarily shows individual apps and suspends dragging.
+
 ## 2.2.9
 
 - Add an optional app grid and folders on Start. Keep the original cards, search, sorting and installation controls.

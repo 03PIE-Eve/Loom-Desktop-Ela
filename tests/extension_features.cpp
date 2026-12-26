@@ -54,7 +54,8 @@ QWidget* details()
 }
 QWidget* openDetails(QWidget* home, const QString& id)
 {
-    for (auto card : home->findChildren<QWidget*>("PluginRuntimePluginCard")) {
+    const bool missing = widget<QToolButton>(home, "PluginRuntimeHomeExtensionCategory")->isChecked();
+    for (auto card : home->findChildren<QWidget*>(missing ? "PluginRuntimePluginCard" : "PluginRuntimeAppIcon")) {
         if (card->property("PluginRuntimeExtensionId").toString() != id || !card->isVisible()) continue;
         QTest::mouseClick(card, Qt::LeftButton, Qt::NoModifier, QPoint(10, 10));
         expect("open extension details", [] { return details(); });

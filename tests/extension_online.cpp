@@ -2,6 +2,7 @@
  * @brief 模拟宿主回执，验证在线安装、换版确认和进度展示。
  */
 #include "ela_shell_p.hpp"
+#include "app_actions.hpp"
 #include "extension_catalog_p.hpp"
 #include "desktop_text.hpp"
 #include "platform_update_access_p.hpp"
@@ -388,15 +389,14 @@ void runOnlineFlows()
 
     QWidget* card = nullptr;
     until("extension card", [&] {
-        for (auto candidate : window->findChildren<QWidget*>("PluginRuntimePluginCard"))
+        for (auto candidate : window->findChildren<QWidget*>("PluginRuntimeAppIcon"))
             if (candidate->property("PluginRuntimeExtensionId") == item.id) card = candidate;
         return card != nullptr && card->isVisible();
     });
-    auto update = child<ElaPushButton>(card, "PluginRuntimePluginPackage");
+    const auto update = appAction(card, ExtensionAction::Update);
     const auto changelogDot = child<QWidget>(card, "PluginRuntimePluginChangelogDot");
-    need(update->text() == "Update" && update->toolTip() == "Update 2.0.0" &&
-         update->getLightDefaultColor() == eTheme->getThemeColor(ElaThemeType::Light, ElaThemeType::PrimaryNormal),
-         "extension uses its accent version action");
+    need(update && update->text() == "Update 2.0.0" && card->accessibleDescription().contains(update->text()),
+         "update version appears on the icon and in its menu");
     const auto openDetails = [card] { clickHomeTarget(card, QPoint(3, 3)); };
     openDetails();
     const auto details = top("PluginRuntimeExtensionDialog");
@@ -408,16 +408,19 @@ void runOnlineFlows()
     detailButton->click();
     need(downloads == 1 && cancelPlugin && !cancelPlugin(), "plugin update starts in separate details");
     const auto detailProgress = child<QProgressBar>(details, "PluginRuntimeExtensionPackageProgress");
-    const auto cardProgress = child<QProgressBar>(card, "PluginRuntimePluginPackageProgress");
-    until("details update starts progress on the card", [&] { return cardProgress->isVisible() && cardProgress->value() == 45; });
-    for (const auto progress : {detailProgress, cardProgress}) {
+    const auto progressOnIcon = [card](const QString& value) {
+        return card->isVisible() && card->accessibleDescription().endsWith(value);
+    };
+    until("details update starts progress on the app", [&] { return progressOnIcon("45%"); });
+    {
+        const auto progress = detailProgress;
         QStyleOptionProgressBar option;
         option.initFrom(progress);
         option.state |= QStyle::State_Horizontal;
         const auto track = progress->style()->subElementRect(QStyle::SE_ProgressBarGroove, &option, progress);
         need(progress->isVisible() && progress->text() == "Updating" &&
              progress->value() == 45 && track.height() >= progress->height() - 4,
-             "progress fills the button surface in both views");
+             "progress fills the button in details");
         until("accent reaches the upper part of the button", [&] {
             const auto image = progress->grab().toImage();
             return !image.isNull() && image.pixelColor(image.width() / 5, image.height() / 5) ==
@@ -425,17 +428,16 @@ void runOnlineFlows()
         });
         checkProgressLabel(progress);
     }
-    need(!update->isEnabled() && !detailButton->isEnabled(), "downloading disables the package action");
+    need(!appAction(card, ExtensionAction::Update) && !detailButton->isEnabled(), "downloading disables update");
     reportPluginProgress(45, 0);
     until("both views show progress with an unknown download size", [&] {
-        return cardProgress->maximum() == 0 && detailProgress->maximum() == 0;
+        return progressOnIcon(QStringLiteral("…")) && detailProgress->maximum() == 0;
     });
-    checkProgressLabel(cardProgress);
     checkProgressLabel(detailProgress);
     dialog("PluginRuntimeExtensionDialog")->reject();
     need(!top("PluginRuntimeExtensionDialog") && !cancelPlugin(), "closing details leaves download active");
     reportPluginProgress(72, 100);
-    until("card keeps tracking progress while details are closed", [&] { return cardProgress->value() == 72; });
+    until("app keeps tracking progress while details are closed", [&] { return progressOnIcon("72%"); });
     openDetails();
     need(detailProgress->isVisible() && detailProgress->value() == 72 &&
          detailProgress->property("ElaProgressSurfaceValue").toReal() == 72 && downloads == 1 && !cancelPlugin(),
@@ -458,17 +460,17 @@ void runOnlineFlows()
     };
     finishDownload(nextVersion({}));
     until("verified download installs while details are closed", [&] {
-        return installed == 1 && cardProgress->isVisible() && cardProgress->value() == 100;
+        return installed == 1 && progressOnIcon("100%");
     });
-    need(!top("PluginRuntimeExtensionDialog") && !update->isEnabled(), "automatic installation leaves closed details closed");
+    need(!top("PluginRuntimeExtensionDialog") && !appAction(card, ExtensionAction::Update),
+         "automatic installation leaves closed details closed");
     openDetails();
     need(detailProgress->isVisible() && detailProgress->value() == 100 && !confirm->isVisible() &&
          !detailButton->isEnabled() && downloads == 1, "reopened details show shared installation without confirmation");
-    checkProgressLabel(cardProgress);
     checkProgressLabel(detailProgress);
     pluginInstall.reject(makeError(ErrorCode::ConfigIo, "install failed"));
     until("failed update restores the actions", [&] {
-        return update->text() == "Update" && update->isEnabled() && detailButton->isEnabled() && !confirm->isVisible();
+        return appAction(card, ExtensionAction::Update) && detailButton->isEnabled() && !confirm->isVisible();
     });
     pluginDownload = Promise<ExtensionPreview>();
     pluginInstall = Promise<void>();
@@ -488,23 +490,23 @@ void runOnlineFlows()
     item.state = "Installed 2.1.0, restart to replace the running image";
     item.actions.push_back(ExtensionAction::Restart);
     notify();
-    need(!update->isEnabled(), "host inventory changes do not unlock an ongoing install");
+    need(!appAction(card, ExtensionAction::Restart), "inventory changes do not unlock an ongoing install");
     pluginInstall.resolve();
     until("update shows restart in both action slots", [&] {
-        return update->text() == "Restart" && update->isEnabled() && detailButton->text() == "Restart" &&
-               detailButton->isEnabled() && !cardProgress->isVisible() && !confirm->isVisible();
+        return appAction(card, ExtensionAction::Restart) && detailButton->text() == "Restart" &&
+               detailButton->isEnabled() && !progressOnIcon("100%") && !confirm->isVisible();
     });
     need(child<QLabel>(details, "PluginRuntimeExtensionStatus")->text() == item.state,
          "the inventory restart state replaces generic success after installation");
     need(sections->currentWidget() != changelog && !changelogDot->isVisible(),
          "pending restart keeps the installed-version tab selected and no changelog dot");
     need(!child<QPushButton>(details, "PluginRuntimeExtensionContextAction")->isVisible(), "restart has one primary action");
-    update->click();
+    need(triggerAppAction(card, ExtensionAction::Restart), "app restart");
     until("card restart dispatched", [&] { return restarted == 1; });
     item = next;
     notify();
     until("active inventory shows the restarted version's unread dot without opening notes", [&] {
-        return update->text() == "Uninstall" && detailButton->text() == "Uninstall" && detailButton->isEnabled() &&
+        return appAction(card, ExtensionAction::Uninstall) && detailButton->text() == "Uninstall" && detailButton->isEnabled() &&
                sections->currentWidget() != changelog && changelogDot->isVisible();
     });
     dialog("PluginRuntimeExtensionDialog")->reject();
@@ -522,8 +524,8 @@ void runOnlineFlows()
     item.update = ExtensionUpdate{release.version};
     const auto immediate = nextVersion("# 2.2.0\n\nNotes for the immediately active version.");
     notify();
-    until("card offers the next version", [&] { return update->isEnabled() && update->text() == "Update"; });
-    update->click();
+    until("app offers the next version", [&] { return appAction(card, ExtensionAction::Update); });
+    need(triggerAppAction(card, ExtensionAction::Update), "app update");
     until("card starts the new update", [&] { return downloads == 3; });
     QTest::mouseClick(sections->tabBar(), Qt::LeftButton, Qt::NoModifier,
                       sections->tabBar()->tabRect(sections->indexOf(changelog)).center());
@@ -637,7 +639,7 @@ void runOnlineFlows()
     controls->installReviewed = [&](const ExtensionPreview& selected) {
         need(selected.companions.size() == 3 && selected.companions.front().selected &&
             selected.companions[1].reuse && !selected.companions.back().selected, "review preserves selection");
-        need(appLayout->data().toJsonObject() == previousFolders && !appLayout->isChecked(),
+        need(appLayout->data().toJsonObject() == previousFolders && !appLayout->isCheckable(),
              "submitting an installation must not move applications");
         std::vector<ExtensionItem> installedItems{item, firstInstall};
         for (const auto& companion : selected.companions) {
@@ -658,9 +660,8 @@ void runOnlineFlows()
     folder->accept();
     auto expectedFolders = previousFolders;
     expectedFolders.insert("Suite", QJsonArray{firstInstall.id, "ui"});
-    need(appLayout->isChecked() && appLayout->data().toJsonObject() == expectedFolders,
+    need(!appLayout->isCheckable() && appLayout->data().toJsonObject() == expectedFolders,
          "group only new, selected applications after successful installation");
-    appLayout->setChecked(false);
     controls->list = previousList;
     notify();
 
@@ -672,14 +673,14 @@ void runOnlineFlows()
     item.update = ExtensionUpdate{release.version};
     notify();
     until("update with linked packages is available", [&] {
-        for (auto widget : window->findChildren<QWidget*>("PluginRuntimePluginCard"))
+        for (auto widget : window->findChildren<QWidget*>("PluginRuntimeAppIcon"))
             if (widget->isVisible() && widget->property("PluginRuntimeExtensionId") == item.id)
-                return child<QPushButton>(widget, "PluginRuntimePluginPackage")->text() == "Update";
+                return appAction(widget, ExtensionAction::Update) != nullptr;
         return false;
     });
-    for (auto widget : window->findChildren<QWidget*>("PluginRuntimePluginCard"))
+    for (auto widget : window->findChildren<QWidget*>("PluginRuntimeAppIcon"))
         if (widget->isVisible() && widget->property("PluginRuntimeExtensionId") == item.id)
-            child<QPushButton>(widget, "PluginRuntimePluginPackage")->click();
+            need(triggerAppAction(widget, ExtensionAction::Update), "linked update");
     until("linked update downloads", [&] { return downloads == 6; });
     item.update->downloading = false;
     notify();
@@ -1061,7 +1062,7 @@ void parallelExtensionUpdates(bool manualRequests)
         throw std::runtime_error("workbench must be visible");
     };
     const auto card = [](QWidget* window, const Package& package) {
-        for (auto widget : window->findChildren<QWidget*>("PluginRuntimePluginCard"))
+        for (auto widget : window->findChildren<QWidget*>("PluginRuntimeAppIcon"))
             if (widget->property("PluginRuntimeExtensionId") == package.installed.id) return widget;
         throw std::runtime_error("expected package card");
     };
@@ -1073,10 +1074,10 @@ void parallelExtensionUpdates(bool manualRequests)
         if (manualRequests) {
             until("automatic transfer starts before the manual requests", [&] { return downloading.size() == 1; });
             need(downloading.front() == packages[2].installed.id, "only one package opted into automatic updates");
-            const auto first = child<QPushButton>(card(window, packages[0]), "PluginRuntimePluginPackage");
-            need(first->isEnabled(), "a distinct package offers a manual update while an automatic download runs");
-            first->click();
-            first->click();
+            const auto first = appAction(card(window, packages[0]), ExtensionAction::Update);
+            need(first, "a distinct package offers a manual update while an automatic download runs");
+            first->trigger();
+            first->trigger();
             need(downloading.size() == 2 && downloading.back() == packages[0].installed.id,
                  "a repeated manual click shares the first package operation");
             QTest::mouseClick(card(window, packages[1]), Qt::LeftButton, Qt::NoModifier, QPoint(3, 3));
@@ -1091,9 +1092,11 @@ void parallelExtensionUpdates(bool manualRequests)
         need(applying.isEmpty(), "no installs before a download is verified");
         int progress = 15;
         for (auto& package : packages) {
-            const auto widget = child<QProgressBar>(card(window, package), "PluginRuntimePluginPackageProgress");
+            const auto widget = card(window, package);
             package.progress(progress, 100);
-            until("each card reflects its own progress", [&] { return widget->isVisible() && widget->value() == progress; });
+            until("each icon reflects its own progress", [&] {
+                return widget->isVisible() && widget->accessibleDescription().endsWith(QString::number(progress) + "%");
+            });
             progress += 20;
         }
         const auto complete = [](Package& package) {
@@ -1115,9 +1118,10 @@ void parallelExtensionUpdates(bool manualRequests)
         QTest::qWait(20);
         need(applying.size() == 1, "one reviewed mutation runs while others wait");
         stage(packages[1]);
-        const auto restart = child<QPushButton>(card(window, packages[1]), "PluginRuntimePluginPackage");
-        until("already staged card waits for the rest of the batch", [&] {
-            return applying.size() == 2 && restart->text() == "Restart" && !restart->isEnabled();
+        const auto restart = card(window, packages[1]);
+        until("already staged app waits for the rest of the batch", [&] {
+            return applying.size() == 2 && restart->accessibleDescription().contains(QStringLiteral("↻")) &&
+                   !appAction(restart, ExtensionAction::Restart);
         });
         need(restarts == 0, "staging never triggers restart itself");
         auto details = card(window, packages[1]);
@@ -1131,11 +1135,10 @@ void parallelExtensionUpdates(bool manualRequests)
         stage(packages[2]);
         until("one restart is available from any staged card or its details", [&] {
             return detailButton->isEnabled() && std::all_of(packages.cbegin(), packages.cend(), [&](const auto& package) {
-                const auto button = child<QPushButton>(card(window, package), "PluginRuntimePluginPackage");
-                return button->isEnabled() && button->text() == "Restart";
+                return appAction(card(window, package), ExtensionAction::Restart) != nullptr;
             });
         });
-        restart->click();
+        need(triggerAppAction(restart, ExtensionAction::Restart), "restart from staged app");
         until("one host restart dispatched", [&] { return restarts == 1; });
         const auto close = shell.close();
         until("workbench closes normally", [&] { return close.isReady() && !top("PluginRuntimeExtensionDialog"); });
@@ -1261,7 +1264,6 @@ void folderUpdates()
     need(window, "folder test workbench");
     auto* layout = child<QAction>(window, "PluginRuntimeAppLayout");
     layout->setData(QJsonObject{{"Group", QJsonArray::fromStringList(ids)}});
-    layout->setChecked(true);
     auto* folder = child<QAbstractButton>(window, "PluginRuntimeAppFolder");
     folder->click();
     const auto open = [&] {
@@ -1438,7 +1440,6 @@ void folderLifecycle()
     auto* layout = child<QAction>(window, "PluginRuntimeAppLayout");
     const QJsonObject initial{{"Conversation", QJsonArray::fromStringList(ids)}};
     layout->setData(initial);
-    layout->setChecked(true);
     child<QAbstractButton>(window, "PluginRuntimeAppFolder")->click();
     const auto open = [&] {
         auto* manage = child<QToolButton>(window, "PluginRuntimeManageFolder");
@@ -1632,6 +1633,14 @@ void extensionCatalogFlow()
     need(!find(target.id) && inventory.empty() && lookups == 0, "opening a workbench makes no catalog requests");
     category->setChecked(true);
     until("catalog shows verified and local entries", [&] { return find(target.id) && find(local->item.id); });
+    const auto* add = child<QWidget>(window, "PluginRuntimeHomeInstallCard");
+    for (auto* tile : {find(target.id), find(local->item.id)}) {
+        need(tile->size() == QSize(146, 78) && tile->size() == add->size(), "install tiles match import tile");
+        const auto* install = child<QPushButton>(tile, "PluginRuntimePluginPackage");
+        const auto* more = child<QToolButton>(tile, "PluginRuntimeCatalogMore");
+        need(install->isVisible() && more->isVisible() && !more->geometry().intersects(install->geometry()) &&
+             tile->rect().contains(more->geometry().united(install->geometry())), "install and more fit side by side");
+    }
     auto* search = child<QLineEdit>(window, "PluginRuntimeHomeExtensionSearch");
     search->setText(target.id);
     need(!find(local->item.id) && find(target.id) && !lookups, "catalog search is offline");

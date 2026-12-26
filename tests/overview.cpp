@@ -3,6 +3,7 @@
  */
 #include "home_p.hpp"
 #include "extension_apps_p.hpp"
+#include "app_actions.hpp"
 
 #include <ElaApplication.h>
 #include <ElaTheme.h>
@@ -110,7 +111,7 @@ private Q_SLOTS:
         eTheme->setThemeMode(mode);
     }
 
-    /** @brief 有无会话视图都使用同一张卡片，正文和底部按钮互不触发。 */
+    /** @brief 核对图标正文、独立菜单操作和会话重挂共用同一个入口。 */
     void extensions()
     {
         HomePage home;
@@ -138,36 +139,35 @@ private Q_SLOTS:
         refresh();
         home.show();
         home.activateWindow();
-        auto* card = home.findChild<QWidget*>("PluginRuntimePluginCard");
+        QVERIFY(QTest::qWaitForWindowActive(&home));
+        auto* card = home.findChild<QAbstractButton*>("PluginRuntimeAppIcon");
         auto* search = home.findChild<QLineEdit*>("PluginRuntimeHomeExtensionSearch");
         auto* category = home.findChild<QToolButton*>("PluginRuntimeHomeExtensionCategory");
         auto* filter = home.findChild<QToolButton*>("PluginRuntimeOverviewSearch");
         auto* settings = home.findChild<QToolButton*>("PluginRuntimeOverviewManage");
         QVERIFY(card && search && category && filter && settings);
-        auto* activation = card->findChild<QWidget*>("PluginRuntimePluginActivation");
-        auto* package = card->findChild<QPushButton*>("PluginRuntimePluginPackage");
-        QVERIFY(activation && package);
+        QVERIFY(!home.findChild<QWidget*>("PluginRuntimePluginCard"));
+        QVERIFY(!card->findChild<QWidget*>("PluginRuntimePluginActivation"));
+        QVERIFY(!card->findChild<QWidget*>("PluginRuntimePluginPackage"));
         QTRY_VERIFY(card->isVisible() && filter->isVisible() && !search->isVisible());
         const auto original = card->size();
-        QCOMPARE(original.width(), 146);
-        QVERIFY(original.height() <= 84);
+        QCOMPARE(original.width(), 120);
+        QCOMPARE(original.height(), 76 + 2 * card->fontMetrics().height());
         QVERIFY(!home.findChild<QWidget*>("PluginRuntimeHomeOverview"));
         QVERIFY(category->isCheckable() && !category->isChecked());
-        QVERIFY(activation->isVisible() && activation->isEnabled());
-        QVERIFY(package->isVisible() && package->isEnabled());
-        const QRect left(activation->mapTo(card, {}), activation->size());
-        const QRect right(package->mapTo(card, {}), package->size());
-        QVERIFY(card->rect().contains(left) && card->rect().contains(right) && left.right() < right.left());
+        QVERIFY(appAction(card, ExtensionAction::Disable));
+        QVERIFY(appAction(card, ExtensionAction::Uninstall));
+        QVERIFY(!appAction(card, ExtensionAction::Enable));
         QTest::mouseClick(card, Qt::LeftButton, {}, QPoint(14, 18));
         QCOMPARE(opened, 1);
         card->setFocus(Qt::ShortcutFocusReason);
         QTRY_VERIFY(card->hasFocus());
         QTest::keyClick(card, Qt::Key_Return);
         QCOMPARE(opened, 2);
-        QTest::keyClick(activation, Qt::Key_Space);
+        QVERIFY(triggerAppAction(card, ExtensionAction::Disable));
         QTRY_COMPARE(int(requests.size()), 1);
         QVERIFY(requests.back() == ExtensionAction::Disable);
-        QTest::mouseClick(package, Qt::LeftButton);
+        QVERIFY(triggerAppAction(card, ExtensionAction::Uninstall));
         QCOMPARE(int(requests.size()), 2);
         QVERIFY(requests.back() == ExtensionAction::Uninstall);
         QCOMPARE(opened, 2);
@@ -188,7 +188,7 @@ private Q_SLOTS:
             QVERIFY(card->isVisible() && search->text().isEmpty() && !search->isVisible());
             QVERIFY(filter->hasFocus() && !view.isVisible());
             QCOMPARE(card->size(), original);
-            QVERIFY(activation->isVisible() && package->isVisible());
+            QVERIFY(appAction(card, ExtensionAction::Disable) && appAction(card, ExtensionAction::Uninstall));
         }
         eTheme->setThemeMode(theme);
         QTest::keyClick(filter, Qt::Key_Escape);
@@ -197,9 +197,9 @@ private Q_SLOTS:
         QTRY_VERIFY(search->hasFocus() && !view.isVisible());
         refresh();
         home.detach(&view);
-        QCOMPARE(home.findChild<QWidget*>("PluginRuntimePluginCard"), card);
+        QCOMPARE(home.findChild<QAbstractButton*>("PluginRuntimeAppIcon"), card);
         QCOMPARE(card->size(), original);
-        QVERIFY(filter->isVisible() && search->isVisible() && activation->isVisible() && package->isVisible());
+        QVERIFY(filter->isVisible() && search->isVisible() && card->isVisible());
     }
 
     /** @brief 放大镜在最前，展开和反向收起只移动搜索，添加与刷新始终在原位。 */
@@ -233,7 +233,7 @@ private Q_SLOTS:
         auto* filter = home.findChild<QToolButton*>("PluginRuntimeOverviewSearch");
         auto* category = home.findChild<QToolButton*>("PluginRuntimeHomeExtensionCategory");
         auto* settings = home.findChild<QToolButton*>("PluginRuntimeOverviewManage");
-        auto* card = home.findChild<QWidget*>("PluginRuntimePluginCard");
+        auto* card = home.findChild<QWidget*>("PluginRuntimeAppIcon");
         QVERIFY(search && bar && drawer && filter && category && settings && card);
         const auto bounds = [&home](QWidget* widget) { return QRect(widget->mapTo(&home, {}), widget->size()); };
         const auto toolsInOrder = [&] {
@@ -320,7 +320,7 @@ private Q_SLOTS:
         };
         refresh();
         home.show();
-        auto* cards = home.findChild<QWidget*>("PluginRuntimePluginCards");
+        auto* cards = home.findChild<QWidget*>("PluginRuntimeExtensionApps");
         auto* settings = home.findChild<QToolButton*>("PluginRuntimeOverviewManage");
         auto* menu = home.findChild<QMenu*>("PluginRuntimeExtensionSortMenu");
         auto* newest = home.findChild<QAction*>("PluginRuntimeSortNewest");
@@ -331,18 +331,18 @@ private Q_SLOTS:
             QStringList names;
             for (int i = 0; i < cards->layout()->count(); ++i) {
                 auto* item = cards->layout()->itemAt(i)->widget();
-                if (item->isVisible() && item->objectName() == "PluginRuntimePluginCard") names << item->accessibleName();
+                if (item->isVisible() && item->objectName() == "PluginRuntimeAppIcon") names << item->accessibleName();
             }
             return names.join(' ');
         };
         QTRY_COMPARE(order(), QStringLiteral("system b a latest"));
-        const QPointer<QWidget> retained(cards->layout()->itemAt(1)->widget());
+        const QPointer<QWidget> retained(cards->layout()->itemAt(0)->widget());
         settings->click();
         QTRY_VERIFY(menu->isVisible());
         QTest::mouseClick(menu, Qt::LeftButton, {}, menu->actionGeometry(newest).center());
         QTRY_VERIFY(!menu->isVisible() && newest->isChecked());
         QCOMPARE(order(), QStringLiteral("latest b a system"));
-        QTRY_VERIFY(cards->layout()->itemAt(1)->widget()->x() < retained->x());
+        QTRY_VERIFY(cards->layout()->itemAt(0)->widget()->x() < retained->x());
         oldest->trigger();
         QCOMPARE(order(), QStringLiteral("b a latest system"));
         home.focusExtensions();
@@ -359,7 +359,7 @@ private Q_SLOTS:
         QCOMPARE(order(), QStringLiteral("latest a system"));
         reset->trigger();
         QCOMPARE(order(), QStringLiteral("system a latest"));
-        QVERIFY(retained && retained == cards->layout()->itemAt(1)->widget());
+        QVERIFY(retained && retained == cards->layout()->itemAt(0)->widget());
     }
 
     /** @brief 在真实首页验证文件夹投影、搜索和逐个更新，整理动作不得写入插件。 */
@@ -397,7 +397,8 @@ private Q_SLOTS:
         auto* search = home.findChild<QLineEdit*>("PluginRuntimeHomeExtensionSearch");
         auto* category = home.findChild<QToolButton*>("PluginRuntimeHomeExtensionCategory");
         auto* apps = home.findChild<QWidget*>("PluginRuntimeExtensionApps");
-        QVERIFY(layout && category && apps && search && !layout->isChecked() && !apps->isVisible());
+        QVERIFY(layout && category && apps && search && !layout->isCheckable() && apps->isVisible());
+        QVERIFY(!home.findChild<QMenu*>("PluginRuntimeExtensionSortMenu")->actions().contains(layout));
         const auto find = [&](const QString& name) -> QAbstractButton* {
             for (auto* tile : apps->findChildren<QAbstractButton*>())
                 if (tile->isVisible() && tile->accessibleName() == name) return tile;
@@ -412,7 +413,6 @@ private Q_SLOTS:
             QContextMenuEvent event(QContextMenuEvent::Keyboard, tile->rect().center());
             QApplication::sendEvent(tile, &event);
         };
-        layout->trigger();
         QTRY_VERIFY(find(first.name) && find(second.name) && find(system.name));
         QTest::mousePress(find(system.name), Qt::LeftButton);
         QTRY_VERIFY(menu());
@@ -500,9 +500,8 @@ private Q_SLOTS:
         QVERIFY(layout->data().toJsonObject().isEmpty());
         QTRY_VERIFY(find(first.name) && find(second.name));
         QCOMPARE(calls, 1);
-        layout->trigger();
-        QVERIFY(!apps->isVisible());
-        QVERIFY(home.findChild<QWidget*>("PluginRuntimePluginCards")->isVisible());
+        QVERIFY(apps->isVisible());
+        QVERIFY(!home.findChild<QWidget*>("PluginRuntimePluginCards"));
     }
 
     /** @brief 联装后需核对安装结果和命名时的最新状态，不得覆盖既有整理。 */
@@ -545,14 +544,14 @@ private Q_SLOTS:
         home.organizeInstalled(expected);
         QTRY_VERIFY(prompt());
         prompt()->reject();
-        QVERIFY(!layout->isChecked() && category->isChecked() && layout->data().toJsonObject().isEmpty());
+        QVERIFY(!layout->isCheckable() && category->isChecked() && layout->data().toJsonObject().isEmpty());
         home.organizeInstalled(expected);
         QTRY_VERIFY(prompt());
         second.packageHash = "changed";
         refresh();
         prompt()->setTextValue("Obsolete");
         prompt()->accept();
-        QVERIFY(!layout->isChecked() && layout->data().toJsonObject().isEmpty());
+        QVERIFY(!layout->isCheckable() && layout->data().toJsonObject().isEmpty());
         second.packageHash = expected[second.id];
         refresh();
         home.organizeInstalled(expected);
@@ -560,13 +559,13 @@ private Q_SLOTS:
         layout->setData(original);
         prompt()->setTextValue("Stale");
         prompt()->accept();
-        QVERIFY(!layout->isChecked() && layout->data().toJsonObject() == original);
+        QVERIFY(!layout->isCheckable() && layout->data().toJsonObject() == original);
         layout->setData(QJsonObject{});
         home.organizeInstalled(expected);
         QTRY_VERIFY(prompt());
         prompt()->setTextValue("New");
         prompt()->accept();
-        QVERIFY(layout->isChecked() && !category->isChecked());
+        QVERIFY(!layout->isCheckable() && !category->isChecked());
         QCOMPARE(layout->data().toJsonObject().value("New").toArray(), QJsonArray({first.id, second.id}));
         QTRY_VERIFY(home.findChild<QWidget*>("PluginRuntimeAppFolder") &&
                     home.findChild<QWidget*>("PluginRuntimeAppFolder")->isVisible());
@@ -575,6 +574,12 @@ private Q_SLOTS:
     /** @brief 文件夹只允许唯一归属，不能用损坏的外部偏好重排应用。 */
     void folderSettings()
     {
+        QVERIFY(validAppOrder(QJsonValue::Undefined));
+        QVERIFY(validAppOrder(QJsonArray{"b", "a"}));
+        QVERIFY(!validAppOrder(QJsonArray{"b", "b"}));
+        QVERIFY(!validAppOrder(QJsonArray{42}));
+        QVERIFY(!validAppOrder(QJsonArray{""}));
+        QVERIFY(!validAppOrder(QJsonObject{}));
         QVERIFY(validExtensionFolders(QJsonValue::Undefined));
         QVERIFY(validExtensionFolders(QJsonObject{}));
         QVERIFY(validExtensionFolders(QJsonObject{{"a", QJsonArray{"x"}}, {"b", QJsonArray{"y"}}}));
@@ -587,7 +592,7 @@ private Q_SLOTS:
         QVERIFY(!validExtensionFolders(QJsonObject{{"a", QJsonArray{"x"}}, {"b", QJsonArray{"x"}}}));
     }
 
-    /** @brief 复用卡片时按管理器授权区分移除引用、卸载损坏安装和补装。 */
+    /** @brief 核对引用移除、卸载损坏安装和补装分别使用对应的界面与权限。 */
     void missingReferences()
     {
         HomePage home;
@@ -616,7 +621,7 @@ private Q_SLOTS:
         home.show();
         const auto card = [&](const QString& id) -> QWidget* {
             for (auto* item : home.findChildren<QWidget*>("PluginRuntimePluginCard"))
-                if (item->property("PluginRuntimeExtensionId").toString() == id) return item;
+                if (item->isEnabled() && item->property("PluginRuntimeExtensionId").toString() == id) return item;
             return nullptr;
         };
         auto* category = home.findChild<QToolButton*>("PluginRuntimeHomeExtensionCategory");
@@ -631,8 +636,10 @@ private Q_SLOTS:
             auto* remove = card(id)->findChild<QPushButton*>("PluginRuntimePluginRemove");
             auto* install = card(id)->findChild<QPushButton*>("PluginRuntimePluginPackage");
             auto* toggle = card(id)->findChild<QWidget*>("PluginRuntimePluginActivation");
-            QVERIFY(remove && install && toggle);
-            QTRY_VERIFY(remove->isVisible() && install->isVisible() && !toggle->isVisible());
+            QVERIFY(remove && install && !toggle);
+            QCOMPARE(card(id)->size(), QSize(146, 78));
+            QCOMPARE(card(id)->size(), home.findChild<QWidget*>("PluginRuntimeHomeInstallCard")->size());
+            QTRY_VERIFY(remove->isVisible() && install->isVisible());
             QVERIFY(remove->isEnabled() && !remove->isDefault() && !remove->autoDefault() && install->isEnabled());
             QCOMPARE(remove->text(), QStringLiteral("Remove"));
             QCOMPARE(install->text(), QStringLiteral("Install"));
@@ -645,32 +652,39 @@ private Q_SLOTS:
         }
         QCOMPARE(requests, QStringList({first.id + "/remove", first.id + "/install",
                                         second.id + "/remove", second.id + "/install"}));
-        auto* original = card(first.id);
-        auto* remove = original->findChild<QPushButton*>("PluginRuntimePluginRemove");
-        auto* toggle = original->findChild<QWidget*>("PluginRuntimePluginActivation");
+        const auto app = [&]() -> QWidget* {
+            for (auto* item : home.findChildren<QWidget*>("PluginRuntimeAppIcon"))
+                if (item->isVisible() && item->property("PluginRuntimeExtensionId").toString() == first.id) return item;
+            return nullptr;
+        };
+        QPointer<QWidget> original = card(first.id);
         first.version = "0.14.0";
         first.packageHash = "reviewed";
         refresh();
-        QVERIFY(!original->isVisible());
+        QVERIFY(!original || (!original->isVisible() && !original->isEnabled()));
         category->click();
-        QCOMPARE(card(first.id), original);
-        QCOMPARE(remove->text(), QStringLiteral("Uninstall"));
-        QVERIFY(remove->isVisible() && !toggle->isVisible());
+        QTRY_VERIFY(app());
+        auto* uninstall = appAction(app(), ExtensionAction::Uninstall);
+        QVERIFY(uninstall);
+        QCOMPARE(uninstall->text(), QStringLiteral("Uninstall"));
+        QVERIFY(appAction(app(), ExtensionAction::Install));
         first.packageHash.clear();
         first.version.clear();
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 3; ++i) {
             first.pending = i == 0;
             first.builtin = i == 1;
             first.missing = i != 2;
-            if (i == 3) {
-                first.actions = {ExtensionAction::Install};
-                category->click();
-            }
+            if (i == 2) first.actions = {ExtensionAction::Install};
             refresh();
-            QCOMPARE(card(first.id), original);
-            QVERIFY(!remove->isVisible() && !remove->isEnabled() && toggle->isVisible());
-            remove->click();
+            QVERIFY(app() && !appAction(app(), ExtensionAction::Uninstall));
         }
+        first.missing = true;
+        category->click();
+        refresh();
+        QTRY_VERIFY(card(first.id));
+        auto* remove = card(first.id)->findChild<QPushButton*>("PluginRuntimePluginRemove");
+        QVERIFY(remove && !remove->isVisible() && !remove->isEnabled());
+        remove->click();
         QCOMPARE(requests.size(), 4);
     }
 

@@ -4,7 +4,7 @@ Ela Desktop provides the graphical workbench. It builds as a `.pluginpkg` extens
 
 The [Start page](docs/start-page.md) hosts a single optional `ui.startPage/v1` contribution. Extension management remains open until a published view is ready. The header, extension list and conversation share the window theme, material and wallpaper. The workbench supplies a solid background when Windows disables transparency. Pair this desktop with Loom 2.2.4 and Loom AI UI 0.14.3 for the v83 conversation layout, frosted panels, and color dispersion. Supported GPUs render at the device pixel ratio, with a CPU fallback.
 
-On Start, use the leftmost magnifier or **Ctrl+Shift+X** for inline search. The plus and refresh buttons stay available when the field closes. The switch selects installed or uninstalled extensions. The sliders menu sorts the same compact cards by installation time. Each card keeps its enablement switch and package action available alongside the entry to its details. This layout also works when no conversation view is attached.
+On Start, use the magnifier or **Ctrl+Shift+X** to search. Open an installed app for details. Right-click or long-press for management actions. Drag to an edge to reorder or to the center to group apps. The sliders menu switches between manual order and installation time. **Not Installed** shows compact installation cards alongside the local file and GitHub import controls. [应用网格与文件夹](docs/app-grid.md)
 
 The workbench guide covers desktop preferences, GitHub accounts, extension management, and display language. [Ela 工作台使用指南](docs/workbench.md)
 
@@ -53,11 +53,11 @@ cmake --build --preset msvc-test-release
 ctest --preset msvc-test-release
 ```
 
-The suite uses the installed SDK and desktop-owned test fixtures. It covers the workbench, cards, extension actions, pages, settings, management, output views, and configuration. Online flows use an in-process extension service so they can test review, progress, and cancellation without contacting GitHub.
+The suite uses the installed SDK and desktop-owned test fixtures. It covers the workbench, app grid, installation cards, extension actions, pages, settings, management, output views, and configuration. Online flows use an in-process extension service so they can test review, progress, and cancellation without contacting GitHub.
 
-The extension service supplies download byte counts and the restart action after installation. The desktop tracks each installed extension’s update across download, review, and installation. Downloads can run in parallel. Verified packages share a serial install queue. The card and details read the same progress for each extension. Changing the selection or closing details leaves its operation and reviewed archive available. Explicit cancellation, failure, and completion release the operation. Closing the workbench cancels unfinished downloads. First-time package previews belong to the details window that opened them.
+The extension service supplies download byte counts and the restart action after installation. The desktop tracks each installed extension’s update across download, review, and installation. Downloads can run in parallel. Verified packages share a serial install queue. The app icon and details read the same progress for each extension. Changing the selection or closing details leaves its operation and reviewed archive available. Explicit cancellation, failure, and completion release the operation. Closing the workbench cancels unfinished downloads. First-time package previews belong to the details window that opened them.
 
-Build this revision with the matching Loom source SDK and Workspace Extensions plugin. For extensions that support it, **Recreate Workspace Instances** restarts the enabled instances in the same loaded image. **Retry Failed Instances** retries failed activations of that extension. These actions use the installation digest shown in the card. The desktop reloads the card if the selected version has changed.
+Build this revision with the matching Loom source SDK and Workspace Extensions plugin. For extensions that support it, **Recreate Workspace Instances** restarts the enabled instances in the same loaded image. **Retry Failed Instances** retries failed activations of that extension. These actions use the installation digest from the inventory. The desktop reloads the entry if the selected version has changed.
 
 The extension switch controls enablement. The Manage menu provides both activation actions for mixed instance states. A language pack can store an automatic-update preference before its release source is authorized. The desktop starts automatic installations when the extension service offers a verified candidate.
 
@@ -75,7 +75,7 @@ To verify system animations with the native Windows Qt backend, run the manual p
 
 ## GitHub Release
 
-Build from the `msvc-test-release` preset. Use a tag matching the plugin version, such as `v2.2.9`, and attach both `plugin_runtime_desktop.pluginpkg` and `plugin-release.json` from `build/msvc-test-release/bin/system/packages/` before publishing an immutable Release. The generated manifest records the exact archive digest and the installed Workbench SDK version and bundle contract. Keep both filenames as generated.
+Build from the `msvc-test-release` preset. Use a tag matching the plugin version, such as `v2.2.10`, and attach both `plugin_runtime_desktop.pluginpkg` and `plugin-release.json` from `build/msvc-test-release/bin/system/packages/` before publishing an immutable Release. The generated manifest records the exact archive digest and the installed Workbench SDK version and bundle contract. Keep both filenames as generated.
 
 If you cannot upload from the build machine, run **Stage release assets** on `main` with the `plugin-release-assets` artifact ID and the ID of a draft targeting the same commit. The shared [Loom upload workflow](https://github.com/03PIE-Eve/Loom/blob/sdk-v2.0.0/.github/workflows/stage-release.yml) checks both attachments without granting write access to package builds. It leaves publication to the release owner.
 

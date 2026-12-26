@@ -4,7 +4,9 @@ Ela Desktop is the graphical workbench. It brings workspace instances, extension
 
 ## Work with extensions
 
-Use the leftmost magnifier to search the compact cards on Start. The plus and refresh buttons stay available when search closes. Switch between **Installed** and **Not Installed**, or use the sliders to sort by installation time. Toggle an extension or manage its package on the card. Select its title for details. Install extensions from a local `.pluginpkg` file or a GitHub repository, check for updates, and read the release notes provided by the publisher in **Changelog**.
+On Start, click an installed app for details. Right-click, long-press or press **Shift+F10** for actions. Drag an app to an edge to reorder it, onto another app to create a folder, or onto a folder to join it. Press **Esc** to cancel a drag or close a folder.
+
+Use the magnifier to search. Use the sliders to restore the default order or sort by installation time. Under **Not Installed**, choose an installation card or import a local `.pluginpkg` file or a GitHub release from the dashed tile. Review the package before confirming.
 
 ## Inspect a run
 
@@ -21,7 +23,9 @@ Ela 桌面提供图形工作台，在一个窗口中提供工作区实例、扩�
 
 ## 管理扩展
 
-点开始页工具栏最左侧的放大镜搜索卡片。收起搜索框后，仍可点加号安装扩展，点刷新检查更新。用开关切换 **已安装** 和 **未安装**，点右侧滑杆可按安装时间排序。卡片下方可直接启停扩展或管理安装包，点击标题查看详情。可以从本地 `.pluginpkg` 文件或 GitHub 仓库安装扩展，检查更新，并在 **更改日志** 中查看发布者提供的版本说明。
+点击「已安装」中的图标查看详情。右键、长按或按 **Shift+F10** 打开操作菜单。拖到图标两侧调整顺序，拖到应用中央新建文件夹，拖到文件夹中央加入。按 **Esc** 取消拖动或收起文件夹。
+
+用放大镜搜索，点滑杆切换手动排列、按安装时间排序或恢复默认顺序。「未安装」中可以点卡片选包，也可以从虚线框导入本地 `.pluginpkg` 文件或 GitHub 正式包。核对包信息后再确认安装。
 
 ## 查看运行记录
 

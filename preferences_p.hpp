@@ -93,6 +93,7 @@ class WorkbenchPreferences final : public QObject
     QPointer<QTabWidget> panel_;
     QPointer<QActionGroup> extensionSort_;
     QPointer<QAction> appLayout_;
+    QPointer<QAction> appOrder_;
     QPointer<QSplitter> splitter_;
     QPointer<QWidget> wallpaper_;
     QPixmap background_;
