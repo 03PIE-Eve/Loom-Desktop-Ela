@@ -35,6 +35,7 @@
 #include <QPointer>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QScreen>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -46,6 +47,7 @@
 #include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
+#include <QWindow>
 #include <algorithm>
 #include <cstdlib>
 #include <functional>
@@ -431,6 +433,85 @@ void compactMenu()
     scene.close();
 }
 
+/** @brief 逐项点击标题菜单，核对弹窗所在屏幕、水平位置与关闭后的导航状态。 */
+void checkMenuAnchors(Scene& scene, ElaMenuBar* menuBar, const QScreen* target)
+{
+    const auto headers = menuBar->actions();
+    CHECK(headers.size() == 4);
+    until([&] {
+        return menuBar->isVisible() && menuBar->rect().contains(menuBar->actionGeometry(headers.last()));
+    });
+    const auto initialPage = scene.window->getCurrentNavigationPageKey();
+    for (auto* header : headers) {
+        auto* popup = qobject_cast<ElaMenu*>(header->menu());
+        CHECK(popup);
+        const auto anchor = menuBar->actionGeometry(header);
+        QTest::mouseClick(menuBar, Qt::LeftButton, {}, anchor.center());
+        until([&] { return QApplication::activePopupWidget() == popup && popup->isVisible(); });
+        // Qt 会将越过工作区右边缘的菜单向左收回。跨屏时以点击所在的屏幕为准。
+        const auto* screen = QGuiApplication::screenAt(menuBar->mapToGlobal(anchor.center()));
+        CHECK(screen && screen == target && popup->screen() == screen);
+        const auto available = screen->availableGeometry();
+        const auto frame = popup->frameGeometry();
+        CHECK(frame.width() > 0 && frame.width() <= available.width());
+        const int anchorLeft = menuBar->mapToGlobal(anchor.topLeft()).x();
+        const int expectedLeft = qBound(available.left(), anchorLeft, available.right() - frame.width() + 1);
+        CHECK(qAbs(frame.left() - expectedLeft) <= 12);
+        QTest::keyClick(popup, Qt::Key_Escape);
+        until([&] { return !popup->isVisible(); });
+        CHECK(scene.window->getCurrentNavigationPageKey() == initialPage);
+    }
+}
+
+/** @brief 在本机可用屏幕间双向移动同一窗口，记录实际切换并在恢复后复查输入。 */
+void menuScreens()
+{
+    CHECK(QGuiApplication::platformName() == "windows");
+    const auto screens = QGuiApplication::screens();
+    CHECK(!screens.isEmpty());
+    QPointer<QScreen> notified;
+    Scene scene;
+    auto* menuBar = scene.find<ElaMenuBar>("PluginRuntimeMenuBar");
+    QPointer<QWindow> window = scene.window->windowHandle();
+    CHECK(window);
+    QObject::connect(window, &QWindow::screenChanged, window, [&notified](QScreen* screen) { notified = screen; });
+    int transitions = 0;
+    const auto visit = [&](int index) {
+        const auto current = QGuiApplication::screens();
+        CHECK(std::equal(current.cbegin(), current.cend(), screens.cbegin(), screens.cend()));
+        QPointer<QScreen> target = screens.at(index);
+        const auto bounds = target->availableGeometry();
+        CHECK(window);
+        const int from = screens.indexOf(window->screen());
+        CHECK(from >= 0);
+        notified.clear();
+        scene.window->resize(1200, qMin(800, bounds.height()));
+        scene.window->move(bounds.left() + qMax(0, (bounds.width() - scene.window->width()) / 2), bounds.top());
+        until([&] { return window && target && window->screen() == target && (from == index || notified == target); },
+              "workbench did not switch to the requested screen");
+        if (from != index) ++transitions;
+        scene.window->showMinimized();
+        until([&] { return scene.window->isMinimized(); });
+        scene.window->showNormal();
+        CHECK(QTest::qWaitForWindowExposed(scene.window));
+        CHECK(!scene.window->isMinimized() && window && target && window->screen() == target);
+        checkMenuAnchors(scene, menuBar, target);
+        CHECK(window && target);
+        std::cout << "WIN-06 from=" << from << " to=" << index << " logicalDpi=" << target->logicalDotsPerInch()
+                  << " dpr=" << window->devicePixelRatio() << " menus=4" << std::endl;
+    };
+    visit(0);
+    for (int i = 0; i < screens.size() - 1; ++i) {
+        if (i > 0) visit(i);
+        for (int j = i + 1; j < screens.size(); ++j) {
+            visit(j);
+            visit(i);
+        }
+    }
+    scene.close();
+    std::cout << "WIN-06 screens=" << screens.size() << " transitions=" << transitions << std::endl;
+}
+
 /** @brief 设置与菜单使用真实主题、显隐和输出，关闭后动作不再执行。 */
 void menus()
 {
@@ -440,9 +521,6 @@ void menus()
     auto menuBar = scene.find<ElaMenuBar>("PluginRuntimeMenuBar");
     scene.window->resize(1200, 800);
     CHECK(QTest::qWaitForWindowExposed(scene.window));
-    until([&] {
-        return menuBar->isVisible() && menuBar->rect().contains(menuBar->actionGeometry(menuBar->actions().last()));
-    });
     auto navigationButton = scene.find<QToolButton>("PluginRuntimeTitleNavigation");
     auto panelButton = scene.find<QToolButton>("PluginRuntimeTogglePanel");
     auto navigationAction = scene.find<QAction>("PluginRuntimeViewNavigation");
@@ -450,19 +528,8 @@ void menus()
     auto layoutControls = scene.find<QWidget>("PluginRuntimeTitleLayoutControls");
     CHECK(layoutControls->isAncestorOf(navigationButton) && layoutControls->isAncestorOf(panelButton));
     const auto initialPage = scene.window->getCurrentNavigationPageKey();
+    checkMenuAnchors(scene, menuBar, scene.window->screen());
     const auto headers = menuBar->actions();
-    CHECK(headers.size() == 4);
-    for (auto* header : headers) {
-        auto* popup = qobject_cast<ElaMenu*>(header->menu());
-        CHECK(popup);
-        const auto anchor = menuBar->actionGeometry(header);
-        QTest::mouseClick(menuBar, Qt::LeftButton, {}, anchor.center());
-        until([&] { return QApplication::activePopupWidget() == popup && popup->isVisible(); });
-        CHECK(qAbs(popup->frameGeometry().left() - menuBar->mapToGlobal(anchor.topLeft()).x()) <= 12);
-        QTest::keyClick(popup, Qt::Key_Escape);
-        until([&] { return !popup->isVisible(); });
-        CHECK(scene.window->getCurrentNavigationPageKey() == initialPage);
-    }
     auto activityFooter = scene.find<QWidget>("PluginRuntimeActivityFooter");
     auto manageButton = scene.find<QToolButton>("PluginRuntimeActivityManage");
     auto manageMenu = scene.find<ElaMenu>("PluginRuntimeActivityManageMenu");
@@ -1273,6 +1340,8 @@ int main(int argc, char** argv)
             search();
         else if (name == "menus")
             menus();
+        else if (name == "menu_screens")
+            menuScreens();
         else if (name == "compact_menu")
             compactMenu();
         else if (name == "status")
