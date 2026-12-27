@@ -8,16 +8,21 @@
 #include <QWidget>
 
 class QAction;
+class QDialog;
 class QGridLayout;
 class QLabel;
-class QMenu;
 class QScrollArea;
 class QTimer;
 class QToolButton;
 
 namespace plugin_runtime::ui::detail {
 class AppTile;
+class AppDrag;
+class FolderPanel;
 class InstallTile;
+
+/** @brief 扩展页和文件夹共用的透明图标按钮，名称供提示和读屏使用。 */
+QToolButton* overviewAction(QWidget* parent, const char* name, const QString& title, ElaIconType::IconName glyph);
 
 /** @brief 模块按实例聚合，没有扩展身份的独立实例仍保留原来的管理权限。 */
 struct HomeEntry {
@@ -34,10 +39,6 @@ struct HomeEntry {
 
 /** @brief 共享图标解码和高分屏采样，空图标按标识生成固定配色。 */
 QPixmap extensionArtwork(const QString& id, const QByteArray& png, int side, qreal scale);
-/** @brief 首页工具栏、图标与目录复用同一套弹出菜单样式。 */
-QMenu* extensionMenu(QWidget* parent, const char* name, const QString& title = {});
-/** @brief 快捷操作的图形提示，移除操作使用警示色。 */
-QIcon actionSymbol(ElaIconType::IconName icon, bool danger = false);
 /** @brief 拒绝重复归属和含控制字符的名称。 */
 bool validExtensionFolders(const QJsonValue& folders);
 /** @brief 顺序中只能出现唯一的非空标识。 */
@@ -79,8 +80,8 @@ public:
     /** @brief 查找当前偏好中模块的归属。 */
     QString folderFor(const QString& id) const;
     /** @brief 联装和手动建组共用同一命名和成员复核入口。 */
-    void nameFolder(QStringList ids, QString previous = {}, std::function<bool()> current = {},
-                    std::function<void()> created = {});
+    QDialog* nameFolder(QStringList ids, QString previous = {}, std::function<bool()> current = {},
+                        std::function<void()> created = {});
     /** @brief 先结束手势，再收起文件夹。 */
     bool escape();
     /** @brief 分享宿主详情入口，实例定位与配置走现有路径。 */
@@ -94,8 +95,8 @@ public:
 protected:
     /** @brief 按宽度换行，保持原按钮及其焦点。 */
     void resizeEvent(QResizeEvent* event) override;
-    /** @brief 绘制展开文件夹的底纹。 */
-    void paintEvent(QPaintEvent* event) override;
+    /** @brief 视口缩放时重新锚定浮层，点击网格外的空白处可将它收起。 */
+    bool eventFilter(QObject* watched, QEvent* event) override;
     /** @brief 空白处收起文件夹。 */
     void mousePressEvent(QMouseEvent* event) override;
     /** @brief 在空白处提供桌面排列菜单。 */
@@ -104,10 +105,30 @@ protected:
     void hideEvent(QHideEvent* event) override;
 private:
     friend class AppTile;
+    friend class AppDrag;
+    /** @brief 一次插入后的两层可见顺序。预览与提交都使用原按钮身份，不保存第二份偏好。 */
+    struct Insertion {
+        QList<AppTile*> top, members;
+        AppTile* folder;
+    };
+    /** @brief 先取出来源，再按目标边界插入。移出最后一项时从桌面撤掉空文件夹。 */
+    Insertion insertion(AppTile* from, AppTile* target, bool after, bool inside) const;
+    /** @brief 将投放结果对应到当前可见槽位，为新增一项计算下一格。 */
+    QHash<AppTile*, QPoint> positions(const Insertion& result) const;
     /** @brief 一次仅展开一个文件夹。 */
     void expand(const QString& name, bool changed = false);
-    /** @brief 文件夹展开区域紧跟当前行。 */
+    /** @brief 按预览成员数定位插入格和让位格，单成员位于标题栏正下方。 */
+    QRect memberSlot(int index, int count) const;
+    /** @brief 按实际或预览成员数计算锚定矩形，预留标题及换行高度。 */
+    QRect folderBounds(int count) const;
+    /** @brief 仅布局桌面上的图标，展开成员不占用网格行。 */
     void arrange();
+    /** @brief 对齐来源图标并在可见区域内选择浮层方向。 */
+    void placeFolder();
+    /** @brief 同步底板和标题，拖动预览时保留成员的原始命中位置。 */
+    void updatePanel();
+    /** @brief 读取落点前使桌面按钮的槽位生效。 */
+    void activateGrid();
     /** @brief 组件稳定标识按显示顺序展开为模块序列。 */
     QStringList sequence() const;
     /** @brief 从当前显示顺序转为手动排列，保留暂时缺席的应用位置。 */
@@ -129,16 +150,17 @@ private:
     QAction *preference_, *order_, *manual_;
     QScrollArea* viewport_;
     QGridLayout* grid_;
+    FolderPanel* panel_;
+    bool above_ = false;
     QWidget* heading_;
     QLabel* caption_;
-    QToolButton* menu_;
     QMap<QString, AppTile*> apps_, folders_;
     QList<AppTile*> top_, inside_;
     QString expanded_;
     bool searching_ = false;
     bool canRestart_ = false;
     int columns_ = 0;
-    QLabel* ghost_;
+    AppDrag* preview_;
     QTimer* scroll_;
     AppTile *dragged_ = nullptr, *target_ = nullptr;
     QPoint pointer_;

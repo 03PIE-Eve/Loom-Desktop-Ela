@@ -87,23 +87,15 @@ void label(ElaToolButton* button, const QString& text, const QString& descriptio
     button->setMaximumWidth(maximumWidth);
 }
 
-void bindAction(ElaToolButton* button, QAction* action)
-{
-    button->setEnabled(action && action->isEnabled());
-    if (!action) return;
-    QObject::connect(button, &QToolButton::clicked, action, &QAction::trigger);
-    QObject::connect(action, &QAction::changed, button, [button, action] { button->setEnabled(action->isEnabled()); });
-}
 }
 
 WorkbenchStatusBar::WorkbenchStatusBar(QWidget* parent)
     : QStatusBar(parent), strip_(new QWidget(this)), left_(new QHBoxLayout), right_(new QHBoxLayout),
       errors_(statusButton(strip_, "PluginRuntimeStatusErrors", ElaIconType::CircleXmark)),
       warnings_(statusButton(strip_, "PluginRuntimeStatusWarnings", ElaIconType::TriangleExclamation)),
-      page_(statusButton(strip_, "PluginRuntimeCurrentPage")),
       bell_(statusButton(strip_, "PluginRuntimeShowNotifications", ElaIconType::Bell)),
       overflow_(statusButton(strip_, "PluginRuntimeStatusOverflow", ElaIconType::Ellipsis)),
-      messageStack_(new QStackedWidget(strip_)),
+      summary_(new StatusBarText({}, strip_)), messageStack_(new QStackedWidget(strip_)),
       notification_(new StatusBarText({}, messageStack_)),
       feedback_(new StatusBarText({}, messageStack_)), feedbackTimer_(new QTimer(this))
 {
@@ -150,23 +142,27 @@ WorkbenchStatusBar::WorkbenchStatusBar(QWidget* parent)
     row->addWidget(messageStack_, 1);
     row->addLayout(right_);
     row->addWidget(overflow_);
-    row->addWidget(page_);
+    summary_->setObjectName("PluginRuntimeInstanceSummary");
+    summary_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    summary_->setTextInteractionFlags(Qt::NoTextInteraction);
+    row->addWidget(summary_);
     row->addWidget(bell_);
     addPermanentWidget(strip_, 1);
-    setPage(plugin_runtime::desktopText("workbench.noPageOpen"));
     setProblems(0, 0, false);
 }
 
-void WorkbenchStatusBar::bindActions(QAction* page, std::function<void(ProblemSeverity)> showProblems)
+void WorkbenchStatusBar::bindProblems(std::function<void(ProblemSeverity)> showProblems)
 {
-    bindAction(page_, page);
     connect(errors_, &QToolButton::clicked, this, [showProblems] { showProblems(ProblemSeverity::Error); });
     connect(warnings_, &QToolButton::clicked, this, [showProblems] { showProblems(ProblemSeverity::Warning); });
 }
 
-void WorkbenchStatusBar::setPage(QString title)
+void WorkbenchStatusBar::setSummary(const QString& text)
 {
-    label(page_, title, plugin_runtime::desktopText("status.openPage").arg(title), Qt::ToolButtonTextOnly, 190);
+    if (summary_->text() == text) return;
+    summary_->setText(text);
+    summary_->setAccessibleName(text);
+    summary_->setToolTip(text);
     fitEntries();
 }
 
@@ -263,9 +259,11 @@ void WorkbenchStatusBar::fitEntries()
     const auto buttonWidth = [](const auto* button) {
         return std::clamp(button->sizeHint().width(), button->minimumWidth(), button->maximumWidth());
     };
-    const int essential = buttonWidth(errors_) + buttonWidth(warnings_) + buttonWidth(page_) +
-                          buttonWidth(bell_) + 5 * horizontalGap;
-    int remaining = strip_->width() - essential - messageRoom;
+    const int fixed = buttonWidth(errors_) + buttonWidth(warnings_) + buttonWidth(bell_) + 5 * horizontalGap;
+    const int available = strip_->width() - fixed - messageRoom;
+    const int overflowRoom = entries_.empty() ? 0 : overflow_->width() + horizontalGap;
+    summary_->setMaximumWidth(std::max(0, std::min(strip_->width() / 2, available - overflowRoom)));
+    int remaining = available - buttonWidth(summary_);
     const auto entryWidth = [this, &buttonWidth](const StatusBarEntry& entry) {
         return buttonWidth(buttons_.value(entry.key)) + horizontalGap;
     };

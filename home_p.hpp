@@ -40,8 +40,8 @@ public:
                        std::function<void(const QString&, const QString&)> showDetails,
                        std::function<Result<void>(const QString&, ExtensionAction)> requestAction,
                        FolderActions folders = {});
-    /** @brief 归并实例并增量更新控件，保持焦点和文件夹状态。 */
-    void setPlugins(const std::vector<HomePlugin>& plugins,
+    /** @brief 归并实例并返回同一份快照的状态栏摘要，刷新时保持焦点和文件夹状态。 */
+    QString setPlugins(const std::vector<HomePlugin>& plugins,
                     std::function<Result<void>(const QString&, bool, std::uint64_t)> power,
                     std::function<void(const std::function<void()>&)> access,
                     std::function<Result<void>(const QString&, bool)> manage);
@@ -86,7 +86,6 @@ private:
     void requestCardAction(const QString& id, ExtensionAction action);
     /** @brief 宿主访问期间允许同步重入，返回后只更新仍存在的错误提示。 */
     void dispatchRequest(std::function<Result<void>()> request);
-    QPointer<ElaText> count_;
     QPointer<QWidget> empty_;
     ElaLineEdit* search_ = nullptr;
     ElaText* noMatches_ = nullptr;

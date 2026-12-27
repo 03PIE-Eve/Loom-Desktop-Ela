@@ -285,13 +285,16 @@ void statusBarLayout()
     Scene scene;
     auto* bar = static_cast<plugin_runtime::ui::detail::WorkbenchStatusBar*>(scene.find<QStatusBar>("PluginRuntimeStatusBar"));
     auto* summary = scene.find<QLabel>("PluginRuntimeNotification");
-    auto* location = scene.find<QToolButton>("PluginRuntimeCurrentPage");
+    auto* location = scene.find<QLabel>("PluginRuntimeInstanceSummary");
+    CHECK(location->isVisible() && bar->isAncestorOf(location) && location->text().contains("running"));
+    CHECK(scene.window->findChildren<QLabel*>("PluginRuntimeInstanceSummary").size() == 1);
+    CHECK(!scene.window->findChild<QWidget*>("PluginRuntimeCurrentPage"));
+    CHECK(location->focusPolicy() == Qt::NoFocus);
     auto* bell = scene.find<QToolButton>("PluginRuntimeShowNotifications");
-    const auto title = QStringLiteral("包含多段内容的较长插件页面标题 ").repeated(12).trimmed();
+    const auto title = QStringLiteral("999 个扩展 · 999 个实例 · 998 个正在运行 · 1 个待处理 ").repeated(5).trimmed();
     const auto message = QStringLiteral("需要处理的工作区提示。").repeated(24);
     CHECK(summary->text().isEmpty());
     CHECK(!bar->findChild<QToolButton*>("PluginRuntimeStatusWorkspace"));
-    bar->setPage(title);
     summary->setText(message);
     CHECK(!bar->isSizeGripEnabled());
     const QDir evidence(qEnvironmentVariable("PLUGIN_RUNTIME_STATUS_EVIDENCE"));
@@ -299,6 +302,9 @@ void statusBarLayout()
         eTheme->setThemeMode(theme);
         for (const auto width : {700, 1180}) {
             scene.window->resize(width, 620);
+            QCoreApplication::processEvents();
+            bar->setSummary(title);
+            bar->layout()->activate();
             QCoreApplication::processEvents();
             const auto rect = [bar](const QWidget* widget) {
                 return QRect(widget->mapTo(bar, QPoint{}), widget->size());
@@ -311,8 +317,10 @@ void statusBarLayout()
             CHECK(left.right() < center.left() && right.left() > center.right());
             CHECK(qAbs(left.center().y() - right.center().y()) <= 1);
             CHECK(qAbs(center.center().y() - right.center().y()) <= 1);
-            CHECK(summary->text() == message && location->text() == title && location->toolTip().contains(title));
-            CHECK(location->width() <= 190 && location->fontMetrics().horizontalAdvance(title) > location->width());
+            CHECK(summary->text() == message);
+            CHECK(location->text() == title);
+            CHECK(location->toolTip().contains(title));
+            CHECK(location->width() <= bar->width() / 2 && location->fontMetrics().horizontalAdvance(title) > location->width());
             CHECK(!bell->accessibleName().isEmpty() && bell->focusPolicy() != Qt::NoFocus);
             if (qEnvironmentVariableIsSet("PLUGIN_RUNTIME_STATUS_EVIDENCE")) {
                 CHECK(evidence.mkpath("."));
@@ -331,7 +339,9 @@ void statusBarLayout()
     CHECK(scene.find<QLabel>("PluginRuntimeStatusFeedback")->isVisible());
     until([&] { return summary->isVisible(); });
 
-    location->click();
+    QTest::mouseClick(location, Qt::LeftButton);
+    CHECK(!scene.find<QWidget>("PluginRuntimeCommandPanel")->isVisible());
+    scene.find<QToolButton>("PluginRuntimeCommandCenterButton")->click();
     CHECK(scene.find<QWidget>("PluginRuntimeCommandPanel")->isVisible());
     QTest::keyClick(scene.find<QLineEdit>("PluginRuntimeCommandFilter"), Qt::Key_Escape);
 

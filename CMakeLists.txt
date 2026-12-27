@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(PluginRuntimeElaDesktop VERSION 2.2.10 LANGUAGES CXX)
+project(PluginRuntimeElaDesktop VERSION 2.2.11 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,7 +33,7 @@ endif()
 
 add_library(plugin_runtime_desktop_impl STATIC
     pages.cpp services.cpp notifications.cpp management.cpp workbench.cpp workbench_titlebar.cpp workbench_dividers.cpp workbench_updates.cpp workbench_github_account.cpp
-    home.cpp extension_apps.cpp app_tile.cpp extension_cards.cpp extension_catalog.cpp
+    home.cpp extension_apps.cpp app_tile.cpp app_drag.cpp app_menu.cpp extension_cards.cpp extension_catalog.cpp
     start_backdrop.cpp start_glass.cpp start_knot.cpp knot_motion.cpp start_liquid.cpp start_gl.cpp
     preferences.cpp desktop_language.cpp brand.cpp output.cpp panel.cpp settings_page.cpp settings_controls.cpp about_dialog.cpp
     extension_dialog.cpp extension_group.cpp extension_readme.cpp extension_features.cpp extension_facts.cpp
@@ -100,16 +100,18 @@ set(desktop_readme "${CMAKE_CURRENT_SOURCE_DIR}/extension-readme.md")
 set(desktop_changelog "${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md")
 set(desktop_license "${CMAKE_CURRENT_BINARY_DIR}/desktop-package-license.txt")
 set(desktop_license_inputs "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${ela_directory}/LICENSE"
-    "${ela_directory}/FONT-LICENSE.txt")
+    "${ela_directory}/FONT-LICENSE.txt" "${CMAKE_CURRENT_SOURCE_DIR}/licenses/github-mark.txt")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${desktop_license_inputs})
 list(GET desktop_license_inputs 0 first_party_license)
 list(GET desktop_license_inputs 1 widget_tools_license)
 list(GET desktop_license_inputs 2 symbol_font_license)
+list(GET desktop_license_inputs 3 github_mark_license)
 file(READ "${first_party_license}" first_party_notice)
 file(READ "${widget_tools_license}" widget_tools_notice)
 file(READ "${symbol_font_license}" symbol_font_notice)
+file(READ "${github_mark_license}" github_mark_notice)
 file(CONFIGURE OUTPUT "${desktop_license}" CONTENT
-    "Loom Desktop Ela\n\n@first_party_notice@\n\nElaWidgetTools\n\n@widget_tools_notice@\n\nWorkbench symbol font\n\n@symbol_font_notice@"
+    "Loom Desktop Ela\n\n@first_party_notice@\n\nElaWidgetTools\n\n@widget_tools_notice@\n\nWorkbench symbol font\n\n@symbol_font_notice@\n\n@github_mark_notice@"
     @ONLY)
 set(desktop_package "${CMAKE_BINARY_DIR}/bin/system/packages/plugin_runtime_desktop.pluginpkg")
 add_custom_command(OUTPUT "${desktop_package}"

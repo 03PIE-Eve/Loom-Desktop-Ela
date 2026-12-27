@@ -5,18 +5,21 @@
 #include "extension_actions_p.hpp"
 #include "extension_catalog_p.hpp"
 #include "theme_palette_p.hpp"
-#include "workbench_symbol_p.hpp"
+#include "app_menu_p.hpp"
+#include "github_mark_p.hpp"
 #include <ElaToolButton.h>
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QDesktopServices>
 #include <QGridLayout>
 #include <QKeyEvent>
 #include <QLabel>
-#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QTimer>
+#include <QToolTip>
+#include <QUrl>
 #include <utility>
 
 namespace plugin_runtime::ui::detail {
@@ -97,7 +100,7 @@ public:
     /** @brief 标题进入详情或安装审阅，底部各按钮独立操作。 */
     InstallTile(ExtensionCards* owner, bool catalog)
         : QAbstractButton(owner), owner_(owner), catalog_(catalog), title_(new QLabel(this)),
-          install_(new ActionButton({}, this)), more_(new QToolButton(this)), remove_(new ActionButton({}, this))
+          install_(new ActionButton({}, this)), repository_(new ElaToolButton(this)), remove_(new ActionButton({}, this))
     {
         setObjectName(catalog ? "PluginRuntimeCatalogApp" : "PluginRuntimePluginCard");
         setFixedSize(cardWidth, cardHeight);
@@ -113,12 +116,13 @@ public:
         title_->setGeometry(37, 7, 100, 24);
         title_->setAttribute(Qt::WA_TransparentForMouseEvents);
         title_->setAutoFillBackground(false);
-        more_->setObjectName("PluginRuntimeCatalogMore");
-        more_->setAccessibleName(desktopText("extensions.morePackageActions"));
-        more_->setToolTip(more_->accessibleName());
-        more_->setAutoRaise(true);
-        more_->setGeometry(8, 40, 30, 30);
-        more_->setFocusPolicy(Qt::StrongFocus);
+        repository_->setObjectName("PluginRuntimeCatalogRepository");
+        repository_->setIsTransparent(true);
+        repository_->setIconSize({18, 18});
+        repository_->setBorderRadius(6);
+        repository_->setCursor(Qt::PointingHandCursor);
+        repository_->setGeometry(8, 40, 30, 30);
+        repository_->setFocusPolicy(Qt::StrongFocus);
         install_->setObjectName("PluginRuntimePluginPackage");
         remove_->setObjectName("PluginRuntimePluginRemove");
         remove_->setGeometry(8, 40, 62, 30);
@@ -137,7 +141,13 @@ public:
         });
         connect(install_, &QPushButton::clicked, this, [this] { invoke(ExtensionAction::Install); });
         connect(remove_, &QPushButton::clicked, this, [this] { invoke(ExtensionAction::Uninstall); });
-        connect(more_, &QToolButton::clicked, this, [this] { popup(more_->mapToGlobal(more_->rect().bottomLeft())); });
+        connect(repository_, &QToolButton::clicked, this, [this] {
+            if (!repository_->isVisible() || !repository_->isEnabled()) return;
+            const auto* source = catalogEntry(item_.id);
+            if (source && !QDesktopServices::openUrl(QUrl(source->item.repository)))
+                QToolTip::showText(repository_->mapToGlobal(repository_->rect().bottomLeft()),
+                                   desktopText("extensions.openRepositoryFailed").arg(source->item.repository), repository_);
+        });
         hold_.setSingleShot(true);
         connect(&hold_, &QTimer::timeout, this, [this] {
             if (!isDown()) return;
@@ -146,8 +156,8 @@ public:
         });
         const auto theme = [this](ElaThemeType::ThemeMode mode) {
             const auto ink = eTheme->getThemeColor(mode, ElaThemeType::BasicText);
+            repository_->setIcon(githubMark(mode));
             title_->setStyleSheet(QStringLiteral("background:transparent; border:none; color:%1;").arg(ink.name()));
-            more_->setIcon(workbenchSymbol(ElaIconType::Ellipsis, 17, ink));
             update();
         };
         connect(eTheme, &ElaTheme::themeModeChanged, this, theme);
@@ -173,14 +183,20 @@ public:
         remove_->setEnabled(removable && bool(owner_->request));
         remove_->setAccessibleName(item.name + " · " + desktopText("extensions.removeWorkspaceReference"));
         remove_->setToolTip(remove_->accessibleName());
-        more_->setVisible(!removable);
-        const int left = removable ? 76 : 43;
+        repository_->setVisible(source != nullptr);
+        if (source) {
+            repository_->setAccessibleName(item.name + " · " + desktopText("githubAccount.openGitHub"));
+            repository_->setToolTip(repository_->accessibleName() + QLatin1Char('\n') + source->item.repository);
+        }
+        const int left = removable ? 76 : source ? 43 : 8;
         install_->setGeometry(left, 40, width() - left - 8, 30);
         install_->setText(local ? desktopText("extensions.importShort") : action);
         install_->setAccessibleName(item.name + " · " + action);
         install_->setToolTip(install_->accessibleName());
         install_->setEnabled(owner_->request && extensionOffers(&item, ExtensionAction::Install));
-        QStringList fields{item.name, item.id, item.publisher, item.repository, item.state, action};
+        const auto origin = desktopText(source ? "extensions.builtInCatalog" : "extensions.workspaceReference");
+        QStringList fields{item.name, origin + QStringLiteral(" · ") + desktopText("home.notInstalledPlugins"),
+                           item.id, item.publisher, item.repository, item.state, action};
         fields.removeAll(QString{});
         setAccessibleDescription(fields.join(QLatin1Char('\n')));
         setToolTip(accessibleDescription().toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
@@ -197,10 +213,11 @@ protected:
         const auto text = eTheme->getThemeColor(mode, ElaThemeType::BasicText);
         const auto tint = [text](int alpha) { auto color = text; color.setAlpha(alpha); return color; };
         const bool hot = underMouse() || isDown();
-        painter.setPen(hasFocus() ? QPen(eTheme->getThemeColor(mode, ElaThemeType::PrimaryNormal), 2) :
-                                   QPen(tint(hot ? 75 : 42)));
+        const bool focused = elaShowsKeyboardFocus(this);
+        painter.setPen(focused ? QPen(eTheme->getThemeColor(mode, ElaThemeType::PrimaryNormal), 2) :
+                                 QPen(tint(hot ? 75 : 42)));
         painter.setBrush(tint(isDown() ? 30 : hot ? 18 : 4));
-        const qreal inset = hasFocus() ? 1. : .5;
+        const qreal inset = focused ? 1. : .5;
         painter.drawRoundedRect(QRectF(rect()).adjusted(inset, inset, -inset, -inset), cardRadius, cardRadius);
         if (artwork_.isNull() || artwork_.devicePixelRatioF() != devicePixelRatioF())
             artwork_ = extensionArtwork("extension:" + item_.id, item_.icon, 24, devicePixelRatioF());
@@ -212,7 +229,10 @@ protected:
     void keyPressEvent(QKeyEvent* event) override
     {
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
-            if (!event->isAutoRepeat()) click();
+            if (!event->isAutoRepeat()) {
+                if (repository_->hasFocus()) repository_->click();
+                else click();
+            }
         } else if (event->key() == Qt::Key_Menu || (event->key() == Qt::Key_F10 && event->modifiers() == Qt::ShiftModifier))
             popup(mapToGlobal(rect().center()));
         else return QAbstractButton::keyPressEvent(event);
@@ -263,26 +283,24 @@ private:
     {
         hold_.stop();
         setDown(false);
-        auto* menu = extensionMenu(this, "PluginRuntimeCatalogActions", item_.name);
+        auto* menu = new AppMenu(this, "PluginRuntimeCatalogActions", item_.name, item_.repository);
         connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
-        if (!catalog_) menu->addAction(actionSymbol(ElaIconType::CircleInfo), desktopText("extensions.details"), this, &QAbstractButton::click);
+        if (!catalog_) menu->command(ElaIconType::CircleInfo, desktopText("extensions.details"), this, &QAbstractButton::click);
         if (install_->isEnabled()) {
             const auto* source = catalog_ ? catalogEntry(item_.id) : nullptr;
             const bool local = source && !source->online;
-            menu->addAction(actionSymbol(local ? ElaIconType::FileImport : ElaIconType::Download),
+            menu->command(local ? ElaIconType::FileImport : ElaIconType::Download,
                 desktopText(local ? "extensions.installLocalCatalog" : "extensions.install"), install_, &QPushButton::click);
         }
         if (remove_->isVisible() && remove_->isEnabled())
-            menu->addAction(actionSymbol(ElaIconType::TrashCan, true), desktopText("extensions.removeWorkspaceReference"), remove_, &QPushButton::click);
+            menu->command(ElaIconType::TrashCan, desktopText("extensions.removeWorkspaceReference"), remove_, &QPushButton::click);
         menu->addSeparator();
         if (!item_.repository.isEmpty()) {
-            auto source = item_.repository;
-            menu->addAction(source.replace(QLatin1Char('&'), QStringLiteral("&&")))->setEnabled(false);
-            menu->addAction(actionSymbol(ElaIconType::Link), desktopText("extensions.copyRepository"), this, [this] {
+            menu->command(ElaIconType::Link, desktopText("extensions.copyRepository"), this, [this] {
                 QApplication::clipboard()->setText(item_.repository);
             });
         }
-        menu->addAction(actionSymbol(ElaIconType::Copy), desktopText("extensions.copyModuleID"), this, [this] {
+        menu->command(ElaIconType::Copy, desktopText("extensions.copyModuleID"), this, [this] {
             QApplication::clipboard()->setText(item_.moduleId.isEmpty() ? item_.id : item_.moduleId);
         });
         menu->popup(position);
@@ -291,7 +309,7 @@ private:
     bool catalog_;
     QLabel* title_;
     ActionButton* install_;
-    QToolButton* more_;
+    ElaToolButton* repository_;
     ActionButton* remove_;
     QPixmap artwork_;
     ExtensionItem item_;

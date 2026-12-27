@@ -202,40 +202,6 @@ void paintWallpaper(QPainter& painter, const QRect& target, const ElaWindow* own
     painter.drawPixmap(target, *picture, source);
 }
 
-class WorkbenchDialog final : public ElaDialog {
-public:
-    explicit WorkbenchDialog(QWidget* parent) : ElaDialog(parent)
-    {
-        new WorkbenchFocusAppearance(this);
-        bindWorkbenchWindowPalette(this);
-        for (auto host = parent; host && !owner_; host = host->parentWidget())
-            owner_ = qobject_cast<ElaWindow*>(host);
-        if (owner_) {
-            owner_->installEventFilter(this);
-            connect(owner_, &ElaWindow::windowPixmapChanged, this, [this](ElaThemeType::ThemeMode mode) {
-                if (mode == eTheme->getThemeMode()) update();
-            });
-        }
-    }
-protected:
-    void paintEvent(QPaintEvent* event) override
-    {
-        ElaDialog::paintEvent(event);
-        QPainter painter(this);
-        paintWallpaper(painter, rect(), owner_);
-    }
-
-    bool eventFilter(QObject* watched, QEvent* event) override
-    {
-        if (watched == owner_ && event->type() == QEvent::DynamicPropertyChange &&
-            static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == "PluginRuntimeWallpaperVisible")
-            update();
-        return ElaDialog::eventFilter(watched, event);
-    }
-
-private:
-    QPointer<ElaWindow> owner_;
-};
 class WallpaperLayer final : public QWidget {
 public:
     explicit WallpaperLayer(ElaWindow* owner) : QWidget(owner), owner_(owner)
@@ -363,6 +329,35 @@ WorkbenchPreferences::WorkbenchPreferences(ElaWindow* window, QTabWidget* panel,
         });
     restoring_ = false;
 }
+WorkbenchDialog::WorkbenchDialog(QWidget* parent) : ElaDialog(parent)
+{
+    new WorkbenchFocusAppearance(this);
+    bindWorkbenchWindowPalette(this);
+    for (auto host = parent; host && !owner_; host = host->parentWidget())
+        owner_ = qobject_cast<ElaWindow*>(host);
+    if (owner_) {
+        owner_->installEventFilter(this);
+        connect(owner_, &ElaWindow::windowPixmapChanged, this, [this](ElaThemeType::ThemeMode mode) {
+            if (mode == eTheme->getThemeMode()) update();
+        });
+    }
+}
+
+void WorkbenchDialog::paintEvent(QPaintEvent* event)
+{
+    ElaDialog::paintEvent(event);
+    QPainter painter(this);
+    paintWallpaper(painter, rect(), owner_);
+}
+
+bool WorkbenchDialog::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == owner_ && event->type() == QEvent::DynamicPropertyChange &&
+        static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == "PluginRuntimeWallpaperVisible")
+        update();
+    return ElaDialog::eventFilter(watched, event);
+}
+
 ElaDialog* createWorkbenchDialog(QWidget* parent)
 {
     return new WorkbenchDialog(parent);

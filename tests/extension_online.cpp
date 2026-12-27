@@ -22,7 +22,6 @@
 #include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QImage>
-#include <QInputDialog>
 #include <QLabel>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -568,8 +567,16 @@ void runOnlineFlows()
         selectionTimer.start();
         picker.start();
         openPicker();
-        until("GitHub URL and asset choice begins download", [&] { return downloads == count; });
+        until("GitHub selection shows a separate download action", [&] {
+            auto* current = top("PluginRuntimeExtensionDialog");
+            return current && child<QPushButton>(current, "PluginRuntimeExtensionDownload")->isVisible();
+        });
         picker.stop();
+        auto* current = top("PluginRuntimeExtensionDialog");
+        need(downloads == count - 1 && child<QTextBrowser>(current, "PluginRuntimeExtensionDescription")->toPlainText().contains(manual.name),
+             "the selected asset is inspectable before any archive is requested");
+        child<QPushButton>(current, "PluginRuntimeExtensionDownload")->click();
+        until("explicit action begins download", [&] { return downloads == count; });
     };
     child<QToolButton>(window, "PluginRuntimeHomeExtensionCategory")->setChecked(true);
     until("GitHub install control is visible in the Not Installed card", [&] { return githubInstall->isVisible(); });
@@ -599,6 +606,7 @@ void runOnlineFlows()
         ExtensionPreview companion;
         companion.item.name = companion.item.id = id;
         companion.item.version = "1.2.3";
+        companion.item.description = "Details for " + companion.item.name;
         companion.sourceRepository = "https://github.com/example/" + companion.item.id;
         companion.sha256 = companion.item.id + "-digest";
         companion.optional = companion.item.id == "compression";
@@ -620,8 +628,14 @@ void runOnlineFlows()
              "the companion heading must stay horizontal beside the folder option");
         need(child<QTextEdit>(details, "PluginRuntimeExtensionSource")->toPlainText() == "GitHub",
              "an online preview must not report a local package");
-        need(readme->verticalScrollBar()->maximum() > 0 && readme->verticalScrollBar()->value() == 0,
+        const auto pages = child<QTabWidget>(details, "PluginRuntimeExtensionTabs");
+        auto* review = child<QScrollArea>(details, "PluginRuntimeExtensionReviewPage");
+        need(pages->currentWidget() == review && pages->indexOf(review) == 0, "review precedes the package README");
+        pages->setCurrentIndex(1);
+        QCoreApplication::processEvents();
+        need(readme->isVisible() && readme->verticalScrollBar()->maximum() > 0 && readme->verticalScrollBar()->value() == 0,
              "opening a long package description must start at its first line");
+        pages->setCurrentWidget(review);
     }
     const auto companions = details->findChildren<QCheckBox*>("PluginRuntimeExtensionCompanion");
     need(companions.size() == 3 && companions.front()->isVisible() &&
@@ -635,6 +649,29 @@ void runOnlineFlows()
     const QJsonObject previousFolders{{"Existing", QJsonArray{"session"}}};
     appLayout->setData(previousFolders);
     organize->click();
+    const auto icons = details->findChildren<QToolButton*>("PluginRuntimeExtensionCompanionDetails");
+    need(icons.size() == companions.size(), "each reviewed package has its own details icon");
+    auto* back = child<QToolButton>(details, "PluginRuntimeExtensionBack");
+    const auto reviewSize = details->size();
+    for (int i = 0; i < icons.size(); ++i) {
+        auto* icon = icons.at(i);
+        const auto& member = linked.companions.at(std::size_t(i));
+        need(!icon->icon().isNull() && icon->isEnabled() && icon->isVisible() &&
+             icon->property("PluginRuntimeExtensionId").toString() == member.item.id, "companion icon stays independent of selection");
+        QTest::mouseClick(icon, Qt::LeftButton);
+        need(top("PluginRuntimeExtensionDialog") == details && details->size() == reviewSize && back->isVisible() &&
+             child<QLabel>(details, "PluginRuntimeExtensionTitle")->text() == member.item.name &&
+             readme->isVisible() && readme->toPlainText().contains(member.item.description) &&
+             !confirm->isVisible() && !confirm->isEnabled() &&
+             !child<QPushButton>(details, "PluginRuntimeExtensionDownload")->isVisible(),
+             "the same window presents read-only details of required, reused and optional companions");
+        if (i == 0) QTest::keyClick(details, Qt::Key_Escape);
+        else if (i == 1) QTest::keyClick(details, Qt::Key_Left, Qt::AltModifier);
+        else back->click();
+        until("return to the parent package", [&] { return confirm->isVisible() && !back->isVisible(); });
+        need(details->size() == reviewSize && heading->isVisible() && !companions.last()->isChecked() &&
+             organize->isChecked() && installed == 3 && downloads == 5, "inspection preserves choices without a second download");
+    }
     const auto previousList = controls->list;
     controls->installReviewed = [&](const ExtensionPreview& selected) {
         need(selected.companions.size() == 3 && selected.companions.front().selected &&
@@ -653,11 +690,11 @@ void runOnlineFlows()
     };
     confirm->click();
     until("user confirms linked installation", [&] { return installed == 4 && !confirm->isVisible(); });
-    until("offer a new folder after readback", [&] { return window->findChild<QInputDialog*>("PluginRuntimeNameFolder"); });
-    auto* folder = child<QInputDialog>(window, "PluginRuntimeNameFolder");
+    until("offer a new folder after readback", [&] { return window->findChild<QDialog*>("PluginRuntimeNameFolder"); });
+    auto* folder = child<QDialog>(window, "PluginRuntimeNameFolder");
     need(appLayout->data().toJsonObject() == previousFolders, "folder name must be confirmed");
-    folder->setTextValue("Suite");
-    folder->accept();
+    child<QLineEdit>(folder, "PluginRuntimeFolderNameEdit")->setText("Suite");
+    child<QPushButton>(folder, "PluginRuntimeSaveFolder")->click();
     auto expectedFolders = previousFolders;
     expectedFolders.insert("Suite", QJsonArray{firstInstall.id, "ui"});
     need(!appLayout->isCheckable() && appLayout->data().toJsonObject() == expectedFolders,
@@ -851,7 +888,16 @@ void githubAccount()
         return disconnect->isVisible() && !code->isVisible() &&
                child<QLabel>(accountDialog, "PluginRuntimeGitHubAccountStatus")->text().contains("plugin_runtime-user");
     });
+    const auto confirmDisconnect = child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountConfirmDisconnect");
+    const auto close = child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountClose");
     disconnect->click();
+    need(disconnects == 0 && confirmDisconnect->isVisible() && close->isDefault() && !disconnect->isVisible() &&
+         child<QLabel>(accountDialog, "PluginRuntimeGitHubAccountStatus")->text().contains("@plugin_runtime-user"),
+         "disconnect reviews the saved identity and defaults to cancel");
+    close->click();
+    need(disconnects == 0 && disconnect->isVisible() && !confirmDisconnect->isVisible(), "cancel keeps the account");
+    disconnect->click();
+    confirmDisconnect->click();
     need(disconnects == 1 && connect->isVisible(), "disconnect restores the sign-in action");
     connect->click();
     const auto closed = shell.close();
@@ -927,7 +973,7 @@ void githubAccountSelection()
     const auto change = child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountSwitch");
     const auto confirm = child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountConfirm");
     const auto accountStatus = child<QLabel>(accountDialog, "PluginRuntimeGitHubAccountStatus");
-    const auto pendingAvatar = child<QLabel>(accountDialog, "PluginRuntimeGitHubPendingAvatar");
+    const auto dialogAvatar = child<QLabel>(accountDialog, "PluginRuntimeGitHubAccountAvatar");
     auto offer = [&](const QString& login, const QColor& color) {
         QImage avatar(64, 64, QImage::Format_ARGB32);
         avatar.fill(color);
@@ -938,18 +984,24 @@ void githubAccountSelection()
         status.userCode.clear();
         notify();
         until("confirmed GitHub identity is shown for review", [&] {
-            const auto pixmap = pendingAvatar->pixmap(Qt::ReturnByValue);
-            return confirm->isVisible() && pendingAvatar->isVisible() && !pixmap.isNull() &&
+            const auto pixmap = dialogAvatar->pixmap(Qt::ReturnByValue);
+            return confirm->isVisible() && dialogAvatar->isVisible() && !pixmap.isNull() &&
                    accountStatus->text().contains(QStringLiteral("@") + login) && pixmap.toImage().pixelColor(20, 20) == color;
         });
     };
     const auto visibleAvatar = [card] { return card->getCardPixmap().toImage().pixelColor(20, 20); };
     connect->click();
-    need(accountStatus->text().contains("browser profile"), "device authorization explains account selection in the browser");
+    const auto progress = child<QProgressBar>(accountDialog, "PluginRuntimeGitHubAccountProgress");
+    const auto heading = child<QLabel>(accountDialog, "PluginRuntimeGitHubAccountHeading");
+    need(accountStatus->text().contains("browser profile") && accountStatus->text().contains("confirm") &&
+         progress->isVisible() && progress->maximum() == 0, "device flow explains the return and confirmation steps");
     offer("first-account", Qt::red);
-    need(confirmations == 0 && card->getTitle() != "@first-account", "candidate remains unconnected until confirmed");
+    need(confirmations == 0 && card->getTitle() != "@first-account" &&
+         heading->text() == "Confirm your account" && !progress->isVisible() &&
+         !child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountCopy")->isVisible(),
+         "candidate remains unconnected until confirmed and the used code disappears");
     confirm->click();
-    need(confirmations == 1 && change->isVisible() && !pendingAvatar->isVisible() &&
+    need(confirmations == 1 && change->isVisible() && dialogAvatar->isVisible() &&
          card->getTitle() == "@first-account" && visibleAvatar() == Qt::red, "confirmation publishes the account and its avatar");
     const auto originalTheme = eTheme->getThemeMode();
     eTheme->setThemeMode(originalTheme == ElaThemeType::Dark ? ElaThemeType::Light : ElaThemeType::Dark);
@@ -968,7 +1020,16 @@ void githubAccountSelection()
     confirm->click();
     need(confirmations == 2 && card->getTitle() == "@second-account" && visibleAvatar() == Qt::blue,
          "confirming the switch replaces both the active account and avatar");
-    child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountDisconnect")->click();
+    const auto disconnect = child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountDisconnect");
+    const auto confirmDisconnect = child<QPushButton>(accountDialog, "PluginRuntimeGitHubAccountConfirmDisconnect");
+    disconnect->click();
+    status.login = "replacement";
+    notify();
+    until("account change dismisses obsolete disconnect consent", [&] {
+        return disconnect->isVisible() && !confirmDisconnect->isVisible() && heading->text() == "Signed in";
+    });
+    disconnect->click();
+    confirmDisconnect->click();
     need(connect->isVisible() && card->getTitle() != "@second-account" && visibleAvatar() != Qt::blue,
          "disconnect restores the generic account card");
     eTheme->setThemeMode(originalTheme);
@@ -1560,12 +1621,15 @@ void extensionCatalogFlow()
     controls->observe = [](auto) { return std::make_shared<int>(1); };
     controls->apply = [](auto, auto, auto, auto) -> Task<void> { throw std::runtime_error("catalog bypassed confirmation"); };
     controls->preview = [](QString) -> Task<ExtensionPreview> { throw std::runtime_error("unexpected local preview"); };
+    Promise<std::vector<ExtensionRelease>> checking;
+    int checks = 0;
     controls->findGitHub = [&](QString url) {
+        ++checks;
+        auto* page = top("PluginRuntimeExtensionDialog");
+        need(page && page->isVisible() && child<QTabWidget>(page, "PluginRuntimeExtensionTabs")->isVisible(),
+             "release metadata is requested only after the details page is shown");
+        if (url == language->item.repository + "/releases/latest") return checking.task();
         Promise<std::vector<ExtensionRelease>> response;
-        if (url == language->item.repository + "/releases/latest") {
-            response.resolve({});
-            return response.task();
-        }
         ++lookups;
         if (url == target.repository) {
             // 管理器按仓库枚举所有历史版本。同一个模块会有多个符合契约的发行描述。
@@ -1589,6 +1653,7 @@ void extensionCatalogFlow()
         ++downloads;
         if (downloads == 1) {
             cancelled = std::move(cancel);
+            progress(36, 80);
             return slow.task();
         }
         progress(80, 80);
@@ -1631,15 +1696,20 @@ void extensionCatalogFlow()
         return nullptr;
     };
     need(!find(target.id) && inventory.empty() && lookups == 0, "opening a workbench makes no catalog requests");
+    auto* summary = child<QLabel>(window, "PluginRuntimeInstanceSummary");
+    need(summary->text().startsWith("0 extensions") && summary->toolTip() == summary->text(),
+         "the status bar counts installed extensions, excluding catalog entries");
     category->setChecked(true);
     until("catalog shows verified and local entries", [&] { return find(target.id) && find(local->item.id); });
     const auto* add = child<QWidget>(window, "PluginRuntimeHomeInstallCard");
     for (auto* tile : {find(target.id), find(local->item.id)}) {
         need(tile->size() == QSize(146, 78) && tile->size() == add->size(), "install tiles match import tile");
+        need(tile->toolTip().contains("Built-in catalog") && tile->accessibleDescription().contains("Not Installed"),
+             "both online and local catalog suggestions are labeled as uninstalled");
         const auto* install = child<QPushButton>(tile, "PluginRuntimePluginPackage");
-        const auto* more = child<QToolButton>(tile, "PluginRuntimeCatalogMore");
-        need(install->isVisible() && more->isVisible() && !more->geometry().intersects(install->geometry()) &&
-             tile->rect().contains(more->geometry().united(install->geometry())), "install and more fit side by side");
+        const auto* repository = child<QToolButton>(tile, "PluginRuntimeCatalogRepository");
+        need(install->isVisible() && repository->isVisible() && !repository->geometry().intersects(install->geometry()) &&
+             tile->rect().contains(repository->geometry().united(install->geometry())), "install and repository fit side by side");
     }
     auto* search = child<QLineEdit>(window, "PluginRuntimeHomeExtensionSearch");
     search->setText(target.id);
@@ -1652,10 +1722,35 @@ void extensionCatalogFlow()
     auto* retry = child<QPushButton>(details, "PluginRuntimeExtensionRetry");
     auto* confirm = child<QPushButton>(details, "PluginRuntimeExtensionConfirm");
     auto* cancel = child<QPushButton>(details, "PluginRuntimeExtensionCancel");
+    auto* header = child<QWidget>(details, "PluginRuntimeExtensionHeaderActions");
+    auto* progress = child<QProgressBar>(details, "PluginRuntimeExtensionDownloadProgress");
+    auto* status = child<QLabel>(details, "PluginRuntimeExtensionStatus");
+    auto* sections = child<QTabWidget>(details, "PluginRuntimeExtensionTabs");
+    auto* download = child<QPushButton>(details, "PluginRuntimeExtensionDownload");
+    need(!checks && !header->isVisible() && sections->isVisible() && cancel->isVisible() && cancel->isEnabled() &&
+         !confirm->isVisible() && !retry->isVisible() && !download->isVisible(),
+         "the first frame contains local details before lookup, with no management or download action");
+    need(child<QLabel>(details, "PluginRuntimeExtensionTitle")->text() == language->item.name &&
+         child<QLabel>(details, "PluginRuntimeExtensionMetadata")->text().contains(language->item.publisher) &&
+         child<QTextBrowser>(details, "PluginRuntimeExtensionDescription")->toPlainText().contains(language->item.repository) &&
+         progress->isVisible() && progress->maximum() == 0 && status->text() == desktopText("extensions.findingGitHubRelease"),
+         "the pending release keeps the registered identity and repository");
+    const auto geometry = details->geometry();
+    need(details->windowTitle() == desktopText("extensions.extensionDetails") && progress->height() <= 4 &&
+         progress->geometry().bottom() < sections->geometry().top(), "a thin progress line precedes the original detail tabs");
+    details->close();
+    QTest::qWait(30);
+    need(checks == 0 && !downloads, "closing before first paint cancels queued discovery");
+    find(language->item.id)->click();
+    until("metadata after first paint", [&] { return checks == 1; });
+    checking.resolve({});
     until("incompatible descriptor offers explicit same-module import", [&] {
         return retry->isVisible() && retry->text() == desktopText("extensions.installLocalCatalog");
     });
     need(!lookups && !downloads && !installed && !confirm->isVisible(), "no implicit fallback to a different release");
+    need(!progress->isVisible() && !header->isVisible() && sections->isVisible() && !download->isVisible() &&
+         details->geometry() == geometry && cancel->text() == desktopText("extensions.close"),
+         "failed lookup keeps the current details and offers recovery");
     details->close();
     find(target.id)->click();
     until("wrong repository identity rejected", [&] {
@@ -1663,17 +1758,43 @@ void extensionCatalogFlow()
     });
     need(downloads == 0 && !confirm->isVisible() && !installed, "never download an unrelated release");
     retry->click();
+    until("matching release is ready for inspection", [&] { return download->isVisible() && download->isEnabled(); });
+    need(!progress->isVisible() && !downloads && !installed && !confirm->isVisible() && details->geometry() == geometry &&
+         child<QTextEdit>(details, "PluginRuntimeExtensionVersion")->toPlainText() == release.version &&
+         child<QTextBrowser>(details, "PluginRuntimeExtensionDescription")->toPlainText().contains(release.sha256) &&
+         child<QTextEdit>(details, "PluginRuntimeExtensionSource")->toPlainText() == "GitHub",
+         "a matching release exposes its version, source and digest without implicitly fetching it");
+    QTest::mouseClick(download, Qt::LeftButton);
+    download->click();
     until("catalog lookup can be cancelled", [&] { return downloads == 1 && cancel->isEnabled(); });
+    need(!header->isVisible() && sections->isVisible() && !download->isEnabled(), "transfer leaves details readable and disables duplicate downloads");
+    const auto rect = details->geometry();
+    need(rect == geometry, qPrintable(QStringLiteral("transfer changed the frame from %1,%2 %3x%4 to %5,%6 %7x%8, minimum %9x%10")
+        .arg(geometry.x()).arg(geometry.y()).arg(geometry.width()).arg(geometry.height())
+        .arg(rect.x()).arg(rect.y()).arg(rect.width()).arg(rect.height())
+        .arg(details->minimumWidth()).arg(details->minimumHeight())));
+    need(progress->isVisible() && progress->value() == 45, "byte progress updates the thin line");
+    need(!progress->isTextVisible() && status->text().contains("45%"), "known download progress appears once");
+    need(cancel->text() == desktopText("extensions.cancel"), "transfer can be cancelled");
+    const auto track = progress->grab().toImage();
+    need(track.pixelColor(track.width() / 5, track.height() / 2) !=
+         track.pixelColor(track.width() * 4 / 5, track.height() / 2), "track and completed segment are both painted");
     cancel->click();
     until("closing aborts the catalog transfer", [&] { return cancelled(); });
     slow.reject(makeError(ErrorCode::ConfigConflict, "cancelled"));
     if (details->isVisible()) details->close();
     find(target.id)->click();
+    until("reopening fetches release details only", [&] { return download->isEnabled() && download->isVisible(); });
+    need(downloads == 1 && !installed, "no transfer without the second explicit click");
+    download->click();
     until("mismatched install state cannot turn into an update", [&] { return downloads == 2 && retry->isVisible(); });
     need(!confirm->isVisible() && !installed, "unexpected overwrite is rejected");
     retry->click();
     until("review the actual package before the first write", [&] { return confirm->isVisible() && confirm->isEnabled(); });
     need(downloads == 3 && installed == 0 && inventory.empty(), "reviewing is read only");
+    need(!header->isVisible() && sections->isVisible() && sections->currentIndex() == 0 &&
+         sections->currentWidget() == child<QScrollArea>(details, "PluginRuntimeExtensionReviewPage") &&
+         !progress->isVisible(), "the first page is the actual review without stale download controls");
     confirm->click();
     until("failed commit asks for a fresh preview", [&] { return retry->isVisible() && !confirm->isEnabled(); });
     for (int attempt : {4, 5}) {
@@ -1685,6 +1806,7 @@ void extensionCatalogFlow()
     until("retry completes only on the same package", [&] { return downloads == 6 && confirm->isEnabled(); });
     confirm->click();
     until("the installed extension is removed from discovery", [&] { return installed == 1 && !find(target.id); });
+    until("the global counter reflects the installation", [&] { return summary->text().startsWith("1 extensions"); });
     const auto closed = shell.close();
     until("catalog workbench closes", [&] { return closed.isReady(); });
     closed.tryResult()->value();

@@ -7,6 +7,7 @@
 #include "theme_palette_p.hpp"
 #include "appearance_p.hpp"
 #include "workbench_styled_controls_p.hpp"
+#include "workbench_dialog_p.hpp"
 #include <ElaScrollBar.h>
 #include <ElaDialog.h>
 #include <QCheckBox>
@@ -60,13 +61,14 @@ void showDigest(QWidget* card, const QString& digest)
     card->layout()->addWidget(field);
 }
 /** @brief 两种审阅窗口从同一主题实时读取背景、边框和状态颜色。 */
-void styleReview(QDialog* dialog)
+void styleReview(WorkbenchDialog* dialog)
 {
-    bindWorkbenchPalette(dialog);
+    dialog->setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
+    dialog->setIsStayTop(false);
     const auto style = [dialog](ElaThemeType::ThemeMode mode) {
         const auto color = [mode](ElaThemeType::ThemeColor role) { return eTheme->getThemeColor(mode, role).name(); };
         dialog->setStyleSheet(QStringLiteral(
-            "QDialog#PluginRuntimeGroupReview, QDialog#PluginRuntimeSuiteReview, QScrollArea, QWidget#PluginRuntimeGroupPanel {background:%1;}"
+            "QScrollArea, QWidget#PluginRuntimeGroupPanel {background:%1;}"
             "QFrame#PluginRuntimeGroupCard {border-radius:10px; border:1px solid %2; background:%3;}"
             "QLabel {color:%4; background:transparent;}"
             "QLabel#PluginRuntimeGroupVersion, QLabel#PluginRuntimeGroupDigest {color:%5;}"
@@ -110,15 +112,15 @@ QVBoxLayout* reviewCard(QVBoxLayout* list)
 } // namespace
 
 /** @brief 本次窗口持有审阅租约，取消后到达的下载结果不能触发安装。 */
-class ExtensionDialog::GroupReview final : public QDialog {
+class ExtensionDialog::GroupReview final : public WorkbenchDialog {
 public:
     /** @brief 不默认勾选，不依据同组关系给额外包授权。 */
     GroupReview(ExtensionDialog* owner, const QStringList& ids, const std::vector<ExtensionItem>& inventory)
-        : QDialog(owner->window_), owner_(owner), cancelled_(std::make_shared<std::atomic_bool>(false))
+        : WorkbenchDialog(owner->window_), owner_(owner), cancelled_(std::make_shared<std::atomic_bool>(false))
     {
         setObjectName("PluginRuntimeGroupReview");
         setAttribute(Qt::WA_DeleteOnClose);
-        setWindowTitle(desktopText("extensions.reviewFolderUpdates"));
+        setWindowTitle(desktopText("extensions.reviewFolderUpdates").remove(QChar(0x2026)));
         setWindowModality(Qt::WindowModal);
         resize(620, 570);
         auto* layout = new QVBoxLayout(this);
@@ -470,12 +472,12 @@ QString suiteStatus(const workbench::SuiteMember& row, const QMap<QString, QStri
 }
 
 /** @brief 组合操作与整组更新共用外观及窗口屏障。每次更改动作都清空选择。 */
-class ExtensionDialog::SuiteReviewDialog final : public QDialog {
+class ExtensionDialog::SuiteReviewDialog final : public WorkbenchDialog {
 public:
     /** @brief 使用菜单打开时选中的文件夹快照，目录或偏好变化后必须重新审阅。 */
     SuiteReviewDialog(ExtensionDialog* owner, const QStringList& ids, QAction* folders,
                       const std::vector<ExtensionItem>& inventory)
-        : QDialog(owner->window_), owner_(owner), folders_(folders), layoutAtOpen_(folders->data())
+        : WorkbenchDialog(owner->window_), owner_(owner), folders_(folders), layoutAtOpen_(folders->data())
     {
         setObjectName("PluginRuntimeSuiteReview");
         setWindowTitle(desktopText("extensions.manageSuite").remove(QChar(0x2026)));

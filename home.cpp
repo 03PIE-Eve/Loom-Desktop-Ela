@@ -11,9 +11,8 @@
 #include "extension_catalog_p.hpp"
 #include "start_backdrop_p.hpp"
 #include "theme_palette_p.hpp"
-#include <QMenu>
+#include "app_menu_p.hpp"
 #include <QActionGroup>
-#include "workbench_symbol_p.hpp"
 #include <ElaPushButton.h>
 #include <ElaScrollArea.h>
 #include <ElaText.h>
@@ -42,37 +41,26 @@
 #include <vector>
 
 namespace plugin_runtime::ui::detail {
-namespace {
-/** @brief 为标题保留当前窗口可用的行宽。 */
-void setCardText(ElaText* label, const QString& value, int width, Qt::TextElideMode mode = Qt::ElideRight)
-{
-    const auto visible = label->fontMetrics().elidedText(value.simplified(), mode, width);
-    if (label->text() != visible)
-        label->setText(visible);
-}
-
-/** @brief 概览工具复用管理器筛选状态与图标，主题切换时就地更新。 */
 QToolButton* overviewAction(QWidget* parent, const char* name, const QString& title, ElaIconType::IconName glyph)
 {
-    auto* button = new QToolButton(parent);
+    auto* button = new ElaToolButton(parent);
     button->setObjectName(name);
     button->setToolTip(title);
     button->setAccessibleName(title);
     button->setFocusPolicy(Qt::StrongFocus);
     button->setCursor(Qt::PointingHandCursor);
-    button->setIconSize({13, 13});
+    button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    button->setAutoRaise(true);
+    button->setIconSize({17, 17});
     button->setFixedSize(26, 26);
-    button->setStyleSheet(QStringLiteral(
-        "QToolButton {border-radius:5px; border:1px solid rgba(128,128,128,40); background:rgba(128,128,128,30);}"
-        "QToolButton:hover, QToolButton:checked {background:rgba(128,128,128,57);} QToolButton:focus {border-color:palette(highlight);}"));
-    const auto updateIcon = [button, glyph](ElaThemeType::ThemeMode mode) {
-        button->setIcon(workbenchSymbol(glyph, 26, eTheme->getThemeColor(mode, ElaThemeType::BasicText)));
-    };
-    QObject::connect(eTheme, &ElaTheme::themeModeChanged, button, updateIcon);
-    updateIcon(eTheme->getThemeMode());
+    button->setElaIcon(glyph);
+    button->setBorderRadius(6);
+    button->setIsTransparent(true);
+    bindWorkbenchPalette(button);
     return button;
 }
 
+namespace {
 /** @brief 同一个可聚焦的双态开关，已安装和未安装共用一个选中值。 */
 class InstallationSwitch final : public QToolButton {
 public:
@@ -142,7 +130,7 @@ protected:
         const QRectF frame = QRectF(rect()).adjusted(.5, .5, -.5, -.5);
         auto shade = text;
         shade.setAlpha(underMouse() ? 38 : 23);
-        painter.setPen(hasFocus() ? accent : shade);
+        painter.setPen(elaShowsKeyboardFocus(this) ? accent : shade);
         shade.setAlpha(underMouse() ? 19 : 11);
         painter.setBrush(shade);
         painter.drawRoundedRect(frame, 6, 6);
@@ -287,11 +275,6 @@ HomePage::HomePage()
         if (browsing_) reveal(view_);
         else showPlugins(true);
     });
-    count_ = new ElaText(this);
-    count_->setTextPixelSize(13);
-    count_->setWordWrap(false);
-    count_->setTextFormat(Qt::PlainText);
-    count_->setObjectName("PluginRuntimeInstanceSummary");
     controls_ = new QWidget(this);
     plugins_ = new ElaScrollArea(this);
     plugins_->setObjectName("PluginRuntimeStartPagePlugins");
@@ -334,21 +317,15 @@ HomePage::HomePage()
     searchBar_->hide();
     actions->addWidget(overviewAction(controls_, "PluginRuntimeHomeInstallExtension", desktopText("home.installExtension"),
                                       ElaIconType::Plus));
-    auto* checkUpdates = new ElaToolButton(controls_);
-    checkUpdates->setObjectName("PluginRuntimeHomeCheckUpdates");
-    checkUpdates->setElaIcon(ElaIconType::ArrowsRotate);
-    checkUpdates->setIconSize(QSize(15, 15));
-    checkUpdates->setBorderRadius(6);
-    checkUpdates->setIsTransparent(true);
-    checkUpdates->setFocusPolicy(Qt::StrongFocus);
-    checkUpdates->setFixedSize(26, 26);
+    auto* checkUpdates = overviewAction(controls_, "PluginRuntimeHomeCheckUpdates", desktopText("workbench.checkForUpdates"),
+                                        ElaIconType::ArrowsRotate);
     checkUpdates->hide();
     actions->addWidget(checkUpdates);
     category_ = new InstallationSwitch(controls_);
     actions->addWidget(category_);
     auto* settings = overviewAction(controls_, "PluginRuntimeOverviewManage", desktopText("settings.title"), ElaIconType::Sliders);
     actions->addWidget(settings);
-    auto* menu = extensionMenu(settings, "PluginRuntimeExtensionSortMenu");
+    auto* menu = new AppMenu(settings, "PluginRuntimeExtensionSortMenu");
     sort_ = new QActionGroup(menu);
     sort_->setObjectName("PluginRuntimeExtensionSort");
     const auto option = [this, menu](const char* name, const QString& label, const QString& order) {
@@ -382,7 +359,7 @@ HomePage::HomePage()
     connect(menu, &QMenu::aboutToShow, this, [this, reset, manual] {
         reset->setEnabled(!manual->isChecked() || !appOrder_->data().toStringList().isEmpty());
     });
-    auto* sources = extensionMenu(settings, "PluginRuntimeImportMenu");
+    auto* sources = new AppMenu(settings, "PluginRuntimeImportMenu");
     connect(settings, &QToolButton::clicked, menu, [this, settings, menu, sources] {
         auto* popup = category_->isChecked() ? sources : menu;
         popup->popup(settings->mapToGlobal({settings->width() - popup->sizeHint().width(), settings->height() + 4}));
@@ -413,9 +390,8 @@ HomePage::HomePage()
     catalog_ = new ExtensionCards(content);
     const auto addSource = [this, sources](const char* name, ElaIconType::IconName symbol) {
         auto* source = catalog_->findChild<QToolButton*>(name);
-        auto* entry = sources->addAction(source->accessibleName(), source, &QToolButton::click);
-        connect(sources, &QMenu::aboutToShow, entry, [entry, source, symbol] {
-            entry->setIcon(actionSymbol(symbol));
+        auto* entry = sources->command(symbol, source->accessibleName(), source, &QToolButton::click);
+        connect(sources, &QMenu::aboutToShow, entry, [entry, source] {
             entry->setEnabled(source->isEnabled());
         });
     };
@@ -485,7 +461,6 @@ bool HomePage::reveal(QWidget* view)
     searchBar_->hide();
     if (add_->parentWidget() == this) add_->hide();
     plugins_->hide();
-    count_->hide();
     moveDrawer(true);
     if (!view_ || browsing_) return false;
     view_->show();
@@ -500,7 +475,6 @@ void HomePage::showPlugins(bool focus)
     if (view_) view_->hide();
     controls_->setVisible(browsing_ && bool(showDetails_));
     add_->setVisible(browsing_ && !showDetails_);
-    count_->show();
     plugins_->show();
     moveDrawer(focus);
     if (focus && drawer_->isVisible()) drawer_->setFocus(Qt::ShortcutFocusReason);
@@ -572,19 +546,14 @@ void HomePage::positionSurfaces()
     const int side = std::max(0, width() / 2 - 44);
     const int usable = std::max(0, width() - 24);
     const int toolsWidth = showDetails_ ? std::min(usable, controls_->sizeHint().width()) : add_->sizeHint().width();
-    const auto summary = count_->accessibleName();
-    const int free = ready ? side : usable - count_->fontMetrics().horizontalAdvance(summary) - 12;
-    const bool wrapTools = free < toolsWidth;
+    const bool wrapTools = ready && side < toolsWidth;
     const int toolsTop = top + (wrapTools ? 40 : 0);
     const int toolsLeft = width() - toolsWidth - 12;
-    const int summaryWidth = ready ? side : (wrapTools ? usable : usable - toolsWidth - 12);
-    count_->setGeometry(12, top, std::max(0, summaryWidth), 42);
-    setCardText(count_, summary, count_->width());
     if (!showDetails_ && add_->parentWidget() == this)
         add_->setGeometry(toolsLeft, toolsTop + 6, toolsWidth, 30);
     const bool expandedSearch = showDetails_ && (filter_->isChecked() || searchProgress_ > 0.);
     const int gap = controls_->layout()->spacing();
-    const int room = (wrapTools ? usable : free) - toolsWidth - gap;
+    const int room = (ready && !wrapTools ? side : usable) - toolsWidth - gap;
     const bool below = room < 180;
     const int barWidth = std::min(216, below ? usable : room);
     const int openWidth = qRound(barWidth * searchProgress_);
@@ -735,7 +704,6 @@ void HomePage::dispatchRequest(std::function<Result<void>()> request)
 void HomePage::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
-    count_->setTextPixelSize(width() <= 580 ? 12 : 13);
     positionSurfaces();
     const auto direction = width() < 560 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
     emptyRow_->setDirection(direction);
@@ -770,7 +738,7 @@ void HomePage::applyExtensionFilter()
     noMatches_->setVisible(!icons && !cards && !query.isEmpty());
 }
 
-void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
+QString HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
                           std::function<Result<void>(const QString&, bool, std::uint64_t)> power,
                           std::function<void(const std::function<void()>&)> access,
                           std::function<Result<void>(const QString&, bool)> manage)
@@ -834,8 +802,6 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
         summary.prepend(plugin_runtime::desktopText("home.extensions").arg(extensions_.size()));
     if (attention)
         summary += plugin_runtime::desktopText("home.needAttention").arg(attention);
-    count_->setAccessibleName(summary);
-    count_->setToolTip(summary);
     if (!showDetails_ && entries_.empty() && emptyRow_->indexOf(add_) < 0) {
         emptyRow_->insertWidget(1, add_, 0, Qt::AlignLeft);
     } else if (!entries_.empty() && add_->parentWidget() != this) {
@@ -845,5 +811,6 @@ void HomePage::setPlugins(const std::vector<HomePlugin>& plugins,
     add_->setVisible(!showDetails_ && browsing_);
     positionSurfaces();
     applyExtensionFilter();
+    return summary;
 }
 } // namespace plugin_runtime::ui::detail
