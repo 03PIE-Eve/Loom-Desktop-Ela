@@ -119,13 +119,18 @@ ActionButton* sidebarButton(QWidget* parent, const QString& text, const char* id
 
 }
 
+QTextEdit* extensionFactValue(QWidget* parent)
+{
+    return new FactValue(parent);
+}
+
 ExtensionFacts::FactRow::FactRow(QGridLayout* grid, const QString& caption, const char* id)
 {
     name = label(grid->parentWidget(), 13, "PluginRuntimeExtensionFactLabel");
     name->setText(caption);
     name->setMinimumWidth(0);
     secondaryText(name);
-    value = new FactValue(grid->parentWidget());
+    value = extensionFactValue(grid->parentWidget());
     value->setObjectName(id);
     value->setAccessibleName(caption);
     const int row = grid->rowCount();
@@ -258,7 +263,7 @@ void ExtensionFacts::setResources(const ExtensionItem& item)
     resources_->setVisible(hasLinks || plainLicense);
 }
 
-void ExtensionFacts::setItem(const ExtensionItem* item, const ExtensionPreview* preview, bool categoryNavigationEnabled)
+void ExtensionFacts::setItem(const ExtensionItem* item, const QString& packageSource, bool categoryNavigationEnabled)
 {
     if (!item) return;
     const auto& module = item->moduleId.isEmpty() ? item->id : item->moduleId;
@@ -266,9 +271,9 @@ void ExtensionFacts::setItem(const ExtensionItem* item, const ExtensionPreview* 
     plugin_.setValue(item->pluginId);
     version_.setValue(item->version);
     state_.setValue(item->state);
+    const bool preview = !packageSource.isEmpty();
     if (preview) {
-        // 本地包也可能声明更新仓库。只有管理器持有在线归档时，才能标记本次下载来源。
-        source_.setValue(preview->download ? QStringLiteral("GitHub") : plugin_runtime::desktopText("extensions.localPackage"));
+        source_.setValue(packageSource);
     } else {
         source_.setValue(item->builtin ? productText("extensions.originInstallation") :
                          !item->packageHash.isEmpty() ? plugin_runtime::desktopText("extensions.originUser") :

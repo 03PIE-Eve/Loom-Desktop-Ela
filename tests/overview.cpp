@@ -7,10 +7,11 @@
 
 #include <ElaApplication.h>
 #include <ElaTheme.h>
+#include <ElaToolButton.h>
 #include <QApplication>
 #include <QAction>
 #include <QContextMenuEvent>
-#include <QInputDialog>
+#include <ElaDialog.h>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMenu>
@@ -235,6 +236,15 @@ private Q_SLOTS:
         auto* settings = home.findChild<QToolButton*>("PluginRuntimeOverviewManage");
         auto* card = home.findChild<QWidget*>("PluginRuntimeAppIcon");
         QVERIFY(search && bar && drawer && filter && category && settings && card);
+        for (auto* button : {filter, install, refresh, settings}) {
+            auto* icon = qobject_cast<ElaToolButton*>(button);
+            QVERIFY(icon && icon->getIsTransparent() && icon->autoRaise());
+            QCOMPARE(icon->toolButtonStyle(), Qt::ToolButtonIconOnly);
+            QVERIFY(icon->text().isEmpty() && !icon->icon().isNull() && !icon->accessibleName().isEmpty());
+            QCOMPARE(icon->size(), refresh->size());
+            QCOMPARE(icon->iconSize(), refresh->iconSize());
+        }
+        QVERIFY(category->isCheckable() && !category->autoRaise());
         const auto bounds = [&home](QWidget* widget) { return QRect(widget->mapTo(&home, {}), widget->size()); };
         const auto toolsInOrder = [&] {
             int right = -1;
@@ -426,12 +436,16 @@ private Q_SLOTS:
         QVERIFY(create);
         create->trigger();
         if (auto* active = menu()) active->close();
-        auto* name = home.findChild<QInputDialog*>("PluginRuntimeNameFolder");
+        auto* name = home.findChild<ElaDialog*>("PluginRuntimeNameFolder");
         QVERIFY(name);
-        QCOMPARE(name->okButtonText(), QStringLiteral("Save"));
-        QCOMPARE(name->cancelButtonText(), QStringLiteral("Cancel"));
-        name->setTextValue(QStringLiteral("组合"));
-        name->accept();
+        auto* save = name->findChild<QPushButton*>("PluginRuntimeSaveFolder");
+        auto* cancel = name->findChild<QPushButton*>("PluginRuntimeCancelFolder");
+        auto* edit = name->findChild<QLineEdit*>("PluginRuntimeFolderNameEdit");
+        QVERIFY(save && cancel && edit);
+        QCOMPARE(save->text(), QStringLiteral("Save"));
+        QCOMPARE(cancel->text(), QStringLiteral("Cancel"));
+        edit->setText(QStringLiteral("组合"));
+        save->click();
         QTRY_VERIFY(find(QStringLiteral("组合")) && find(first.name));
         QCOMPARE(layout->data().toJsonObject().value(QStringLiteral("组合")).toArray(), QJsonArray{first.id});
         context(find(second.name));
@@ -520,8 +534,8 @@ private Q_SLOTS:
             home.setExtensions({first, second}, true, {}, [](const QString&, const QString&) {}, {});
             home.setPlugins({}, {}, [](const auto& action) { action(); }, {});
         };
-        const auto prompt = [&]() -> QInputDialog* {
-            for (auto* dialog : home.findChildren<QInputDialog*>("PluginRuntimeNameFolder"))
+        const auto prompt = [&]() -> ElaDialog* {
+            for (auto* dialog : home.findChildren<ElaDialog*>("PluginRuntimeNameFolder"))
                 if (dialog->isVisible()) return dialog;
             return nullptr;
         };
@@ -549,7 +563,7 @@ private Q_SLOTS:
         QTRY_VERIFY(prompt());
         second.packageHash = "changed";
         refresh();
-        prompt()->setTextValue("Obsolete");
+        prompt()->findChild<QLineEdit*>("PluginRuntimeFolderNameEdit")->setText("Obsolete");
         prompt()->accept();
         QVERIFY(!layout->isCheckable() && layout->data().toJsonObject().isEmpty());
         second.packageHash = expected[second.id];
@@ -557,13 +571,13 @@ private Q_SLOTS:
         home.organizeInstalled(expected);
         QTRY_VERIFY(prompt());
         layout->setData(original);
-        prompt()->setTextValue("Stale");
+        prompt()->findChild<QLineEdit*>("PluginRuntimeFolderNameEdit")->setText("Stale");
         prompt()->accept();
         QVERIFY(!layout->isCheckable() && layout->data().toJsonObject() == original);
         layout->setData(QJsonObject{});
         home.organizeInstalled(expected);
         QTRY_VERIFY(prompt());
-        prompt()->setTextValue("New");
+        prompt()->findChild<QLineEdit*>("PluginRuntimeFolderNameEdit")->setText("New");
         prompt()->accept();
         QVERIFY(!layout->isCheckable() && !category->isChecked());
         QCOMPARE(layout->data().toJsonObject().value("New").toArray(), QJsonArray({first.id, second.id}));

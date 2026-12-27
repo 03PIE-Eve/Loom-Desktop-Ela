@@ -12,6 +12,20 @@ struct CatalogEntry {
     qint64 repositoryId = 0;
     bool online = false;
 };
+/** @brief 下载或导入前的只读资料，不能授权安装或管理已安装的扩展。 */
+struct ExtensionSource {
+    ExtensionItem item;
+    QString origin;
+    bool catalogInstall = false;
+    std::optional<ExtensionRelease> release;
+
+    /** @brief 仓库链接只展示所有者和仓库名，目录身份仅来自明确选中的条目。 */
+    static ExtensionSource github(const QString& url, const QString& catalogId);
+    /** @brief 展示本次选定的发布信息，不读取归档。 */
+    void select(const ExtensionRelease& selected);
+    /** @brief 发布描述使用纯文本，归档内的说明在审阅后展示。 */
+    QString introduction() const;
+};
 /** @brief 当前桌面随包携带的只读候选，支持断网浏览。 */
 const QVector<CatalogEntry>& extensionCatalog();
 /** @brief 以模块标识查找明确登记的候选。 */

@@ -1,5 +1,12 @@
 # Ela Desktop
 
+## 2.2.11
+
+- Make room for dragged apps without resizing their neighbors. Keep folder contents above the grid, use the same motion when dragging out and restore the layout on cancellation.
+- Open a single details window before checking GitHub. Show progress, let users inspect companion extensions and wait for a download or removal choice.
+- Bring account confirmation, folder naming and menus into the active theme. Show extension counts beside notifications and distinguish catalog suggestions from workspace references.
+- Pair with Workspace Extensions 2.2.3 for GitHub sign-in recovery and Simplified Chinese 1.0.6 for the updated translations.
+
 ## 2.2.10
 
 - Open installed extensions from one app grid. Drag to an edge to reorder or to the center to create or join a folder. Use arrow keys to navigate and Ctrl with an arrow key to reorder.

@@ -6,7 +6,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSet>
+#include <QUrl>
 
 namespace plugin_runtime::ui::detail {
 namespace {
@@ -19,6 +21,7 @@ QVector<CatalogEntry> readCatalog()
     if (root.value("formatVersion").toInt() != 1) return {};
     QVector<CatalogEntry> result;
     QSet<QString> modules;
+    const QRegularExpression repository(QStringLiteral(R"(\Ahttps://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*\z)"));
     const auto entries = root.value("entries").toArray();
     for (const auto& entry : entries) {
         const auto object = entry.toObject();
@@ -33,7 +36,7 @@ QVector<CatalogEntry> readCatalog()
         source.repositoryId = object.value("repositoryId").toVariant().toLongLong();
         source.online = mode == "github";
         if (item.id.isEmpty() || modules.contains(item.id) || item.name.isEmpty() || item.publisher.isEmpty() ||
-            !item.repository.startsWith("https://github.com/") || source.repositoryId <= 0 ||
+            !repository.match(item.repository).hasMatch() || source.repositoryId <= 0 ||
             (!source.online && mode != "local")) return {};
         item.actions = {ExtensionAction::Install};
         modules.insert(item.id);
@@ -42,6 +45,53 @@ QVector<CatalogEntry> readCatalog()
     return result;
 }
 } // namespace
+
+ExtensionSource ExtensionSource::github(const QString& url, const QString& catalogId)
+{
+    ExtensionSource source;
+    source.origin = QStringLiteral("GitHub");
+    if (const auto* entry = catalogEntry(catalogId)) {
+        source.item = entry->item;
+        source.catalogInstall = true;
+        source.item.description = desktopText(("extensions.catalog." + catalogId).toUtf8().constData());
+    } else {
+        const QUrl address(url);
+        const auto path = address.path().section('/', 1, 2);
+        if (address.host() == "github.com" && path.count('/') == 1) {
+            source.item.repository = QStringLiteral("https://github.com/") + path;
+            source.item.name = path.section('/', 1);
+        }
+        if (source.item.name.isEmpty()) source.item.name = source.origin;
+    }
+    return source;
+}
+
+void ExtensionSource::select(const ExtensionRelease& selected)
+{
+    release = selected;
+    if (!catalogInstall) {
+        item.id = selected.moduleId;
+        if (item.name == origin && !selected.moduleId.isEmpty()) item.name = selected.moduleId;
+    }
+    item.version = selected.version;
+    item.packageBytes = selected.bytes;
+}
+
+QString ExtensionSource::introduction() const
+{
+    QStringList text;
+    if (!item.repository.isEmpty()) text << item.repository;
+    if (release) {
+        if (!release->platform.isEmpty()) text << desktopText("extensions.targetPlatform").arg(release->platform);
+        if (!release->workbenchVersion.isEmpty())
+            text << desktopText("extensions.targetWorkbench").arg(release->workbenchVersion);
+        text << QString{} << desktopText("extensions.fileSHA256").arg(release->name, release->sha256).trimmed();
+        text << QString{} << desktopText("extensions.downloadReviewHint");
+    } else if (item.repository.isEmpty()) {
+        text << item.name;
+    }
+    return text.join('\n');
+}
 
 const QVector<CatalogEntry>& extensionCatalog()
 {

@@ -3,8 +3,10 @@
 #include "appearance_p.hpp"
 #include "desktop_text.hpp"
 #include "brand_p.hpp"
+#include "github_mark_p.hpp"
 #include "workbench_dialog_p.hpp"
 #include <ElaDialog.h>
+#include <ElaProgressBar.h>
 #include "workbench_symbol_p.hpp"
 #include <ElaText.h>
 #include <ElaTheme.h>
@@ -68,6 +70,8 @@ ActionButton* accountButton(QWidget* parent, const char* name, const char* key)
     auto button = new ActionButton(desktopText(key), parent);
     button->setObjectName(name);
     button->setAutoDefault(false);
+    button->setFixedHeight(32);
+    button->setMinimumWidth(button->fontMetrics().horizontalAdvance(button->text()) + 28);
     return button;
 }
 }
@@ -100,24 +104,50 @@ void WorkbenchGitHubAccount::createDialog()
     dialog_->setWindowTitle(desktopText("githubAccount.title"));
     dialog_->setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
     dialog_->setIsStayTop(false);
-    dialog_->setMinimumWidth(360);
+    dialog_->setIsFixedSize(true);
 
     auto layout = new QVBoxLayout(dialog_);
-    layout->setContentsMargins(22, 18, 22, 18);
-    layout->setSpacing(12);
+    layout->setContentsMargins(22, 14, 22, 20);
+    layout->setSpacing(14);
     auto identity = new QHBoxLayout;
-    identity->setSpacing(12);
-    pendingAvatarLabel_ = new QLabel(dialog_);
-    pendingAvatarLabel_->setObjectName("PluginRuntimeGitHubPendingAvatar");
-    pendingAvatarLabel_->setFixedSize(48, 48);
-    pendingAvatarLabel_->setAlignment(Qt::AlignCenter);
-    identity->addWidget(pendingAvatarLabel_);
+    identity->setSpacing(14);
+    avatarLabel_ = new QLabel(dialog_);
+    avatarLabel_->setObjectName("PluginRuntimeGitHubAccountAvatar");
+    avatarLabel_->setFixedSize(48, 48);
+    avatarLabel_->setAlignment(Qt::AlignCenter);
+    identity->addWidget(avatarLabel_, 0, Qt::AlignTop);
+    auto description = new QVBoxLayout;
+    description->setSpacing(4);
+    auto heading = accountText(dialog_, "PluginRuntimeGitHubAccountHeading", 18);
+    heading->setIsBold(true);
+    heading_ = heading;
+    description->addWidget(heading_);
     statusLabel_ = accountText(dialog_, "PluginRuntimeGitHubAccountStatus", 14);
-    identity->addWidget(statusLabel_, 1);
+    description->addWidget(statusLabel_);
+    identity->addLayout(description, 1);
     layout->addLayout(identity);
-    codeLabel_ = accountText(dialog_, "PluginRuntimeGitHubAccountCode", 22);
-    codeLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    layout->addWidget(codeLabel_);
+
+    codeRow_ = new QWidget(dialog_);
+    codeRow_->setObjectName("PluginRuntimeGitHubCodeRow");
+    codeRow_->setAttribute(Qt::WA_StyledBackground);
+    codeRow_->setStyleSheet("#PluginRuntimeGitHubCodeRow { background: rgba(128,128,128,26); border-radius: 8px; }");
+    auto codeLayout = new QHBoxLayout(codeRow_);
+    codeLayout->setContentsMargins(16, 9, 10, 9);
+    auto code = accountText(codeRow_, "PluginRuntimeGitHubAccountCode", 24);
+    code->setIsBold(true);
+    code->setWordWrap(false);
+    code->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    codeLabel_ = code;
+    codeLayout->addWidget(codeLabel_, 1);
+    copyButton_ = accountButton(codeRow_, "PluginRuntimeGitHubAccountCopy", "githubAccount.copyCode");
+    codeLayout->addWidget(copyButton_);
+    layout->addWidget(codeRow_);
+    progress_ = new ElaProgressBar(dialog_);
+    progress_->setObjectName("PluginRuntimeGitHubAccountProgress");
+    progress_->setTextVisible(false);
+    progress_->setFixedHeight(4);
+    progress_->setProperty("ElaProgressSurfaceRadius", 2.);
+    layout->addWidget(progress_);
     feedbackLabel_ = accountText(dialog_, "PluginRuntimeGitHubAccountFeedback", 14);
     layout->addWidget(feedbackLabel_);
 
@@ -126,29 +156,41 @@ void WorkbenchGitHubAccount::createDialog()
     switchButton_ = accountButton(dialog_, "PluginRuntimeGitHubAccountSwitch", "githubAccount.switchAccount");
     confirmButton_ = accountButton(dialog_, "PluginRuntimeGitHubAccountConfirm", "githubAccount.confirmAccount");
     disconnectButton_ = accountButton(dialog_, "PluginRuntimeGitHubAccountDisconnect", "githubAccount.disconnect");
-    copyButton_ = accountButton(dialog_, "PluginRuntimeGitHubAccountCopy", "githubAccount.copyCode");
+    confirmDisconnect_ = accountButton(dialog_, "PluginRuntimeGitHubAccountConfirmDisconnect", "githubAccount.confirmDisconnect");
     browserButton_ = accountButton(dialog_, "PluginRuntimeGitHubAccountBrowser", "githubAccount.openGitHub");
     closeButton_ = accountButton(dialog_, "PluginRuntimeGitHubAccountClose", "githubAccount.close");
     primaryButton(connectButton_);
     primaryButton(confirmButton_);
     primaryButton(browserButton_);
-    buttons->addWidget(connectButton_);
-    buttons->addWidget(switchButton_);
-    buttons->addWidget(confirmButton_);
+    buttons->setSpacing(8);
     buttons->addWidget(disconnectButton_);
-    buttons->addWidget(copyButton_);
-    buttons->addWidget(browserButton_);
     buttons->addStretch();
+    buttons->addWidget(switchButton_);
     buttons->addWidget(closeButton_);
+    buttons->addWidget(connectButton_);
+    buttons->addWidget(browserButton_);
+    buttons->addWidget(confirmButton_);
+    buttons->addWidget(confirmDisconnect_);
     layout->addLayout(buttons);
 
     connect(connectButton_, &QPushButton::clicked, this, [this] { run(access_.begin); });
     connect(switchButton_, &QPushButton::clicked, this, [this] { run(access_.begin); });
     connect(confirmButton_, &QPushButton::clicked, this, [this] { run(access_.confirm); });
-    connect(disconnectButton_, &QPushButton::clicked, this, [this] { run(access_.disconnect); });
+    connect(disconnectButton_, &QPushButton::clicked, this, [this] {
+        reviewingDisconnect_ = true;
+        presentDialog();
+        closeButton_->setFocus();
+    });
+    connect(confirmDisconnect_, &QPushButton::clicked, this, [this] {
+        refresh();
+        if (!reviewingDisconnect_) return;
+        reviewingDisconnect_ = false;
+        run(access_.disconnect);
+    });
     connect(copyButton_, &QPushButton::clicked, this, [this] {
-        if (status_.state == State::Authorizing && !status_.userCode.isEmpty())
-            QApplication::clipboard()->setText(status_.userCode);
+        if (status_.state != State::Authorizing || status_.userCode.isEmpty()) return;
+        QApplication::clipboard()->setText(status_.userCode);
+        copyButton_->setText(desktopText("githubAccount.copied"));
     });
     connect(browserButton_, &QPushButton::clicked, this, [this] {
         if (status_.state != State::Authorizing || status_.userCode.isEmpty()) return;
@@ -156,8 +198,16 @@ void WorkbenchGitHubAccount::createDialog()
             ? QString{} : desktopText("githubAccount.browserFailed");
         refresh();
     });
-    connect(closeButton_, &QPushButton::clicked, dialog_, &QDialog::reject);
-    connect(dialog_, &QDialog::finished, this, [this] { if (open_) cancelLogin(); });
+    connect(closeButton_, &QPushButton::clicked, this, [this] {
+        if (!reviewingDisconnect_) return dialog_->reject();
+        reviewingDisconnect_ = false;
+        presentDialog();
+        disconnectButton_->setFocus();
+    });
+    connect(dialog_, &QDialog::finished, this, [this] {
+        reviewingDisconnect_ = false;
+        if (open_) cancelLogin();
+    });
 }
 
 void WorkbenchGitHubAccount::showDialog()
@@ -165,11 +215,7 @@ void WorkbenchGitHubAccount::showDialog()
     if (!open_ || !access_.status) return;
     if (!dialog_) createDialog();
     refresh();
-    if (!dialog_->isVisible()) {
-        dialog_->adjustSize();
-        dialog_->move(window_->frameGeometry().center() - dialog_->rect().center());
-        dialog_->open();
-    }
+    if (!dialog_->isVisible()) dialog_->open();
     dialog_->raise();
     dialog_->activateWindow();
 }
@@ -178,7 +224,10 @@ void WorkbenchGitHubAccount::refresh()
 {
     if (!open_) return;
     auto next = access_.status();
-    if (next.state != status_.state) feedback_.clear();
+    if (next.state != status_.state || next.login != status_.login || next.userCode != status_.userCode) {
+        feedback_.clear();
+        reviewingDisconnect_ = false;
+    }
     status_ = std::move(next);
     auto profile = access_.profile ? access_.profile() : workbench::GitHubAccountProfile{};
     if (profile.avatar != profile_.avatar) avatar_ = decodeAvatar(profile.avatar);
@@ -186,39 +235,57 @@ void WorkbenchGitHubAccount::refresh()
     if (profile.pendingLogin != profile_.pendingLogin && !profile.pendingLogin.isEmpty()) feedback_.clear();
     profile_ = std::move(profile);
 
-    const bool connected = status_.state == State::Connected;
-    const bool authorizing = status_.state == State::Authorizing;
     const bool hasAccount = !status_.login.isEmpty();
-    const bool hasCandidate = authorizing && access_.confirm && !profile_.pendingLogin.isEmpty();
-    const bool hasCode = authorizing && !hasCandidate && !status_.userCode.isEmpty();
     const auto login = hasAccount ? accountHandle(status_.login) : QString{};
     window_->setUserInfoCardTitle(hasAccount ? login : desktopText("workbench.notSignedIn"));
     window_->setUserInfoCardSubTitle(desktopText(hasAccount ? "githubAccount.title" : "workbench.userAccount"));
     settings_->setText(hasAccount ? login : desktopText("githubAccount.manage"));
     presentAvatars();
-    if (!dialog_) return;
+    if (dialog_) presentDialog();
+}
 
+/** @brief 浏览器授权、工作台确认与已保存登录分别展示，断开前明确显示所影响的账号。 */
+void WorkbenchGitHubAccount::presentDialog()
+{
+    const bool connected = status_.state == State::Connected;
+    const bool authorizing = status_.state == State::Authorizing;
+    const bool hasCandidate = authorizing && access_.confirm && !profile_.pendingLogin.isEmpty();
+    const bool hasCode = authorizing && !hasCandidate && !status_.userCode.isEmpty();
+    const auto login = accountHandle(status_.login);
     QString caption;
     if (hasCandidate) caption = productText("githubAccount.reviewAccount", accountHandle(profile_.pendingLogin));
+    else if (reviewingDisconnect_) caption = desktopText("githubAccount.disconnectNotice").arg(login);
     else if (connected) caption = desktopText("githubAccount.connected").arg(login);
     else if (hasCode) caption = access_.confirm ? desktopText("githubAccount.selectAndEnterCode") : productText("githubAccount.enterCode");
     else if (authorizing) caption = desktopText("githubAccount.waitingForCode");
     else if (status_.state == State::Unavailable) caption = desktopText("githubAccount.unavailable");
     else caption = desktopText("githubAccount.purpose");
+    const auto title = reviewingDisconnect_ ? "githubAccount.reviewDisconnect" :
+        connected ? "githubAccount.saved" : hasCandidate ? "githubAccount.review" :
+        authorizing ? "githubAccount.authorize" : "workbench.notSignedIn";
+    heading_->setText(desktopText(title));
     statusLabel_->setText(caption);
-    pendingAvatarLabel_->setVisible(hasCandidate);
+    if (codeLabel_->text() != status_.userCode) copyButton_->setText(desktopText("githubAccount.copyCode"));
     codeLabel_->setText(hasCode ? status_.userCode : QString{});
-    codeLabel_->setVisible(hasCode);
+    codeRow_->setVisible(hasCode);
+    const bool waiting = authorizing && !hasCandidate;
+    progress_->setRange(0, waiting ? 0 : 100);
+    progress_->setAccessibleName(heading_->text());
+    progress_->setVisible(waiting);
     const auto feedback = feedback_.isEmpty() ? status_.error : feedback_;
     feedbackLabel_->setText(feedback);
-    feedbackLabel_->setVisible(!feedback.isEmpty());
+    feedbackLabel_->setVisible(!feedback.isEmpty() && !reviewingDisconnect_);
     connectButton_->setVisible(status_.state == State::Disconnected);
-    switchButton_->setVisible(connected && bool(access_.confirm));
+    switchButton_->setVisible(connected && bool(access_.confirm) && !reviewingDisconnect_);
     confirmButton_->setVisible(hasCandidate);
-    disconnectButton_->setVisible(connected);
-    copyButton_->setVisible(hasCode);
+    disconnectButton_->setVisible(connected && !reviewingDisconnect_);
+    confirmDisconnect_->setVisible(reviewingDisconnect_);
     browserButton_->setVisible(hasCode);
-    closeButton_->setText(desktopText(authorizing ? "githubAccount.cancel" : "githubAccount.close"));
+    closeButton_->setText(desktopText(authorizing || reviewingDisconnect_ ? "githubAccount.cancel" : "githubAccount.close"));
+    closeButton_->setDefault(connected);
+    connectButton_->setDefault(status_.state == State::Disconnected);
+    browserButton_->setDefault(hasCode);
+    fitWorkbenchDialog(*dialog_, 456);
 }
 
 void WorkbenchGitHubAccount::presentAvatars()
@@ -226,9 +293,12 @@ void WorkbenchGitHubAccount::presentAvatars()
     if (!open_) return;
     const auto current = !status_.login.isEmpty() && !avatar_.isNull() ? avatar_ : genericAvatar();
     window_->setUserInfoCardPixmap(current);
-    if (pendingAvatarLabel_)
-        pendingAvatarLabel_->setPixmap((pendingAvatar_.isNull() ? genericAvatar() : pendingAvatar_)
-            .scaled(pendingAvatarLabel_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    if (!avatarLabel_) return;
+    const bool pending = !profile_.pendingLogin.isEmpty();
+    const auto& avatar = pending ? pendingAvatar_ : avatar_;
+    const auto graphic = (!pending && status_.state != State::Connected) || avatar.isNull()
+        ? githubMark(eTheme->getThemeMode()).pixmap(avatarSize, avatarSize) : avatar;
+    avatarLabel_->setPixmap(graphic.scaled(avatarLabel_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
 }
 
 void WorkbenchGitHubAccount::run(const std::function<Result<void>()>& action)

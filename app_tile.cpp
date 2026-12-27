@@ -55,6 +55,7 @@ protected:
     /** @brief 使用当前主题的提示色。 */
     void paintEvent(QPaintEvent*) override
     {
+        if (static_cast<AppTile*>(parentWidget())->inMotion()) return;
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
@@ -113,8 +114,10 @@ AppTile::AppTile(ExtensionApps* owner, const QString& key, bool group)
     });
     connect(this, &QAbstractButton::clicked, this, [this] {
         if (folder) owner_->expand(owner_->expanded_ == id ? QString{} : id);
-        else if (owner_->inspect && (!independent || instances.front().canInspect))
+        else if (owner_->inspect && (!independent || instances.front().canInspect)) {
+            if (!owner_->inside_.isEmpty() && owner_->top_.contains(this)) owner_->expand({});
             owner_->inspect(independent ? QString{} : id, independent ? instances.front().id : QString{}, false);
+        }
     });
 }
 
@@ -268,39 +271,63 @@ void AppTile::cancelGesture()
 
 void AppTile::paintEvent(QPaintEvent*)
 {
+    if (inMotion_) return;
     QPainter painter(this);
+    drawTile(painter);
+}
+
+QRect AppTile::artworkRect() const
+{
+    return QRect((width() - artworkSide) / 2, 11, artworkSide, artworkSide);
+}
+
+QRect AppTile::folderCell(const QRect& image, int index)
+{
+    const QPoint origin(5 + index % 2 * 23, 5 + index / 2 * 23);
+    return QRect(image.topLeft() + origin, QSize(20, 20));
+}
+
+void AppTile::drawArtwork(QPainter& painter, const QRect& image, qreal merge)
+{
+    if (folder || merge > 0) {
+        auto tint = eTheme->getThemeColor(eTheme->getThemeMode(), ElaThemeType::BasicText);
+        tint.setAlpha(folder ? 27 : qRound(35 * merge));
+        painter.setBrush(tint);
+        painter.setPen(Qt::NoPen);
+        painter.drawRoundedRect(image, 13, 13);
+    }
+    if (!folder) {
+        // 左上格保留被合并的图标，右上格由拖动层绘制新成员。
+        const auto cell = folderCell(image, 0);
+        drawIcon(painter, QRect(image.topLeft() + (cell.topLeft() - image.topLeft()) * merge,
+                                image.size() + (cell.size() - image.size()) * merge));
+        return;
+    }
+    for (int index = 0; index < std::min(4, members.size()); ++index)
+        members[index]->drawIcon(painter, folderCell(image, index));
+}
+
+void AppTile::drawTile(QPainter& painter, qreal merge, qreal detailOpacity)
+{
     painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     const auto mode = eTheme->getThemeMode();
     const auto ink = eTheme->getThemeColor(mode, ElaThemeType::BasicText);
     const auto accent = eTheme->getThemeColor(mode, ElaThemeType::PrimaryNormal);
-    const bool joining = drop == Drop::Join;
-    const bool hover = underMouse() && !owner_->dragged_;
+    const bool joining = merge > 0;
+    const bool hover = underMouse() && !owner_->dragged_ && !inMotion_;
     auto fill = isChecked() || joining ? accent : ink;
-    fill.setAlpha(joining ? 45 : isDown() || isChecked() ? 26 : hover ? 16 : 0);
-    if (owner_->dragged_ == this) painter.setOpacity(.36);
-    painter.setPen((hasFocus() && keyFocus_) || joining ? QPen(accent, 2) : QPen(Qt::NoPen));
+    fill.setAlpha(joining ? qRound(38 * merge) : isDown() || isChecked() ? 26 : hover ? 16 : 0);
+    painter.setPen(elaShowsKeyboardFocus(this) && !inMotion_ ? QPen(accent, 2) : QPen(Qt::NoPen));
     painter.setBrush(fill);
     painter.drawRoundedRect(rect().adjusted(2, 2, -2, -2), 11, 11);
-    if (drop == Drop::Before || drop == Drop::After) {
-        const int x = drop == Drop::Before ? 2 : width() - 3;
-        painter.setPen(QPen(accent, 3, Qt::SolidLine, Qt::RoundCap));
-        painter.drawLine(x, 9, x, height() - 10);
-    }
-    const QRect image((width() - artworkSide) / 2, 11, artworkSide, artworkSide);
-    if (folder) {
-        auto tint = ink;
-        tint.setAlpha(27);
-        painter.setBrush(tint);
-        painter.setPen(Qt::NoPen);
-        painter.drawRoundedRect(image, 13, 13);
-        for (int index = 0; index < std::min(4, members.size()); ++index) {
-            const QPoint origin(5 + (index % 2) * 23, 5 + (index / 2) * 23);
-            members[index]->drawIcon(painter, QRect(image.topLeft() + origin, QSize(20, 20)));
-        }
-    } else {
-        drawIcon(painter, image);
-    }
+    const QRect image = artworkRect();
+    drawArtwork(painter, image, merge);
+    painter.setOpacity(painter.opacity() * detailOpacity);
     painter.setPen(Qt::NoPen);
+    if (inMotion_ && !unread_->isHidden()) {
+        painter.setBrush(eTheme->getThemeColor(mode, ElaThemeType::StatusDanger));
+        painter.drawEllipse(QRectF(unread_->geometry()).center(), 4, 4);
+    }
     if (!badge_.isEmpty()) {
         auto font = painter.font();
         font.setPixelSize(11);
@@ -352,13 +379,19 @@ void AppTile::drawIcon(QPainter& painter, const QRect& target)
 bool AppTile::event(QEvent* event)
 {
     const auto type = event->type();
+    // 键盘可以越过浮层进入下方的桌面行，收起遮挡但保留新焦点。
+    if (type == QEvent::FocusIn && !owner_->inside_.isEmpty() && owner_->top_.contains(this)) {
+        const auto reason = static_cast<QFocusEvent*>(event)->reason();
+        if ((reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason || reason == Qt::ShortcutFocusReason) &&
+            owner_->folderBounds(owner_->inside_.size()).intersects(geometry()))
+            owner_->expand({});
+    }
     if (type == QEvent::Hide || type == QEvent::UngrabMouse || type == QEvent::WindowDeactivate) {
         cancelGesture();
         if (owner_->dragged_ == this) owner_->finish(false);
     }
     if (type == QEvent::Enter || type == QEvent::Leave || type == QEvent::HoverEnter || type == QEvent::HoverLeave)
         update();
-    if (type == QEvent::FocusIn) keyFocus_ = static_cast<QFocusEvent*>(event)->reason() != Qt::MouseFocusReason;
     if (type == QEvent::FontChange) setFixedHeight(76 + 2 * fontMetrics().height());
     return QAbstractButton::event(event);
 }
@@ -397,7 +430,6 @@ void AppTile::mousePressEvent(QMouseEvent* event)
 {
     QAbstractButton::mousePressEvent(event);
     if (event->button() != Qt::LeftButton) return;
-    keyFocus_ = false;
     tracking_ = true;
     press_ = event->pos();
     hold_.start(550);

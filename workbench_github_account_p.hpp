@@ -6,6 +6,7 @@
 
 class ElaDialog;
 class ElaWindow;
+class ElaProgressBar;
 class QLabel;
 
 namespace plugin_runtime::ui::detail {
@@ -31,6 +32,7 @@ private:
     void createDialog();
     void refresh();
     void presentAvatars();
+    void presentDialog();
     void run(const std::function<Result<void>()>& action);
     void cancelLogin();
 
@@ -43,17 +45,22 @@ private:
     QPixmap avatar_, pendingAvatar_;
     QString feedback_;
     ElaDialog* dialog_ = nullptr;
+    QLabel* heading_ = nullptr;
     QLabel* statusLabel_ = nullptr;
-    QLabel* pendingAvatarLabel_ = nullptr;
+    ElaProgressBar* progress_ = nullptr;
+    QWidget* codeRow_ = nullptr;
+    QLabel* avatarLabel_ = nullptr;
     QLabel* codeLabel_ = nullptr;
     QLabel* feedbackLabel_ = nullptr;
     ActionButton* connectButton_ = nullptr;
     ActionButton* switchButton_ = nullptr;
     ActionButton* confirmButton_ = nullptr;
     ActionButton* disconnectButton_ = nullptr;
+    ActionButton* confirmDisconnect_ = nullptr;
     ActionButton* copyButton_ = nullptr;
     ActionButton* browserButton_ = nullptr;
     ActionButton* closeButton_ = nullptr;
+    bool reviewingDisconnect_ = false;
     bool open_ = true;
 };
 }

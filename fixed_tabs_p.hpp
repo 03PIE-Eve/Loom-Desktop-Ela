@@ -10,6 +10,19 @@
 #include <QTabBar>
 #include <algorithm>
 namespace plugin_runtime::ui::detail {
+/** @brief Qt 标签容器的调色板同步 Ela 主题，避免透明编辑器叠在原生白底上。 */
+inline void applyTabTheme(QTabWidget* tabs, ElaThemeType::ThemeMode mode)
+{
+    tabs->setPalette(workbenchContentPalette(tabs->palette(), mode));
+    tabs->tabBar()->setStyleSheet(QStringLiteral(
+        "QTabBar::tab{background:%1;color:%2;border:0;border-bottom:2px solid transparent;"
+        "height:24px;padding:4px 10px;}QTabBar::tab:!selected{border-radius:4px;}"
+        "QTabBar::tab:selected{background:transparent;border-bottom:2px solid %3;}")
+        .arg(eTheme->getThemeColor(mode, ElaThemeType::BasicSelectedAlpha).name(QColor::HexArgb),
+             eTheme->getThemeColor(mode, ElaThemeType::BasicText).name(),
+             eTheme->getThemeColor(mode, ElaThemeType::PrimaryNormal).name()));
+}
+
 /** @brief 固定诊断标签归宿主窗口所有，禁止 Ela 默认的拖出独立窗口行为。 */
 class FixedDiagnosticsTabs final : public ElaTabWidget {
 public:
@@ -25,8 +38,10 @@ public:
         tabBar()->setProperty("ElaUseThemedTabFocus", true);
         setIsTabTransparent(true);
         setStyleSheet("QTabWidget::pane{border:0;background:transparent;}");
-        applyTheme(eTheme->getThemeMode());
-        QObject::connect(eTheme, &ElaTheme::themeModeChanged, this, [this](ElaThemeType::ThemeMode mode) { applyTheme(mode); });
+        applyTabTheme(this, eTheme->getThemeMode());
+        QObject::connect(eTheme, &ElaTheme::themeModeChanged, this, [this](ElaThemeType::ThemeMode mode) {
+            applyTabTheme(this, mode);
+        });
         setAcceptDrops(false);
         tabBar()->setAcceptDrops(false);
         tabBar()->installEventFilter(this);
@@ -56,18 +71,6 @@ private:
         }
     }
 
-    /** @brief Qt 标签容器的调色板同步 Ela 主题，避免透明编辑器叠在原生白底上。 */
-    void applyTheme(ElaThemeType::ThemeMode mode)
-    {
-        setPalette(workbenchContentPalette(palette(), mode));
-        tabBar()->setStyleSheet(QStringLiteral(
-            "QTabBar::tab{background:%1;color:%2;border:0;border-bottom:2px solid transparent;"
-            "height:24px;padding:4px 10px;}QTabBar::tab:!selected{border-radius:4px;}"
-            "QTabBar::tab:selected{background:transparent;border-bottom:2px solid %3;}")
-            .arg(eTheme->getThemeColor(mode, ElaThemeType::BasicSelectedAlpha).name(QColor::HexArgb),
-                 eTheme->getThemeColor(mode, ElaThemeType::BasicText).name(),
-                 eTheme->getThemeColor(mode, ElaThemeType::PrimaryNormal).name()));
-    }
 protected:
     /** @brief ElaTabBar 的拖出逻辑独立于 movable 开关，须在其 mouseMoveEvent 前拦截。 */
     bool eventFilter(QObject* watched, QEvent* event) override

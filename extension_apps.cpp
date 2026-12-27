@@ -2,23 +2,26 @@
  * @brief 管理应用网格、文件夹归属和本窗口内的排序，不执行安装事务。
  */
 #include "app_tile_p.hpp"
+#include "app_drag_p.hpp"
+#include "appearance_p.hpp"
+#include "workbench_dialog_p.hpp"
+#include "workbench_styled_controls_p.hpp"
+#include "app_menu_p.hpp"
 #include "extension_actions_p.hpp"
-#include "workbench_symbol_p.hpp"
-#include "theme_palette_p.hpp"
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
-#include <QDialogButtonBox>
+#include <QGraphicsDropShadowEffect>
 #include <QGridLayout>
 #include <QHBoxLayout>
-#include <QInputDialog>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -28,6 +31,7 @@
 namespace plugin_runtime::ui::detail {
 namespace {
 constexpr int tileWidth = 124;
+constexpr int folderGap = 9;
 /** @brief 过滤用户输入中的不可见控制字符，菜单按纯文本展示名称。 */
 bool validName(const QString& text)
 {
@@ -35,50 +39,59 @@ bool validName(const QString& text)
         std::all_of(text.begin(), text.end(), [](QChar c) { return c.isPrint() || c.isSurrogate(); });
 }
 
-/** @brief 让菜单把扩展名里的与号按字面显示。 */
-QString menuText(QString text)
-{
-    return text.replace(QLatin1Char('&'), QStringLiteral("&&"));
-}
 } // namespace
 
-QIcon actionSymbol(ElaIconType::IconName icon, bool danger)
-{
-    const auto role = danger ? ElaThemeType::StatusDanger : ElaThemeType::BasicText;
-    return workbenchSymbol(icon, 16, eTheme->getThemeColor(eTheme->getThemeMode(), role));
-}
-
-QMenu* extensionMenu(QWidget* parent, const char* name, const QString& title)
-{
-    auto* menu = new QMenu(parent);
-    menu->setObjectName(name);
-    menu->setAttribute(Qt::WA_TranslucentBackground);
-    bindWorkbenchPalette(menu, ElaThemeType::PopupBase);
-    const auto theme = [menu](ElaThemeType::ThemeMode mode) {
-        const auto color = [mode](ElaThemeType::ThemeColor role) { return eTheme->getThemeColor(mode, role).name(); };
-        menu->setStyleSheet(QStringLiteral(
-            "QMenu {padding:5px; background:%1; color:%2; border:1px solid %3; border-radius:11px;}"
-            "QMenu::item {padding:7px 24px 7px 30px; border-radius:6px;}"
-            "QMenu::item:disabled {color:%5;}"
-            "QMenu::item:selected:enabled {background:rgba(128,128,128,45);}"
-            "QMenu::separator {height:1px; margin:4px 8px; background:rgba(128,128,128,52);}"
-            "QMenu::indicator {width:6px; height:6px; left:10px; border-radius:3px; background:transparent;}"
-            "QMenu::indicator:checked {background:%4;}")
-            .arg(color(ElaThemeType::PopupBase), color(ElaThemeType::BasicText), color(ElaThemeType::PopupBorder),
-                 color(ElaThemeType::PrimaryNormal), color(ElaThemeType::BasicDetailsText)));
-    };
-    QObject::connect(eTheme, &ElaTheme::themeModeChanged, menu, theme);
-    theme(eTheme->getThemeMode());
-    if (!title.isEmpty()) {
-        auto* heading = menu->addAction(menuText(menu->fontMetrics().elidedText(title.simplified(), Qt::ElideRight, 300)));
-        auto font = heading->font();
-        font.setWeight(QFont::DemiBold);
-        heading->setFont(font);
-        heading->setEnabled(false);
-        menu->addSeparator();
+/** @brief 浮层底板截住被遮住的桌面按钮，成员和标题仍与桌面共用坐标系。 */
+class FolderPanel final : public QWidget {
+public:
+    explicit FolderPanel(QWidget* parent) : QWidget(parent)
+    {
+        setObjectName("PluginRuntimeFolderPanel");
+        setAttribute(Qt::WA_NoMousePropagation);
+        auto* shadow = new QGraphicsDropShadowEffect(this);
+        shadow->setColor(QColor(0, 0, 0, 68));
+        shadow->setOffset(0, 4);
+        shadow->setBlurRadius(18);
+        setGraphicsEffect(shadow);
+        connect(eTheme, &ElaTheme::themeModeChanged, this, [this] { update(); });
+        hide();
     }
-    return menu;
-}
+
+    /** @brief 在边缘平移底板时，指向标记仍对准原图标的中心。 */
+    void pointTo(QRect body, int center, bool above)
+    {
+        above_ = above;
+        tip_ = center - body.x();
+        setGeometry(body.adjusted(0, above ? 0 : -tail, 0, above ? tail : 0));
+        show();
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        const auto mode = eTheme->getThemeMode();
+        const QRectF body = QRectF(rect()).adjusted(.5, above_ ? .5 : tail + .5, -.5, above_ ? -tail - .5 : -.5);
+        const qreal edge = above_ ? body.bottom() : body.top();
+        const qreal dy = above_ ? tail : -tail;
+        QPainterPath shape, pointer;
+        shape.addRoundedRect(body, 14, 14);
+        pointer.moveTo(tip_ - 10, edge - dy / 4);
+        pointer.lineTo(tip_, edge + dy);
+        pointer.lineTo(tip_ + 10, edge - dy / 4);
+        pointer.closeSubpath();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(eTheme->getThemeColor(mode, ElaThemeType::PopupBorderHover));
+        painter.setBrush(eTheme->getThemeColor(mode, ElaThemeType::BasicBase));
+        painter.drawPath(shape.united(pointer));
+    }
+
+private:
+    static constexpr int tail = 9;
+    int tip_ = 0;
+    bool above_ = false;
+};
 
 bool validExtensionFolders(const QJsonValue& folders)
 {
@@ -113,9 +126,9 @@ bool validAppOrder(const QJsonValue& order)
 
 ExtensionApps::ExtensionApps(QAction* preference, QAction* order, QAction* manual, QScrollArea* viewport, QWidget* parent)
     : QWidget(parent), preference_(preference), order_(order), manual_(manual), viewport_(viewport),
-      grid_(new QGridLayout(this)),
-      heading_(new QWidget(this)), caption_(new QLabel(heading_)), menu_(new QToolButton(heading_)),
-      ghost_(new QLabel(this)), scroll_(new QTimer(this))
+      grid_(new QGridLayout(this)), panel_(new FolderPanel(this)),
+      heading_(new QWidget(this)), caption_(new StatusBarText({}, heading_)),
+      preview_(new AppDrag(this)), scroll_(new QTimer(this))
 {
     setObjectName("PluginRuntimeExtensionApps");
     // 列数随视口收缩，上一帧的列宽之和不能成为滚动区的最小宽度。
@@ -125,7 +138,6 @@ ExtensionApps::ExtensionApps(QAction* preference, QAction* order, QAction* manua
     grid_->setSpacing(4);
     grid_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     auto* row = new QHBoxLayout(heading_);
-    row->setContentsMargins(14, 8, 10, 0);
     caption_->setObjectName("PluginRuntimeFolderCaption");
     auto font = caption_->font();
     font.setWeight(QFont::DemiBold);
@@ -134,39 +146,19 @@ ExtensionApps::ExtensionApps(QAction* preference, QAction* order, QAction* manua
     caption_->setMinimumWidth(0);
     caption_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     row->addWidget(caption_, 1);
-    menu_->setText(desktopText("workbench.manage"));
-    menu_->setAutoRaise(true);
-    menu_->setCursor(Qt::PointingHandCursor);
-    menu_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    const auto refresh = [this](ElaThemeType::ThemeMode mode) {
-        const auto ink = eTheme->getThemeColor(mode, ElaThemeType::BasicText);
-        heading_->setStyleSheet(QStringLiteral(
-            "QLabel, QToolButton {color:%1; background:transparent;}"
-            "QToolButton {padding:3px 6px; border-radius:6px; border:1px solid rgba(128,128,128,55);}"
-            "QToolButton:hover {background:rgba(128,128,128,45);} QToolButton:focus {border-color:%2;}")
-            .arg(ink.name(), eTheme->getThemeColor(mode, ElaThemeType::PrimaryNormal).name()));
-        menu_->setIcon(workbenchSymbol(ElaIconType::Ellipsis, 14, ink));
-        update();
-    };
-    refresh(eTheme->getThemeMode());
-    connect(eTheme, &ElaTheme::themeModeChanged, this, refresh);
-    menu_->setObjectName("PluginRuntimeManageFolder");
-    row->addWidget(menu_);
-    connect(menu_, &QToolButton::clicked, this, [this] {
-        if (auto* folder = folders_.value(expanded_)) showActions(folder, menu_->mapToGlobal(menu_->rect().bottomLeft()));
+    parent->installEventFilter(this);
+    viewport_->viewport()->installEventFilter(this);
+    auto* menu = overviewAction(heading_, "PluginRuntimeManageFolder", desktopText("workbench.manage"),
+                                ElaIconType::Ellipsis);
+    row->addWidget(menu);
+    connect(menu, &QToolButton::clicked, this, [this, menu] {
+        if (auto* folder = folders_.value(expanded_)) showActions(folder, menu->mapToGlobal(menu->rect().bottomLeft()));
     });
-    auto* close = new QToolButton(heading_);
-    close->setObjectName("PluginRuntimeCollapseFolder");
-    close->setText(QStringLiteral("×"));
-    close->setAccessibleName(desktopText("extensions.closeFolder"));
-    close->setToolTip(close->accessibleName());
-    close->setCursor(Qt::PointingHandCursor);
+    auto* close = overviewAction(heading_, "PluginRuntimeCollapseFolder", desktopText("extensions.closeFolder"),
+                                 ElaIconType::Xmark);
     row->addWidget(close);
     connect(close, &QToolButton::clicked, this, [this] { escape(); });
     heading_->hide();
-    ghost_->setObjectName("PluginRuntimeAppDragPreview");
-    ghost_->setAttribute(Qt::WA_TransparentForMouseEvents);
-    ghost_->hide();
     scroll_->setInterval(32);
     connect(scroll_, &QTimer::timeout, this, [this] {
         if (!dragged_) return;
@@ -229,15 +221,6 @@ bool ExtensionApps::sync(const std::vector<const HomeEntry*>& entries, const QSt
         }
         folder->members.append(tile);
     }
-    const auto discard = [this](AppTile* tile) {
-        if (tile == dragged_ || tile == target_) finish(false);
-        grid_->removeWidget(tile);
-        tile->setEnabled(false);
-        tile->hide();
-        tile->deleteLater();
-    };
-    for (auto* tile : std::as_const(oldFolders)) discard(tile);
-    for (auto* tile : std::as_const(oldApps)) discard(tile);
     for (auto* folder : std::as_const(folders_)) {
         QStringList names{folder->id};
         for (auto* child : std::as_const(folder->members)) names << child->accessibleName();
@@ -245,7 +228,15 @@ bool ExtensionApps::sync(const std::vector<const HomeEntry*>& entries, const QSt
         folder->setToolTip(folder->accessibleDescription().toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
         folder->summarize();
     }
+    // 先切换到新快照并结束失去目标的手势，再隐藏旧按钮，避免隐藏事件访问已移除的文件夹。
     expand(expanded_, previousTop != top_);
+    const auto discard = [this](AppTile* tile) {
+        tile->setEnabled(false);
+        tile->hide();
+        tile->deleteLater();
+    };
+    for (auto* tile : std::as_const(oldFolders)) discard(tile);
+    for (auto* tile : std::as_const(oldApps)) discard(tile);
     setVisible(active && !top_.isEmpty());
     return active && !top_.isEmpty();
 }
@@ -257,20 +248,34 @@ void ExtensionApps::expand(const QString& name, bool changed)
     for (auto* folder : std::as_const(folders_)) {
         const bool current = folder->id == name;
         folder->setChecked(current);
-        if (current) inside_ = folder->members;
-        for (auto* tile : std::as_const(folder->members)) tile->setVisible(current);
+        if (current) {
+            inside_ = folder->members;
+        } else {
+            for (auto* tile : std::as_const(folder->members)) tile->hide();
+        }
     }
-    heading_->setVisible(!inside_.isEmpty());
     caption_->setText(name);
+    caption_->setAccessibleName(name);
     caption_->setToolTip(name.toHtmlEscaped());
     if (changed || previous != inside_) {
         finish(false);
-        arrange();
+        if (changed) arrange();
+        else placeFolder();
         if (!inside_.isEmpty() && isVisible() && previous != inside_) {
-            grid_->activate();
-            viewport_->ensureWidgetVisible(inside_.front(), 6, 8);
+            activateGrid();
+            auto* viewport = viewport_->viewport();
+            if (panel_->height() + 8 <= viewport->height())
+                viewport_->ensureWidgetVisible(panel_, 4, 4);
+            else
+                viewport_->ensureWidgetVisible(inside_.front(), 6, 8);
         }
     }
+}
+
+void ExtensionApps::activateGrid()
+{
+    parentWidget()->layout()->activate();
+    grid_->activate();
 }
 
 void ExtensionApps::arrange()
@@ -278,45 +283,108 @@ void ExtensionApps::arrange()
     finish(false);
     columns_ = std::max(1, (width() + 4) / tileWidth);
     while (auto* entry = grid_->takeAt(0)) delete entry;
-    int index = 0;
-    const auto place = [this, &index](AppTile* tile) {
-        grid_->addWidget(tile, index / columns_, index % columns_);
-        tile->show();
-        ++index;
-    };
-    const int current = top_.indexOf(folders_.value(expanded_));
-    const int split = current < 0 ? top_.size() : std::min(top_.size(), (current / columns_ + 1) * columns_);
-    for (int i = 0; i < split; ++i) place(top_[i]);
-    if (!inside_.isEmpty()) {
-        const int row = (index + columns_ - 1) / columns_;
-        grid_->addWidget(heading_, row, 0, 1, columns_);
-        index = (row + 1) * columns_;
-        for (auto* tile : std::as_const(inside_)) place(tile);
-        index = (index + columns_ - 1) / columns_ * columns_;
+    for (int i = 0; i < top_.size(); ++i) {
+        grid_->addWidget(top_[i], i / columns_, i % columns_);
+        top_[i]->show();
     }
-    for (int i = split; i < top_.size(); ++i) place(top_[i]);
     updateGeometry();
-    update();
+    activateGrid();
+    placeFolder();
 }
 
-void ExtensionApps::paintEvent(QPaintEvent*)
+QRect ExtensionApps::folderBounds(int count) const
+{
+    const auto* folder = folders_.value(expanded_);
+    if (!folder || !count) return {};
+    const int span = std::min(columns_, std::max(2, count));
+    const auto anchor = folder->geometry();
+    const int w = span * tileWidth - grid_->horizontalSpacing();
+    const int rows = (count + columns_ - 1) / columns_;
+    const int h = heading_->height() + rows * (anchor.height() + grid_->verticalSpacing()) + 4;
+    // 偶数列取离中心最近的整格，边框不从下层应用的图标中间穿过。
+    const int first = std::clamp(anchor.x() / tileWidth - (span - 1) / 2, 0, columns_ - span);
+    const int x = first * tileWidth;
+    const int y = above_ ? std::max(0, anchor.top() - folderGap - h) : anchor.bottom() + 1 + folderGap;
+    return {x, y, w, h};
+}
+
+QRect ExtensionApps::memberSlot(int index, int count) const
+{
+    const auto surface = folderBounds(count);
+    const auto cell = inside_.front()->size();
+    const int left = count == 1 ? (surface.width() - cell.width()) / 2 : index % columns_ * tileWidth;
+    const int top = heading_->height() + grid_->verticalSpacing() +
+        index / columns_ * (cell.height() + grid_->verticalSpacing());
+    return {surface.topLeft() + QPoint(left, top), cell};
+}
+
+void ExtensionApps::placeFolder()
+{
+    if (inside_.isEmpty()) {
+        panel_->hide();
+        heading_->hide();
+        setMinimumHeight(0);
+        return;
+    }
+    const bool compact = columns_ == 1;
+    auto* bar = heading_->layout();
+    bar->setContentsMargins(compact ? 10 : 14, 8, compact ? 6 : 10, 0);
+    bar->setSpacing(compact ? 2 : 6);
+    heading_->resize(heading_->width(), bar->sizeHint().height());
+    const auto anchor = folders_.value(expanded_)->geometry();
+    const auto* viewport = viewport_->viewport();
+    const int top = mapFromGlobal(viewport->mapToGlobal({})).y();
+    const int required = folderBounds(inside_.size()).height() + folderGap;
+    above_ = anchor.bottom() + 1 + required > top + viewport->height() &&
+             anchor.top() - required >= std::max(0, top);
+    updatePanel();
+    panel_->raise();
+    heading_->raise();
+    for (int i = 0; i < inside_.size(); ++i) {
+        inside_[i]->move(memberSlot(i, inside_.size()).topLeft());
+        inside_[i]->raise();
+    }
+    if (!preview_->isHidden()) preview_->raise();
+}
+
+void ExtensionApps::updatePanel()
 {
     if (inside_.isEmpty()) return;
-    auto surface = heading_->geometry();
-    for (const auto* member : inside_) surface = surface.united(member->geometry());
-    auto tint = eTheme->getThemeColor(eTheme->getThemeMode(), ElaThemeType::BasicText);
-    tint.setAlpha(12);
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(tint);
-    painter.drawRoundedRect(surface, 14, 14);
+    // 离开浮层后收回底板，原来被盖住的桌面图标也能成为落点。取消时恢复原成员。
+    const bool leaving = dragged_ && inside_.contains(dragged_) && !insideDrop_;
+    for (auto* member : std::as_const(inside_))
+        if (member != dragged_) member->setVisible(!leaving);
+    heading_->setVisible(!leaving);
+    if (leaving) return panel_->hide();
+    const bool entering = inside_.contains(target_) && top_.contains(dragged_) && !dragged_->folder;
+    const auto bounds = folderBounds(inside_.size() + int(entering));
+    panel_->pointTo(bounds, folders_.value(expanded_)->geometry().center().x(), above_);
+    heading_->setGeometry(QRect(bounds.topLeft(), QSize(bounds.width(), heading_->height())));
+    // 浮层只增加可滚动的末尾空间，不参与桌面各行的高度分配。
+    const int bottom = std::max(grid_->sizeHint().height(), bounds.bottom() + 10);
+    setMinimumHeight(dragged_ ? std::max(minimumHeight(), bottom) : bottom);
+}
+
+bool ExtensionApps::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == parentWidget() && event->type() == QEvent::MouseButtonPress &&
+        static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton && isVisible())
+        escape();
+    if (event->type() == QEvent::Resize && watched != parentWidget() &&
+        !inside_.isEmpty() && !dragged_) placeFolder();
+    return QWidget::eventFilter(watched, event);
 }
 
 void ExtensionApps::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
-    if (columns_ != std::max(1, (width() + 4) / tileWidth)) arrange();
+    if (columns_ != std::max(1, (width() + 4) / tileWidth)) {
+        arrange();
+        preview_->clear();
+    } else if (event->oldSize().width() != width() && !inside_.isEmpty() && !dragged_) {
+        placeFolder();
+    }
+    if (preview_->isVisible()) preview_->setGeometry(rect());
 }
 
 QWidget* ExtensionApps::reveal(const QString& id)
@@ -341,6 +409,7 @@ bool ExtensionApps::escape()
 
 void ExtensionApps::mousePressEvent(QMouseEvent* event)
 {
+    if (!inside_.isEmpty() && panel_->geometry().contains(event->pos())) return;
     if (event->button() == Qt::LeftButton) escape();
     QWidget::mousePressEvent(event);
 }
@@ -354,6 +423,7 @@ void ExtensionApps::contextMenuEvent(QContextMenuEvent* event)
 void ExtensionApps::hideEvent(QHideEvent* event)
 {
     finish(false);
+    preview_->clear();
     QWidget::hideEvent(event);
 }
 
@@ -398,30 +468,54 @@ bool ExtensionApps::move(const QStringList& ids, const QString& destination, QSt
     return true;
 }
 
+ExtensionApps::Insertion ExtensionApps::insertion(AppTile* from, AppTile* target, bool after, bool inside) const
+{
+    auto* folder = inside && target->folder ? target : folders_.value(expanded_);
+    Insertion result{top_, folder ? folder->members : QList<AppTile*>{}, folder};
+    result.top.removeOne(from);
+    result.members.removeOne(from);
+    auto& level = inside ? result.members : result.top;
+    // 投到封面时追加到该文件夹，投到成员两侧时以该成员为锚点。
+    const int index = inside && target == folder ? level.size() : level.indexOf(target) + int(after);
+    level.insert(index, from);
+    if (folder && result.members.isEmpty()) result.top.removeOne(folder);
+    return result;
+}
+
+QHash<AppTile*, QPoint> ExtensionApps::positions(const Insertion& result) const
+{
+    QHash<AppTile*, QPoint> positions;
+    for (int i = 0; i < result.members.size(); ++i)
+        positions.insert(result.members[i], memberSlot(i, result.members.size()).topLeft());
+    for (int i = 0; i < std::min(top_.size(), result.top.size()); ++i)
+        positions.insert(result.top[i], top_[i]->pos());
+    if (result.top.size() > top_.size()) {
+        // 从文件夹拖出时，满行后直接在桌面的下一行预留位置。
+        const auto last = top_.back()->geometry();
+        auto next = last.topRight() + QPoint(1 + grid_->horizontalSpacing(), 0);
+        if (top_.size() % columns_ == 0)
+            next = {top_.front()->x(), last.bottom() + 1 + grid_->verticalSpacing()};
+        positions.insert(result.top.back(), next);
+    }
+    return positions;
+}
+
 void ExtensionApps::insert(AppTile* from, AppTile* target, bool after, bool inside)
 {
     if (!from || !target || from == target || searching_ || (inside && from->folder)) return;
-    auto order = sequence();
-    const auto block = from->ids();
-    if (block.isEmpty()) return;
-    const int origin = order.indexOf(block.front());
-    if (origin < 0) return;
-    for (const auto& key : block) order.removeAll(key);
-    const auto anchors = target->ids();
-    int index = -1;
-    if (after) {
-        for (const auto& key : anchors) index = std::max(index, order.indexOf(key));
-        if (index >= 0) ++index;
-    } else {
-        for (const auto& key : anchors)
-            if ((index = order.indexOf(key)) >= 0) break;
+    const auto result = insertion(from, target, after, inside);
+    QStringList order;
+    for (auto* tile : result.top) {
+        if (tile == result.folder) {
+            for (auto* member : result.members) order << member->id;
+        } else if (tile->folder && !from->folder) {
+            // 从已展开文件夹直接拖到另一封面时，来源只保留其余成员。
+            for (auto* member : tile->members)
+                if (member != from) order << member->id;
+        } else order += tile->ids();
     }
-    if (index < 0) index = std::min(origin, order.size());
-    for (const auto& key : block) order.insert(index++, key);
-    if (from->folder) {
-        // 拖动整个文件夹仅改变顺序，不触碰未安装成员的归属。
-        saveSequence(std::move(order));
-    } else move(block, inside ? expanded_ : QString{}, order);
+    if (from->folder) saveSequence(std::move(order));
+    else move({from->id}, inside ? result.folder->id : QString{}, std::move(order));
 }
 
 void ExtensionApps::navigate(AppTile* tile, int offset, bool reorder)
@@ -432,15 +526,20 @@ void ExtensionApps::navigate(AppTile* tile, int offset, bool reorder)
     const int next = index + offset;
     if (index < 0 || (reorder && searching_)) return;
     AppTile* focus = tile;
-    if (!reorder && !inside && tile->isChecked() && offset == columns_ && !inside_.isEmpty()) {
-        focus = inside_[std::min(index % columns_, inside_.size() - 1)];
+    const int towardPanel = above_ ? -columns_ : columns_;
+    if (!reorder && !inside && tile->isChecked() && offset == towardPanel && !inside_.isEmpty()) {
+        const int column = std::max(0, (tile->x() - heading_->x()) / tileWidth);
+        const int row = above_ ? (inside_.size() - 1) / columns_ : 0;
+        focus = inside_[std::min(row * columns_ + column, inside_.size() - 1)];
+    } else if (!reorder && inside && offset == -towardPanel && (next < 0 || next >= siblings.size())) {
+        focus = folders_.value(expanded_);
     } else if (next >= 0 && next < siblings.size()) {
         if (reorder) insert(tile, siblings[next], offset > 0, inside);
         else focus = siblings[next];
     } else if (!reorder && inside && next < 0) focus = folders_.value(expanded_);
     else if (!reorder && !inside && tile->isChecked() && !inside_.isEmpty() && offset > 0) focus = inside_.front();
     if (focus) {
-        grid_->activate();
+        activateGrid();
         viewport_->ensureWidgetVisible(focus, 8, 8);
         focus->setFocus(Qt::ShortcutFocusReason);
     }
@@ -450,37 +549,29 @@ void ExtensionApps::drag(AppTile* source, const QPoint& position)
 {
     if (searching_ || !source->isVisible()) return;
     if (!dragged_) {
-        const auto scale = source->devicePixelRatioF();
-        QPixmap preview(source->size() * scale);
-        preview.setDevicePixelRatio(scale);
-        preview.fill(Qt::transparent);
-        QPainter painter(&preview);
-        painter.setOpacity(.72);
-        source->render(&painter, {}, {}, QWidget::DrawChildren);
-        painter.end();
         dragged_ = source;
-        ghost_->setPixmap(preview);
-        ghost_->resize(source->size());
-        ghost_->raise();
-        ghost_->show();
+        preview_->begin(source);
         scroll_->start();
-        source->update();
     }
     pointer_ = mapToGlobal(position);
-    ghost_->move(position - QPoint(ghost_->width() / 2, ghost_->height() - 12));
     AppTile* hit = nullptr;
     auto mark = AppTile::Drop::None;
     auto* viewport = viewport_->viewport();
     const bool within = viewport->rect().contains(viewport->mapFromGlobal(pointer_));
-    insideDrop_ = within && !inside_.isEmpty() && position.y() >= heading_->y() &&
-        position.y() <= inside_.last()->geometry().bottom() + 3;
+    const bool wasInside = insideDrop_;
+    insideDrop_ = within && !panel_->isHidden() && panel_->geometry().contains(position);
     if (within && !(insideDrop_ && source->folder)) {
         const auto& choices = insideDrop_ ? inside_ : top_;
         for (auto* tile : choices) {
-            if (!tile->geometry().adjusted(-2, -2, 2, 2).contains(position)) continue;
+            auto bounds = tile->geometry().adjusted(-2, -2, 2, 2);
+            if (insideDrop_ && choices.size() == 1) {
+                bounds.setLeft(heading_->x());
+                bounds.setWidth(heading_->width());
+            }
+            if (!bounds.contains(position)) continue;
             hit = tile;
             const int x = position.x() - tile->x();
-            const bool center = x >= tile->width() / 4 && x < tile->width() * 3 / 4;
+            const bool center = tile->artworkRect().adjusted(-3, -5, 3, 5).contains(position - tile->pos());
             if (hit != source) {
                 if (center && !source->folder && !insideDrop_ && !(tile->folder && tile->members.contains(source)))
                     mark = AppTile::Drop::Join;
@@ -496,8 +587,12 @@ void ExtensionApps::drag(AppTile* source, const QPoint& position)
         }
     }
     if (target_ && target_ != hit) target_->mark(AppTile::Drop::None);
+    const bool moved = target_ != hit;
     target_ = hit;
     if (target_) target_->mark(mark);
+    if (moved || wasInside != insideDrop_ || (!insideDrop_ && !panel_->isHidden() && inside_.contains(source)))
+        updatePanel();
+    preview_->follow(position, target_);
 }
 
 void ExtensionApps::finish(bool commit)
@@ -505,36 +600,54 @@ void ExtensionApps::finish(bool commit)
     if (!dragged_) return;
     auto* from = std::exchange(dragged_, nullptr);
     auto* to = std::exchange(target_, nullptr);
+    const bool inside = std::exchange(insideDrop_, false);
     scroll_->stop();
-    ghost_->hide();
-    ghost_->clear();
     from->cancelGesture();
-    from->update();
-    if (!to) return;
-    const auto drop = to->drop;
-    to->mark(AppTile::Drop::None);
-    if (!commit || drop == AppTile::Drop::None || from == to || !from->isVisible() || !to->isVisible()) return;
+    setMinimumHeight(0);
+    updatePanel();
+    const auto drop = to ? to->drop : AppTile::Drop::None;
+    if (to) to->mark(AppTile::Drop::None);
+    if (!commit || drop == AppTile::Drop::None || from == to || !from->isVisible() || !to->isVisible())
+        return preview_->settle();
     if (drop == AppTile::Drop::Join) {
+        preview_->hold();
         if (to->folder) {
             expanded_ = to->id;
             insert(from, to, true, true);
-        } else nameFolder({to->id, from->id});
-    } else insert(from, to, drop == AppTile::Drop::After, insideDrop_);
+        } else {
+            auto* dialog = nameFolder({to->id, from->id});
+            connect(dialog, &QDialog::finished, this, [this](int result) {
+                activateGrid();
+                preview_->settle(result == QDialog::Accepted ? folders_.value(expanded_) : nullptr);
+            });
+            return;
+        }
+    } else insert(from, to, drop == AppTile::Drop::After, inside);
+    activateGrid();
+    preview_->settle(drop == AppTile::Drop::Join ? to : nullptr);
 }
 
-void ExtensionApps::nameFolder(QStringList ids, QString previous, std::function<bool()> current,
-                               std::function<void()> created)
+QDialog* ExtensionApps::nameFolder(QStringList ids, QString previous, std::function<bool()> current,
+                                  std::function<void()> created)
 {
-    if (ids.isEmpty()) return;
+    if (ids.isEmpty()) return nullptr;
     const auto before = preference_->data().toJsonObject();
-    auto* dialog = new QInputDialog(this);
-    bindWorkbenchPalette(dialog, ElaThemeType::PopupBase);
+    auto* dialog = createWorkbenchDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setObjectName("PluginRuntimeNameFolder");
     dialog->setWindowTitle(desktopText(previous.isEmpty() ? "extensions.newFolder" : "extensions.renameFolder"));
-    dialog->setLabelText(desktopText("extensions.folderName"));
-    dialog->setOkButtonText(desktopText("configuration.save"));
-    dialog->setCancelButtonText(desktopText("extensions.cancel"));
+    const auto hint = desktopText("extensions.folderName");
+    auto* caption = new ElaText(hint, 14, dialog);
+    caption->setObjectName("PluginRuntimeFolderNameHint");
+    caption->setTextFormat(Qt::PlainText);
+    auto* edit = createWorkbenchLineEdit(dialog);
+    edit->setObjectName("PluginRuntimeFolderNameEdit");
+    edit->setAccessibleName(hint);
+    auto* save = new ActionButton(desktopText("configuration.save"), dialog);
+    save->setObjectName("PluginRuntimeSaveFolder");
+    primaryButton(save);
+    auto* cancel = new ActionButton(desktopText("extensions.cancel"), dialog);
+    cancel->setObjectName("PluginRuntimeCancelFolder");
     QString proposal = previous;
     if (proposal.isEmpty()) {
         const auto base = desktopText("extensions.folder");
@@ -542,19 +655,23 @@ void ExtensionApps::nameFolder(QStringList ids, QString previous, std::function<
         for (int index = 2; before.contains(proposal); ++index)
             proposal = base + QLatin1Char(' ') + QString::number(index);
     }
-    dialog->setTextValue(proposal);
+    edit->setText(proposal);
     const auto valid = [before, previous](const QString& text) {
         const auto name = text.trimmed();
         return validName(name) && (name == previous || !before.contains(name));
     };
-    connect(dialog, &QInputDialog::textValueChanged, dialog, [dialog, valid](const QString& text) {
-        const bool ok = valid(text);
-        if (auto* box = dialog->findChild<QDialogButtonBox*>())
-            if (auto* button = box->button(QDialogButtonBox::Ok)) button->setEnabled(ok);
-        dialog->setLabelText(desktopText(ok ? "extensions.folderName" : "extensions.invalidFolderName"));
-    });
-    connect(dialog, &QInputDialog::textValueSelected, this,
-            [this, before, ids, previous, current, created, valid](const QString& value) {
+    const auto validate = [edit, caption, save, valid, hint] {
+        const bool ok = valid(edit->text());
+        save->setEnabled(ok);
+        caption->setText(ok ? hint : desktopText("extensions.invalidFolderName"));
+        edit->setAccessibleDescription(caption->text());
+    };
+    connect(edit, &QLineEdit::textChanged, dialog, validate);
+    validate();
+    prepareWorkbenchInput(*dialog, caption, edit, save, cancel, 372);
+    connect(dialog, &QDialog::accepted, this,
+            [this, edit, before, ids, previous, current, created, valid] {
+        const auto value = edit->text();
         const auto name = value.trimmed();
         if (name == previous || !valid(value) || preference_->data().toJsonObject() != before) return;
         if (current && !current()) return;
@@ -570,7 +687,8 @@ void ExtensionApps::nameFolder(QStringList ids, QString previous, std::function<
         if (move(ids, name, std::move(order)) && created) created();
     });
     dialog->open();
-    if (auto* edit = dialog->findChild<QLineEdit*>()) edit->selectAll();
+    edit->selectAll();
+    return dialog;
 }
 
 bool ExtensionApps::available(const ExtensionItem& item, ExtensionAction action) const
@@ -587,7 +705,7 @@ void ExtensionApps::showActions(AppTile* tile, const QPoint& position)
     if (!tile || !tile->isVisible() || !tile->isEnabled()) return;
     for (auto* active : findChildren<QMenu*>("PluginRuntimeAppActions"))
         if (active->isVisible()) active->close();
-    auto* menu = extensionMenu(this, "PluginRuntimeAppActions", tile->accessibleName());
+    auto* menu = new AppMenu(this, "PluginRuntimeAppActions", tile->accessibleName());
     connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
     const auto id = tile->id;
     const QPointer<AppTile> source(tile);
@@ -604,19 +722,19 @@ void ExtensionApps::showActions(AppTile* tile, const QPoint& position)
             return !member->item.pending && extensionOffers(&member->item, ExtensionAction::Update);
         });
         if (hasUpdates && review) {
-            menu->addAction(actionSymbol(ElaIconType::Download), desktopText("extensions.reviewFolderUpdates"), this, [this, ids, live] {
+            menu->command(ElaIconType::Download, desktopText("extensions.reviewFolderUpdates"), this, [this, ids, live] {
                 if (review && live()) review(ids);
             })->setObjectName("PluginRuntimeReviewFolderUpdates");
         }
         if (manage) {
-            menu->addAction(actionSymbol(ElaIconType::LayerGroup), desktopText("extensions.manageSuite"), this, [this, ids, live] {
+            menu->command(ElaIconType::LayerGroup, desktopText("extensions.manageSuite"), this, [this, ids, live] {
                 if (manage && live()) manage(ids, preference_);
             })->setObjectName("PluginRuntimeManageSuite");
         }
-        menu->addAction(actionSymbol(ElaIconType::Pen), desktopText("extensions.renameFolder"), this, [this, ids, id, live] {
+        menu->command(ElaIconType::Pen, desktopText("extensions.renameFolder"), this, [this, ids, id, live] {
             if (live()) nameFolder(ids, id);
         })->setObjectName("PluginRuntimeRenameFolder");
-        menu->addAction(actionSymbol(ElaIconType::FolderMinus), desktopText("extensions.dissolveFolder"), this, [this, ids, live] {
+        menu->command(ElaIconType::FolderMinus, desktopText("extensions.dissolveFolder"), this, [this, ids, live] {
             if (live()) move(ids, {});
         })->setObjectName("PluginRuntimeDissolveFolder");
         menu->addSeparator();
@@ -625,8 +743,8 @@ void ExtensionApps::showActions(AppTile* tile, const QPoint& position)
             const bool update = !entry.pending && extensionOffers(&entry, ExtensionAction::Update);
             const auto status = update ? extensionPackageDescription(ExtensionAction::Update, entry.update) : entry.state;
             const auto text = status.isEmpty() ? entry.name : entry.name + QStringLiteral(" · ") + status;
-            const auto icon = QIcon(extensionArtwork("extension:" + entry.id, entry.icon, 16, devicePixelRatioF()));
-            auto* action = menu->addAction(icon, menuText(text.simplified()), this, [this, key = entry.id, update, live] {
+            const auto icon = QIcon(extensionArtwork("extension:" + entry.id, entry.icon, 22, devicePixelRatioF()));
+            auto* action = menu->addAction(icon, menu->caption(text), this, [this, key = entry.id, update, live] {
                 auto* current = apps_.value(key);
                 if (!live() || !current) return;
                 if (update) {
@@ -640,7 +758,7 @@ void ExtensionApps::showActions(AppTile* tile, const QPoint& position)
     } else {
         const auto& item = tile->item;
         if (!tile->independent || tile->instances.front().canInspect)
-            menu->addAction(actionSymbol(ElaIconType::CircleInfo), desktopText("extensions.details"), tile, &QAbstractButton::click)
+            menu->command(ElaIconType::CircleInfo, desktopText("extensions.details"), tile, &QAbstractButton::click)
                 ->setObjectName("PluginRuntimeAppDetails");
         if (tile->independent) {
             menu->addAction(tile->configure);
@@ -649,7 +767,7 @@ void ExtensionApps::showActions(AppTile* tile, const QPoint& position)
             for (const auto& instance : std::as_const(tile->instances)) {
                 const auto key = instance.id;
                 const auto label = instance.title + QStringLiteral(" · ") + key + QStringLiteral(" · ") + instance.subtitle;
-                auto* action = menu->addAction(tile->indicator(instance), menuText(label), this, [this, id, key, source] {
+                auto* action = menu->addAction(tile->indicator(instance), menu->caption(label), this, [this, id, key, source] {
                     if (!inspect || !source || !source->isEnabled()) return;
                     for (const auto& present : std::as_const(source->instances))
                         if (present.id == key && present.canInspect) {
@@ -662,12 +780,11 @@ void ExtensionApps::showActions(AppTile* tile, const QPoint& position)
             const auto offer = [this, menu, id, &item, source](ExtensionAction action, const QString& title,
                                                               ElaIconType::IconName symbol) {
                 if (!available(item, action)) return;
-                auto* entry = menu->addAction(title, this, [this, id, action, source] {
+                auto* entry = menu->command(symbol, title, this, [this, id, action, source] {
                     if (!source || !source->isVisible() || !source->isEnabled() || !available(source->item, action)) return;
                     const auto invoke = request;
                     invoke(id, action);
                 });
-                entry->setIcon(actionSymbol(symbol, action == ExtensionAction::Uninstall));
                 entry->setProperty("PluginRuntimeExtensionAction", static_cast<int>(action));
             };
             offer(ExtensionAction::AddInstance, desktopText("extensions.addInstance"), ElaIconType::CirclePlus);
@@ -683,24 +800,25 @@ void ExtensionApps::showActions(AppTile* tile, const QPoint& position)
                       package == ExtensionAction::Restart ? ElaIconType::ArrowsRotate : ElaIconType::Download);
             offer(ExtensionAction::Uninstall, extensionPackageCaption(ExtensionAction::Uninstall), ElaIconType::TrashCan);
             const auto module = item.moduleId.isEmpty() ? id : item.moduleId;
-            menu->addAction(actionSymbol(ElaIconType::Copy), desktopText("extensions.copyModuleID"), this, [module] {
+            menu->command(ElaIconType::Copy, desktopText("extensions.copyModuleID"), this, [module] {
                 QApplication::clipboard()->setText(module);
             });
         }
         menu->addSeparator();
         if (!folderFor(id).isEmpty())
-            menu->addAction(actionSymbol(ElaIconType::ArrowRightFromBracket), desktopText("extensions.moveOut"), this, [this, id, live] {
+            menu->command(ElaIconType::ArrowRightFromBracket, desktopText("extensions.moveOut"), this, [this, id, live] {
                 if (live()) move({id}, {});
             })->setObjectName("PluginRuntimeMoveOut");
-        auto* target = menu->addMenu(actionSymbol(ElaIconType::Folder), desktopText("extensions.moveToFolder"));
-        target->setAttribute(Qt::WA_TranslucentBackground);
-        target->setObjectName("PluginRuntimeMoveToFolder");
-        target->addAction(actionSymbol(ElaIconType::FolderPlus), desktopText("extensions.newFolder"), this, [this, id, live] {
+        auto* target = new AppMenu(menu, "PluginRuntimeMoveToFolder");
+        target->setTitle(desktopText("extensions.moveToFolder"));
+        target->menuAction()->setProperty("ElaIconType", QChar(ElaIconType::Folder));
+        menu->addMenu(target);
+        target->command(ElaIconType::FolderPlus, desktopText("extensions.newFolder"), this, [this, id, live] {
             if (live()) nameFolder({id});
         })->setObjectName("PluginRuntimeNewFolder");
         for (const auto& name : group.keys()) {
             if (name == folderFor(id)) continue;
-            target->addAction(actionSymbol(ElaIconType::Folder), menuText(name), this, [this, id, name, live] {
+            target->command(ElaIconType::Folder, target->caption(name), this, [this, id, name, live] {
                 if (live()) move({id}, name);
             });
         }
@@ -711,11 +829,11 @@ void ExtensionApps::showActions(AppTile* tile, const QPoint& position)
         if (siblings.size() > 1 && index >= 0) {
             menu->addSeparator();
             const auto positionAction = [this, menu, source, live](const char* key, const char* name, int offset, bool allowed) {
-                auto* action = menu->addAction(desktopText(key), this, [this, source, live, offset] {
+                const auto symbol = offset < 0 ? ElaIconType::ArrowLeft : ElaIconType::ArrowRight;
+                auto* action = menu->command(symbol, desktopText(key), this, [this, source, live, offset] {
                     if (live()) navigate(source, offset, true);
                 });
                 action->setObjectName(name);
-                action->setIcon(actionSymbol(offset < 0 ? ElaIconType::ArrowLeft : ElaIconType::ArrowRight));
                 action->setEnabled(allowed);
             };
             positionAction("extensions.moveEarlier", "PluginRuntimeAppEarlier", -1, index > 0);

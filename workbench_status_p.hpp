@@ -9,7 +9,6 @@
 #include <optional>
 #include <vector>
 
-class QAction;
 class ElaMenu;
 class ElaToolButton;
 class QHBoxLayout;
@@ -35,8 +34,9 @@ struct StatusBarEntry {
 class WorkbenchStatusBar final : public QStatusBar {
 public:
     explicit WorkbenchStatusBar(QWidget* parent);
-    void bindActions(QAction* page, std::function<void(ProblemSeverity)> showProblems);
-    void setPage(QString title);
+    void bindProblems(std::function<void(ProblemSeverity)> showProblems);
+    /** @brief 更新只读的扩展和实例摘要，不随当前页签切换。 */
+    void setSummary(const QString& text);
     void setProblems(int errors, int warnings, bool available);
     void setPluginEntries(std::vector<StatusBarEntry> entries);
     void showFeedback(const QString& message, int timeout);
@@ -54,7 +54,8 @@ private:
     void showOverflow();
     QWidget* strip_;
     QHBoxLayout *left_, *right_;
-    ElaToolButton *errors_, *warnings_, *page_, *bell_, *overflow_;
+    ElaToolButton *errors_, *warnings_, *bell_, *overflow_;
+    StatusBarText* summary_;
     QStackedWidget* messageStack_;
     StatusBarText *notification_, *feedback_;
     QTimer* feedbackTimer_;

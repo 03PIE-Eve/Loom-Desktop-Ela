@@ -4,13 +4,13 @@ Ela Desktop provides the graphical workbench. It builds as a `.pluginpkg` extens
 
 The [Start page](docs/start-page.md) hosts a single optional `ui.startPage/v1` contribution. Extension management remains open until a published view is ready. The header, extension list and conversation share the window theme, material and wallpaper. The workbench supplies a solid background when Windows disables transparency. Pair this desktop with Loom 2.2.4 and Loom AI UI 0.14.3 for the v83 conversation layout, frosted panels, and color dispersion. Supported GPUs render at the device pixel ratio, with a CPU fallback.
 
-On Start, use the magnifier or **Ctrl+Shift+X** to search. Open an installed app for details. Right-click or long-press for management actions. Drag to an edge to reorder or to the center to group apps. The sliders menu switches between manual order and installation time. **Not Installed** shows compact installation cards alongside the local file and GitHub import controls. [应用网格与文件夹](docs/app-grid.md)
+On Start, use the magnifier or **Ctrl+Shift+X** to search. Open an installed app for details. Right-click or long-press for management actions. Drag to an edge to make room or to the center to group apps. Folders open over the grid with a pointer to their icon. Drag a member outside to reveal the desktop and drop it into place. The sliders menu switches between manual order and installation time. **Not Installed** shows compact installation cards alongside the local file and GitHub import controls. The GitHub icon on each catalog card opens its repository. Open the extension details to fetch release information, then choose **Download**. Review the package and open companion icons in the same window before confirming installation. The uninstall dropdown lists the available removal scopes and asks for confirmation in that window. [应用网格与文件夹](docs/app-grid.md)
 
 The workbench guide covers desktop preferences, GitHub accounts, extension management, and display language. [Ela 工作台使用指南](docs/workbench.md)
 
 The desktop builds the ElaWidgetTools copy in this repository into its plugin DLL. [ElaWidgetTools integration](third_party/ela/UPSTREAM.md)
 
-The status bar consumes built-in workbench state and the selected desktop's status item service. Plugin items are owned by their instance effects and become visible through the original Context publication gate. The status item service sends a value projection to the workbench and resolves clicks through the existing command service for the same instance and epoch. Closing a contribution or the shell revokes the projection before releasing its effect. The shell owns the status bar widgets, menus, and overflow behavior.
+The status bar shows extension, instance and running counts next to the notification bell. Use the title bar or **Ctrl+P** for Quick Open. The status bar consumes built-in workbench state and the selected desktop's status item service. Plugin items are owned by their instance effects and become visible through the original Context publication gate. The status item service sends a value projection to the workbench and resolves clicks through the existing command service for the same instance and epoch. Closing a contribution or the shell revokes the projection before releasing its effect. The shell owns the status bar widgets, menus, and overflow behavior.
 
 ## Window appearance
 
@@ -75,10 +75,10 @@ To verify system animations with the native Windows Qt backend, run the manual p
 
 ## GitHub Release
 
-Build from the `msvc-test-release` preset. Use a tag matching the plugin version, such as `v2.2.10`, and attach both `plugin_runtime_desktop.pluginpkg` and `plugin-release.json` from `build/msvc-test-release/bin/system/packages/` before publishing an immutable Release. The generated manifest records the exact archive digest and the installed Workbench SDK version and bundle contract. Keep both filenames as generated.
+Build from the `msvc-test-release` preset. Use a tag matching the plugin version, such as `v2.2.11`, and attach both `plugin_runtime_desktop.pluginpkg` and `plugin-release.json` from `build/msvc-test-release/bin/system/packages/` before publishing an immutable Release. The generated manifest records the exact archive digest and the installed Workbench SDK version and bundle contract. Keep both filenames as generated.
 
 If you cannot upload from the build machine, run **Stage release assets** on `main` with the `plugin-release-assets` artifact ID and the ID of a draft targeting the same commit. The shared [Loom upload workflow](https://github.com/03PIE-Eve/Loom/blob/sdk-v2.0.0/.github/workflows/stage-release.yml) checks both attachments without granting write access to package builds. It leaves publication to the release owner.
 
 ## License
 
-First-party desktop code and fallback images use MIT. ElaWidgetTools retains its upstream MIT license. The remapped symbol font uses SIL OFL 1.1. The desktop package includes all three notices. [Project license](LICENSE) · [ElaWidgetTools license](third_party/ela/LICENSE) · [Font license](third_party/ela/FONT-LICENSE.txt) · [Asset provenance](third_party/ela/RESOURCE-PROVENANCE.txt)
+First-party desktop code and fallback images use MIT. ElaWidgetTools and the GitHub mark retain their MIT notices. The remapped symbol font uses SIL OFL 1.1. The desktop package includes all four notices. [Project license](LICENSE) · [ElaWidgetTools license](third_party/ela/LICENSE) · [Font license](third_party/ela/FONT-LICENSE.txt) · [GitHub mark](licenses/github-mark.txt) · [Asset provenance](third_party/ela/RESOURCE-PROVENANCE.txt)

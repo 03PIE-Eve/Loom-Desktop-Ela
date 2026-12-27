@@ -40,7 +40,9 @@ plugin_runtime_desktop_hidpi(plugin_runtime_backdrop_tests p3.backdrop_progress_
 plugin_runtime_desktop_hidpi(plugin_runtime_backdrop_tests p3.backdrop_views_hidpi views)
 plugin_runtime_desktop_hidpi(plugin_runtime_backdrop_tests p3.backdrop_composition_hidpi composition)
 
-set(app_grid_cases dragDrop cancelAndRefresh keyboard hover resizeGrid menuActions)
+set(app_grid_cases dragDrop animatedReorder retargetAfterPause folderTransfer folderWidth anchoredFolder folderViewport wrappedTransfer
+    emptyFolderDrop animatedFolder expandDuringDrop folderOrigin cancelAndRefresh keyboard hover resizeGrid
+    folderPrompt catalogRepository popupAppearance scrollFolderMenu menuActions)
 plugin_runtime_desktop_suite(plugin_runtime_app_grid_tests p3.app_grid
     SOURCES app_grid.cpp CASES ${app_grid_cases})
 set_target_properties(plugin_runtime_app_grid_tests PROPERTIES AUTOMOC ON)

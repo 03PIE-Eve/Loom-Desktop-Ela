@@ -454,7 +454,8 @@ struct WorkbenchControl : std::enable_shared_from_this<WorkbenchControl> {
             value.canInspect = false;
             plugins.push_back(std::move(value));
         }
-        page->setPlugins(plugins, callbacks.power, callbacks.withWindowAccess, callbacks.managePlugin);
+        const auto summary = page->setPlugins(plugins, callbacks.power, callbacks.withWindowAccess, callbacks.managePlugin);
+        if (status) status->setSummary(summary);
     }
     /** @brief 关闭页签仅关闭视图；再次从左侧打开时复用原页面和业务状态。 */
     void closeTab(int index)
@@ -904,7 +905,7 @@ std::shared_ptr<WorkbenchControl> createWorkbench(ElaWindow* window, ElaNavigati
     panel->setCornerWidget(panelTools, Qt::TopRightCorner);
     QObject::connect(corner, &QToolButton::clicked, toggleOutput, &QAction::trigger);
     self->status = static_cast<WorkbenchStatusBar*>(window->statusBar());
-    self->status->bindActions(openPages, [weak](ProblemSeverity severity) {
+    self->status->bindProblems([weak](ProblemSeverity severity) {
         if (auto state = weak.lock(); state && state->open)
             showProblems(state->logs, QApplication::focusWidget(), severity);
     });
@@ -1183,7 +1184,6 @@ void selectWorkbenchPage(const std::shared_ptr<WorkbenchControl>& control, const
     control->record(key);
     if (key == control->homeKey)
         control->refreshHome();
-    if (control->status) control->status->setPage(title);
 }
 
 void selectWorkbenchEmpty(const std::shared_ptr<WorkbenchControl>& control)
@@ -1194,7 +1194,6 @@ void selectWorkbenchEmpty(const std::shared_ptr<WorkbenchControl>& control)
     control->updateHistory();
     if (control->quickAccess)
         refreshQuickAccessPages(control->quickAccess);
-    if (control->status) control->status->setPage(plugin_runtime::desktopText("workbench.noPageOpen"));
 }
 
 void removeWorkbenchPage(const std::shared_ptr<WorkbenchControl>& control, const QString& key)

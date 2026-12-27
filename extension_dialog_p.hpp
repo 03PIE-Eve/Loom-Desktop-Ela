@@ -5,6 +5,7 @@
 #include <plugin_runtime/qt/scheduler.hpp>
 #include <plugin_runtime/ui/extensions.hpp>
 #include "workbench_p.hpp"
+#include "extension_catalog_p.hpp"
 #include <QMap>
 #include <QPointer>
 #include <QObject>
@@ -20,11 +21,13 @@ class ElaPushButton;
 class ElaProgressBar;
 class ElaText;
 class ElaToolButton;
+class QBoxLayout;
 class QCheckBox;
 class QDialog;
 class QPlainTextEdit;
 class QScrollArea;
 class QTabWidget;
+class QTextEdit;
 class QWidget;
 
 namespace plugin_runtime::ui::detail {
@@ -78,8 +81,7 @@ private:
     struct RemovalReview {
         QString id;
         QString hash;
-        bool canClearWorkspaceSettings = false;
-        bool canDeletePluginData = false;
+        ExtensionAction action;
     };
     struct InstancePage {
         HomePlugin instance;
@@ -88,21 +90,30 @@ private:
         ElaPushButton *power = nullptr, *configure = nullptr, *logs = nullptr;
     };
     bool eventFilter(QObject* watched, QEvent* event) override;
+    /** @brief 在原有详情窗口中只读查看配套包，所有安装选择仍归主包所有。 */
+    const ExtensionPreview* displayedPreview() const;
+    const ExtensionItem* displayedItem() const;
+    void showCompanion(std::optional<std::size_t> index);
     void updateIcon();
     void resetPresentation();
+    /** @brief 只在打开详情窗口时按主窗口和可用屏幕定位。 */
     void placeWindow();
     void showWindow();
     void reloadItem(QString id, bool committed = false);
     void applyInventory(const QString& id, const std::vector<ExtensionItem>& inventory, bool committed = false);
     void previewFile(const QString& path, const QString& expectedId, const QString& legacyPlugin, bool catalogInstall);
     void findGitHub(const QString& url, const QString& catalogId = {});
-    void previewGitHub(const ExtensionRelease& release, bool catalogInstall = false);
+    /** @brief 首帧绘制完毕后再通过宿主读取发布元数据。 */
+    void readGitHub(const QString& url);
+    /** @brief 选中发布仅开放下载操作，显式点击后才请求归档。 */
+    void offerDownload(const ExtensionRelease& release);
+    void previewGitHub(ExtensionRelease release, bool catalogInstall);
     void showCompanions();
     /** @brief 只标记用户选中的新装项，不移动已装、复用或未选的成员。 */
     QMap<QString, QString> newApplications() const;
     void completePreview(quint64 ticket, const Result<ExtensionPreview>& result, const QString& expectedId,
                          const QString& legacyPlugin, std::function<void()> retry);
-    bool startReading(const QString& message, bool remote);
+    bool startReading(const QString& message);
     void cancelReading();
     bool packageActionsBusy(ExtensionAction action) const;
     bool canOfferAutomaticUpdates(const ExtensionItem* item) const;
@@ -128,6 +139,7 @@ private:
     void clearFeedback();
     void render();
     void renderRepositoryStars(const ExtensionItem* item);
+    void readRepositoryStars(const QString& id, quint64 request);
     void renderActions();
     QString workspacePlugin() const;
     void renderFeatures(const ExtensionItem* item, const ExtensionWorkspace& workspace);
@@ -135,6 +147,8 @@ private:
     void changeInstancePower(const QString& key);
     void openInstanceAction(ExtensionAction action, const QString& key);
     bool offers(ExtensionAction action) const;
+    bool allowsRemoval(ExtensionAction action) const;
+    QString removalCaption(ExtensionAction action) const;
     std::shared_ptr<qt::QtScheduler> scheduler_;
     std::shared_ptr<ExtensionControls> controls_;
     Workspace workspace_;
@@ -145,7 +159,9 @@ private:
     QString starsKey_;
     quint64 starsRequest_ = 0;
     std::optional<ExtensionItem> item_;
+    std::optional<ExtensionSource> source_;
     std::optional<ExtensionPreview> preview_;
+    std::optional<std::size_t> companion_;
     // 保存完整的重新审阅入口，避免失败重试丢失目录身份或既有引用。
     std::function<void()> repeatPreview_;
     QMap<QString, PackageOperation> packageOperations_;
@@ -157,6 +173,7 @@ private:
     ExtensionAction packageAction_ = ExtensionAction::Uninstall;
     std::optional<ExtensionAction> contextAction_;
     QString message_, instanceKey_;
+    std::function<void()> afterPaint_;
     QString updateStateFile_;
     QSet<QString> automaticUpdates_;
     QMap<QString, QString> attemptedUpdates_;
@@ -168,11 +185,14 @@ private:
     ElaDialog* window_;
     QTabWidget* tabs_;
     FixedDiagnosticsTabs* instanceTabs_;
-    int featuresTab_, managementTab_;
-    ElaText *icon_, *title_, *metadata_, *summary_, *review_, *status_, *scope_, *noInstances_;
-    QWidget* metadataRow_;
+    QWidget* management_;
+    QScrollArea* reviewPage_;
+    QTextEdit* review_;
+    ElaText *icon_, *title_, *metadata_, *summary_, *status_, *scope_, *noInstances_;
+    QWidget *metadataRow_, *headerActions_;
+    ElaToolButton* back_;
     QPlainTextEdit* impact_;
-    QScrollArea* companions_;
+    QWidget* companions_ = nullptr;
     QPointer<QCheckBox> organize_;
     ElaText* stars_;
     ExtensionIntroduction* body_;
@@ -183,8 +203,9 @@ private:
     KeyboardToggleSwitch* primary_;
     QCheckBox* autoUpdate_;
     ExtensionPackageControl* packageControl_;
-    ElaPushButton *package_, *packageOptions_, *contextButton_, *confirm_, *clearWorkspaceSettings_, *deletePluginData_, *cancel_;
+    ElaPushButton *package_, *packageOptions_, *contextButton_, *download_, *confirm_, *cancel_;
     ElaPushButton *retryButton_, *logButton_, *add_, *logs_;
+    QBoxLayout* feedback_;
     ElaProgressBar* downloadProgress_;
     ElaToolButton* more_;
     ElaMenu *packageMenu_, *menu_;

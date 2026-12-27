@@ -342,7 +342,7 @@ void StartBackdrop::paintEvent(QPaintEvent* event)
         painter.setFont(font);
         ink.setAlpha(alpha);
         painter.setPen(ink);
-        const int span = std::min(256, qRound(width() * (narrow ? .41 : .31)));
+        const int span = qRound(width() * (narrow ? .41 : .31));
         const QRect bounds(narrow ? 14 : 22, y, span, size + 9);
         painter.drawText(bounds, Qt::AlignLeft | Qt::AlignVCenter,
                          painter.fontMetrics().elidedText(text, Qt::ElideRight, bounds.width()));
@@ -350,9 +350,12 @@ void StartBackdrop::paintEvent(QPaintEvent* event)
     const int y = std::max(0, (divider_ - 107) / 2);
     if (!narrow && divider_ >= 85) draw(QApplication::applicationDisplayName(), y, 14, QFont::DemiBold, 185);
     draw(title, y + (divider_ >= 85 && !narrow ? 23 : 6), narrow ? 20 : 26, QFont::Bold, 255);
-    if (divider_ >= 105 && title != QStringLiteral("Build like water"))
-        draw(QStringLiteral("Build like water"), y + (narrow ? 34 : 57), 12, QFont::Medium, 170);
+    int descriptionY = y + (narrow ? 34 : 57);
+    if (divider_ >= 105 && title != QStringLiteral("Build like water")) {
+        draw(QStringLiteral("Build like water"), descriptionY, 12, QFont::Medium, 170);
+        descriptionY += narrow ? 22 : 26;
+    }
     if (divider_ >= 100)
-        draw(desktopText("home.description"), y + (narrow ? 56 : 83), 13, QFont::Normal, 185);
+        draw(desktopText("home.description"), descriptionY, 13, QFont::Normal, 185);
 }
 }
